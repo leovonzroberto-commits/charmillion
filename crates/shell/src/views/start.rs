@@ -60,7 +60,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    let top = a.cut_top(48.0);
+    let mut top = a.cut_top(48.0);
+    ui.icon_button(top.cut_right(48.0).center(44.0, 44.0), g::MIC, "Falar", Act::Voice);
+    top.cut_right(8.0);
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
     if searching(st) {

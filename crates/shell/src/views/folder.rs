@@ -1,0 +1,220 @@
+//! Folders on the desktop: a large tile whose apps start with one click, and the panel that shows all of it.
+use crate::state::*;
+use crate::ui::*;
+use smooth_core::config::{Config, Folder, FolderSize};
+use smooth_core::{rect, Rect};
+use std::rc::Rc;
+
+const CELL: f32 = 62.0;
+const PAD: f32 = 12.0;
+const NAME: f32 = 28.0;
+const COLS: usize = 5;
+const ROW: f32 = 98.0;
+
+fn get(st: &State, n: usize) -> Option<&Folder> {
+    st.cfg.desk.folders.get(n)
+}
+pub fn name(st: &State, n: usize) -> &str {
+    get(st, n).map_or("", |f| f.name.as_str())
+}
+pub fn count(n: usize) -> String {
+    match n {
+        0 => "Vazia".into(),
+        1 => "1 item".into(),
+        n => format!("{n} itens"),
+    }
+}
+/// Files go by their path. Apps that are not in the list of Windows do too, and open the same way.
+pub fn is_file(id: &str) -> bool {
+    id.contains(":\\") || id.starts_with("\\\\")
+}
+pub fn go(id: &str) -> Act {
+    if is_file(id) {
+        Act::Url(id.into())
+    } else {
+        Act::Launch(id.into())
+    }
+}
+fn change(f: impl Fn(&mut Config) + 'static) -> Act {
+    Act::Set(Rc::new(f))
+}
+pub fn take_out(n: usize, id: String) -> Act {
+    change(move |c| {
+        if let Some(f) = c.desk.folders.get_mut(n) {
+            f.items.retain(|x| *x != id);
+        }
+    })
+}
+/// The group goes, what was in it stays where it always was.
+pub fn undo(n: usize) -> Act {
+    Act::FolderUndo(n)
+}
+fn side(s: FolderSize) -> usize {
+    match s {
+        FolderSize::Small => 2,
+        FolderSize::Big => 3,
+        FolderSize::Huge => 4,
+    }
+}
+pub fn tile_size(st: &State, n: usize) -> (f32, f32) {
+    let k = side(get(st, n).map_or(FolderSize::Big, |f| f.size)) as f32 * CELL + 2.0 * PAD;
+    (k, k + NAME)
+}
+fn icon(ui: &mut Ui, id: &str, r: Rect) {
+    let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
+    ui.picture(&if is_file(id) { IconRef::File(key.into()) } else { IconRef::App(key.into()) }, r);
+}
+
+pub fn tile(ui: &mut Ui, n: usize) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(f) = get(st, n) else { return };
+    let all = ui.p.area();
+    let open = Act::Open(What::Folder(n));
+    // Under everything else: a click between the icons opens it.
+    let s = ui.spot(all, &f.name, 24.0, open.clone());
+    s.alt = Act::Open(What::Menu(Menu::Folder(n)));
+    s.glow = None;
+    let mut a = all.inset(PAD, PAD);
+    let foot = rect(a.x, all.bottom() - NAME - 6.0, a.w, NAME);
+    ui.center(&f.name, foot, 13.0, 600, c.text);
+    a.h -= NAME;
+    if f.items.is_empty() {
+        let q = a.center(a.w, 84.0);
+        ui.p.icon(g::ADD, rect(q.x, q.y, q.w, 34.0), 20.0, c.accent);
+        ui.center("Arraste para cá", rect(q.x, q.y + 38.0, q.w, 18.0), 12.0, 400, c.dim);
+        ui.center("ou clique", rect(q.x, q.y + 55.0, q.w, 18.0), 12.0, 400, c.faint);
+        return;
+    }
+    let k = side(f.size);
+    let more = f.items.len() > k * k;
+    let cell = |i: usize| rect(a.x + (i % k) as f32 * CELL, a.y + (i / k) as f32 * CELL, CELL, CELL);
+    for (i, id) in f.items.iter().take(k * k - more as usize).enumerate() {
+        let r = cell(i);
+        let s = ui.spot(r.inset(3.0, 3.0), &st.app_name(id), 15.0, go(id));
+        s.alt = Act::Open(What::Menu(Menu::InFolder(n, i)));
+        s.tip = Some(st.app_name(id));
+        icon(ui, id, r.center(40.0, 40.0));
+    }
+    if more {
+        // The last place shows the next four, small.
+        let r = cell(k * k - 1);
+        let q = r.center(44.0, 44.0);
+        ui.p.fill(q, 12.0, c.card);
+        for (i, id) in f.items[k * k - 1..].iter().take(4).enumerate() {
+            icon(ui, id, rect(q.x + 5.0 + (i % 2) as f32 * 18.0, q.y + 5.0 + (i / 2) as f32 * 18.0, 16.0, 16.0));
+        }
+        ui.spot(r.inset(3.0, 3.0), "Ver tudo", 15.0, open);
+    }
+}
+
+pub fn size(ctx: Ctx) -> (f32, f32) {
+    (620.0f32.min(ctx.w - 40.0), 560.0f32.min(ctx.h - 110.0))
+}
+pub fn draw(ui: &mut Ui, n: usize) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(f) = get(st, n) else { return };
+    let mut a = ui.p.area().inset(20.0, 18.0);
+    let mut head = a.cut_top(40.0);
+    ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::CLOSE, "Fechar", Act::Close);
+    ui.icon_button(head.cut_right(38.0).center(34.0, 34.0), g::DELETE, "Desfazer pasta", undo(n)).tip = Some("Desfaz a pasta. Os apps e arquivos continuam no PC".into());
+    head.cut_right(10.0);
+    ui.field(rect(head.x, head.y + 1.0, head.w.min(320.0), 38.0), Field::Folder, "Nome da pasta", None, 15.0);
+    a.cut_top(12.0);
+    let mut foot = a.cut_bottom(38.0);
+    a.cut_bottom(10.0);
+    let kind = if st.choosing { Kind::Primary } else { Kind::Normal };
+    ui.button(foot.cut_left(150.0), Some(if st.choosing { g::CHECK } else { g::APPS }), if st.choosing { "Pronto" } else { "Escolher apps" }, kind, Act::FolderEdit);
+    foot.cut_left(8.0);
+    ui.button(foot.cut_left(180.0), Some(g::FILE), "Adicionar arquivo", Kind::Normal, Act::FolderFile(n));
+    ui.right(&count(f.items.len()), foot, 12.5, 400, c.faint);
+    let len = if st.choosing { st.apps.len() } else { f.items.len() };
+    if len == 0 {
+        return ui.empty(a, g::FOLDER, "Pasta vazia", "Escolha apps ou arraste arquivos para ela");
+    }
+    ui.out.body = Some((a, len.div_ceil(COLS) as f32 * ROW));
+}
+pub fn body(ui: &mut Ui, n: usize) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(f) = get(st, n) else { return };
+    let mut a = ui.p.area();
+    let ids: Vec<&String> = if st.choosing { st.apps.iter().map(|x| &x.id).collect() } else { f.items.iter().collect() };
+    for (line, row) in ids.chunks(COLS).enumerate() {
+        for (k, (id, r)) in row.iter().zip(a.cut_top(ROW).columns(COLS, 0.0)).enumerate() {
+            let q = r.inset(4.0, 3.0);
+            let name = st.app_name(id);
+            let inside = f.items.contains(id);
+            if st.choosing {
+                let it = id.to_string();
+                let act = if inside { take_out(n, it) } else { change(move |c| c.desk.add(n, [it.clone()])) };
+                ui.spot(q, &name, 16.0, act).role = Role::Toggle(inside);
+            } else {
+                ui.spot(q, &name, 16.0, go(id)).alt = Act::Open(What::Menu(Menu::InFolder(n, line * COLS + k)));
+            }
+            icon(ui, id, rect(q.cx() - 22.0, q.y + 10.0, 44.0, 44.0));
+            ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, c.text);
+            if st.choosing {
+                let b = rect(q.right() - 28.0, q.y + 6.0, 20.0, 20.0);
+                if inside {
+                    ui.p.fill(b, 10.0, c.accent);
+                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
+                } else {
+                    ui.p.stroke(b, 10.0, 1.5, c.faint);
+                }
+            }
+        }
+    }
+}
+
+/// Which words in an app's name put it where. The first match counts; the rest is left alone rather than guessed at.
+const KINDS: [(&str, &[&str]); 7] = [
+    ("Internet", &["chrome", "edge", "firefox", "opera", "brave", "vivaldi"]),
+    ("Conversas", &["whatsapp", "telegram", "discord", "teams", "zoom", "skype", "outlook", "slack", "messenger", "mail", "e-mail"]),
+    ("Trabalho", &["word", "excel", "powerpoint", "onenote", "access", "acrobat", "pdf", "notion", "libreoffice", "planilha", "calculadora", "calculator"]),
+    ("Criação", &["photoshop", "illustrator", "premiere", "after effects", "capcut", "canva", "figma", "blender", "gimp", "inkscape", "obs studio", "davinci", "paint", "audacity", "lightroom"]),
+    ("Projetos", &["visual studio", "code", "android studio", "github", "git", "claude", "chatgpt", "cursor", "obsidian", "terminal", "powershell", "docker", "python"]),
+    ("Jogos", &["steam", "epic games", "xbox", "riot", "valorant", "minecraft", "roblox", "rockstar", "battle.net", "ubisoft", "ea app", "gog galaxy", "fivem"]),
+    ("Música e vídeo", &["spotify", "vlc", "netflix", "youtube", "prime video", "disney", "itunes", "deezer", "media player", "filmes"]),
+];
+fn kind(name: &str, id: &str) -> Option<usize> {
+    let name = format!(" {} ", name.to_lowercase());
+    if ["uninstall", "desinstal", "leia-me", "readme", "help", "ajuda"].iter().any(|w| name.contains(w)) {
+        return None;
+    }
+    if id.starts_with("steam:") {
+        return KINDS.iter().position(|k| k.0 == "Jogos");
+    }
+    // At the start of a word: "code" is not in "barcode".
+    KINDS.iter().position(|k| k.1.iter().any(|w| name.match_indices(w).any(|(i, _)| name[..i].ends_with(|c: char| !c.is_alphanumeric()))))
+}
+/// Folders for what is on this computer, without what is in one already.
+pub fn ready(st: &State) -> Vec<Folder> {
+    let taken: Vec<&String> = st.cfg.desk.folders.iter().flat_map(|f| &f.items).collect();
+    let mut all: Vec<Folder> = KINDS.iter().map(|k| Folder { name: k.0.into(), ..Default::default() }).collect();
+    for a in st.apps.iter().filter(|a| !taken.contains(&&a.id)) {
+        if let Some(k) = kind(&a.name, &a.id) {
+            all[k].items.push(a.id.clone());
+        }
+    }
+    all.retain(|f| f.items.len() > 1);
+    for f in &mut all {
+        if f.items.len() <= 4 {
+            f.size = FolderSize::Small;
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn apps_find_their_folder() {
+        let k = |n: &str| kind(n, "x").map(|i| KINDS[i].0);
+        assert_eq!(k("Google Chrome"), Some("Internet"));
+        assert_eq!(k("Visual Studio Code"), Some("Projetos"));
+        assert_eq!(k("Barcode Maker"), None);
+        assert_eq!(k("Uninstall Steam"), None);
+        assert_eq!(kind("Qualquer", "steam://rungameid/1").map(|i| KINDS[i].0), Some("Jogos"));
+        assert!(is_file("C:\\a.pdf") && !is_file("Microsoft.Paint_8wekyb!App"));
+    }
+}

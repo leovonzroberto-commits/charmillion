@@ -26,6 +26,14 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// The widgets on the desktop.
+    DeskItem { Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System, Quick }
+);
+choice!(
+    /// How many icons a folder on the desktop shows without being opened: 3×3, 4×4 or 2×2.
+    FolderSize { Big, Huge, Small }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -144,6 +152,7 @@ pub struct Config {
     pub search: SearchCfg,
     pub alerts: Alerts,
     pub games: Games,
+    pub desk: Desk,
     pub feeds: Feeds,
     pub ai: Ai,
 }
@@ -182,6 +191,21 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// The theme chosen in the gallery, if any.
+    pub gallery: String,
+    pub mine: Mine,
+}
+
+/// What it looked like before the first theme of the gallery.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mine {
+    pub kept: bool,
+    pub wallpaper: String,
+    pub theme: Theme,
+    pub accent: String,
+    pub tint: f32,
+    pub model: Model,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -339,6 +363,8 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            gallery: String::new(),
+            mine: Mine::default(),
         }
     }
 }
@@ -367,6 +393,54 @@ impl Default for Bar {
         }
     }
 }
+/// A group of apps and files on the desktop. It only points at them: nothing on the disk is moved or deleted.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub name: String,
+    pub size: FolderSize,
+    /// Apps by their id, files by their path.
+    pub items: Vec<String>,
+    /// Where the user put it, in units of the interface; `None`: the first free place.
+    pub at: Option<(f32, f32)>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Desk {
+    pub on: bool,
+    pub left: bool,
+    pub items: Vec<DeskItem>,
+    pub folders: Vec<Folder>,
+}
+impl Default for Desk {
+    fn default() -> Self {
+        use DeskItem::*;
+        Self { on: true, left: false, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+    }
+}
+impl Desk {
+    pub fn shows(&self, i: DeskItem) -> bool {
+        self.on && self.items.contains(&i)
+    }
+    /// Put a widget on the desktop or take it off; it comes back to its usual place in the row.
+    pub fn switch(&mut self, i: DeskItem) {
+        if self.items.contains(&i) {
+            self.items.retain(|x| *x != i);
+        } else {
+            self.items = DeskItem::ALL.iter().copied().filter(|x| *x == i || self.items.contains(x)).collect();
+        }
+    }
+    /// Put things into a folder; what is in there already stays where it is.
+    pub fn add(&mut self, folder: usize, items: impl IntoIterator<Item = String>) {
+        let Some(f) = self.folders.get_mut(folder) else { return };
+        for i in items {
+            if !i.is_empty() && !f.items.contains(&i) {
+                f.items.push(i);
+            }
+        }
+    }
+}
+
 impl Default for Home {
     fn default() -> Self {
         Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
@@ -441,6 +515,7 @@ impl Config {
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
+            desk: section(&t, "desk"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };
@@ -467,6 +542,14 @@ impl Config {
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
+        }
+        let mut seen = vec![];
+        self.desk.items.retain(|i| !seen.contains(i) && {
+            seen.push(*i);
+            true
+        });
+        for f in &mut self.desk.folders {
+            f.at = f.at.filter(|a| a.0.is_finite() && a.1.is_finite());
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -565,5 +648,20 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn folders_and_widgets_survive_the_file() {
+        let mut c = Config::default();
+        c.desk.folders.push(Folder { name: "Trabalho".into(), at: Some((120.0, 24.0)), ..Default::default() });
+        c.desk.add(0, ["a".to_string(), "a".into(), String::new(), "C:\\x.pdf".into()]);
+        c.desk.add(7, ["b".to_string()]);
+        c.desk.switch(DeskItem::Music);
+        assert_eq!(c.desk.folders[0].items, ["a", "C:\\x.pdf"]);
+        let t = toml::to_string(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&t).unwrap().desk, c.desk);
+        c.desk.switch(DeskItem::Music);
+        assert_eq!(c.desk.items, Desk::default().items);
+        // Settings of a version without widgets get them.
+        assert!(toml::from_str::<Config>("").unwrap().desk.on);
     }
 }

@@ -63,6 +63,8 @@ pub fn draw(ui: &mut Ui) {
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
+    ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::CAMERA, "Capturar tela", Act::Snip);
+    ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::MIC, "Falar", Act::Voice);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
@@ -333,10 +335,14 @@ pub fn body(ui: &mut Ui) {
             }
         }
         Tab::Notes => {
+            // Before the list, so that it is there without scrolling.
+            let mut top = a.cut_top(34.0);
+            ui.button(top.cut_right(118.0).inset(0.0, 2.0), Some(g::DELETE), "Limpar tudo", Kind::Normal, Act::NotesClear);
+            ui.text("Botão do meio apaga uma", top.inset(8.0, 0.0), 11.5, 400, c.faint);
             for n in &st.notes {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id)).alt = Act::Open(What::Menu(Menu::Note(n.id)));
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
@@ -346,7 +352,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }

@@ -3,10 +3,12 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::FolderSize;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -72,6 +74,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(None);
+            for (n, f) in st.cfg.desk.folders.iter().enumerate().filter(|f| !f.1.items.contains(id)).take(5) {
+                let id = id.clone();
+                v.push(i(g::FOLDER, &format!("Pôr em “{}”", f.name), Act::Set(Rc::new(move |c| c.desk.add(n, [id.clone()])))));
+            }
+            v.push(i(g::ADD, "Nova pasta com ele", Act::NewFolder(Some(id.clone()))));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
@@ -88,11 +96,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar => {
             let mut v = vec![];
+            if st.unread() > 0 {
+                v = vec![i(g::BELL, "Limpar notificações", Act::NotesClear), None];
+            }
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Horizonte"), Act::Open(What::Update)), None];
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::CAMERA, "Capturar tela", Act::Snip),
+                i(g::MIC, "Falar", Act::Voice),
+                i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
+                i(g::SCREEN, "Widgets e pastas", Act::Open(What::Settings(Page::Desk))),
+                i(g::PICTURE, "Temas", Act::Open(What::Settings(Page::Themes))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
@@ -101,6 +117,42 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
             v
+        }
+        Menu::Folder(n) => {
+            let n = *n;
+            let Some(f) = st.cfg.desk.folders.get(n) else { return vec![] };
+            let size = |label: &str, s: FolderSize| i(if f.size == s { g::CHECK } else { NONE }, label, Act::Set(Rc::new(move |c| c.desk.folders.get_mut(n).into_iter().for_each(|f| f.size = s))));
+            vec![
+                i(g::FOLDER, "Abrir pasta", Act::Open(What::Folder(n))),
+                i(g::FILE, "Adicionar arquivo…", Act::FolderFile(n)),
+                None,
+                size("Pequena", FolderSize::Small),
+                size("Grande", FolderSize::Big),
+                size("Enorme", FolderSize::Huge),
+                None,
+                i(g::ADD, "Nova pasta", Act::NewFolder(None)),
+                bad(g::DELETE, "Desfazer pasta", super::folder::undo(n)),
+            ]
+        }
+        Menu::InFolder(n, k) => {
+            let (n, k) = (*n, *k);
+            let Some(x) = st.cfg.desk.folders.get(n).and_then(|f| f.items.get(k)) else { return vec![] };
+            let mut v = vec![i(g::WINDOW, tr("Open"), super::folder::go(x))];
+            if super::folder::is_file(x) {
+                v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(x.clone())));
+            }
+            v.extend([None, i(g::CLOSE, "Tirar da pasta", super::folder::take_out(n, x.clone()))]);
+            v
+        }
+        Menu::Note(id) => {
+            let Some(x) = st.notes.iter().find(|x| x.id == *id) else { return vec![] };
+            vec![
+                i(g::WINDOW, tr("Open"), Act::NoteOpen(*id)),
+                None,
+                i(g::CLOSE, "Apagar", Act::NoteDismiss(*id)),
+                i(g::BELL, &format!("Apagar todas de {}", x.app), Act::NotesFrom(x.app.clone())),
+                bad(g::DELETE, "Limpar tudo", Act::NotesClear),
+            ]
         }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();

@@ -45,6 +45,8 @@ pub enum Ev {
     Char(char),
     Ime(Ime),
     Active(isize, bool),
+    /// A shortcut that works everywhere.
+    Hotkey(i32),
     /// The shell hook: code and window.
     Shell(u32, isize),
     Clipboard,
@@ -241,6 +243,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
             }
+            WM_HOTKEY => push(Ev::Hotkey(w.0 as i32)),
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
@@ -304,12 +307,17 @@ pub fn register() -> Result<()> {
 fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
+pub const SPEAK: i32 = 3;
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
+        // Print Screen may belong to Windows or another program already; with Ctrl it hardly ever does.
+        let _ = RegisterHotKey(Some(h), 1, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32);
+        let _ = RegisterHotKey(Some(h), 2, MOD_CONTROL | MOD_NOREPEAT, VK_SNAPSHOT.0 as u32);
+        let _ = RegisterHotKey(Some(h), SPEAK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F.0 as u32);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
@@ -365,6 +373,12 @@ pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i3
 pub fn visible(h: isize, on: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    }
+}
+/// Above all windows, or below them, just in front of the desktop.
+pub fn layer(h: isize, front: bool) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(if front { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 pub fn raise(h: isize) {

@@ -1,0 +1,96 @@
+//! The gallery of themes: a wallpaper with the colours and the bar that go with it, chosen with one click.
+use smooth_core::config::{Config, Mine, Model, Theme};
+use smooth_platform::{util, wallpaper};
+use std::path::PathBuf;
+
+pub struct Look {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub sub: &'static str,
+    pub dark: bool,
+    pub accent: &'static str,
+    pub tint: f32,
+    pub model: Model,
+    picture: &'static [u8],
+}
+
+macro_rules! looks {
+    ($($id:literal, $name:literal, $sub:literal, $dark:literal, $accent:literal, $tint:literal, $model:ident;)+) => {
+        &[$(Look { id: $id, name: $name, sub: $sub, dark: $dark, accent: $accent, tint: $tint, model: Model::$model, picture: include_bytes!(concat!("../res/themes/", $id, ".jpg")) }),+]
+    };
+}
+
+pub const ALL: &[Look] = looks! {
+    "seda-noite", "Seda noite", "Grafite e champanhe", true, "#e8cda6", 0.62, Vidro;
+    "seda-dia", "Seda dia", "Claro e suave", false, "#8a5f2a", 0.72, Vidro;
+    "grafite", "Grafite", "Neutro e discreto", true, "#d8dce6", 0.66, Vidro;
+    "esmeralda", "Esmeralda", "Verde profundo", true, "#9fe3bd", 0.62, Vidro;
+    "oceano", "Oceano", "Azul intenso", true, "#a8d6ff", 0.62, Vidro;
+    "ametista", "Ametista", "Roxo e lilás", true, "#e6b8f0", 0.62, Vidro;
+    "rubi", "Rubi", "Vinho e coral", true, "#ffb9a8", 0.64, Vidro;
+    "horizonte-noite", "Horizonte noite", "Linha fina, ilha no topo", true, "#ffd9a8", 0.62, Horizonte;
+    "horizonte-dia", "Horizonte dia", "Linha fina, tons de areia", true, "#ffd9a8", 0.62, Horizonte;
+};
+
+fn dir() -> PathBuf {
+    util::data_dir().join("temas")
+}
+impl Look {
+    pub fn file(&self) -> PathBuf {
+        dir().join(format!("{}.jpg", self.id))
+    }
+    pub fn apply(&self, c: &mut Config) {
+        c.look.gallery = self.id.into();
+        c.look.theme = if self.dark { Theme::Dark } else { Theme::Light };
+        c.look.accent = self.accent.into();
+        c.look.tint = self.tint;
+        c.bar.model = self.model;
+    }
+    /// Still as it was chosen, and not changed by hand since.
+    pub fn on(&self, c: &Config) -> bool {
+        c.look.gallery == self.id && c.look.accent == self.accent && c.bar.model == self.model && c.look.theme == if self.dark { Theme::Dark } else { Theme::Light }
+    }
+}
+
+/// Windows wants the wallpaper as a file. Slow; not for the thread of the interface.
+pub fn unpack() {
+    let _ = std::fs::create_dir_all(dir());
+    for l in ALL {
+        let f = l.file();
+        if std::fs::metadata(&f).map(|m| m.len()).ok() != Some(l.picture.len() as u64) {
+            let _ = std::fs::write(f, l.picture);
+        }
+    }
+}
+
+/// What it looks like without a theme, to come back to.
+pub fn mine(c: &Config, at: (i32, i32)) -> Mine {
+    let picture = match wallpaper::current(at.0, at.1) {
+        // Windows overwrites this one with every change, so it takes a copy.
+        wallpaper::Picture::File(p) if p.ends_with("TranscodedWallpaper") => {
+            let copy = dir().join("meu-fundo.jpg");
+            let _ = std::fs::create_dir_all(dir());
+            std::fs::copy(&p, &copy).map(|_| copy.to_string_lossy().into_owned()).unwrap_or(p)
+        }
+        wallpaper::Picture::File(p) => p,
+        wallpaper::Picture::Colour(..) => String::new(),
+    };
+    Mine { kept: true, wallpaper: picture, theme: c.look.theme, accent: c.look.accent.clone(), tint: c.look.tint, model: c.bar.model }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_theme_is_complete_and_knows_when_it_is_on() {
+        for (n, l) in ALL.iter().enumerate() {
+            assert!(l.picture.starts_with(&[0xff, 0xd8]), "{}", l.id);
+            assert!(smooth_core::color::Color::parse(l.accent).is_some(), "{}", l.id);
+            let mut c = Config::default();
+            l.apply(&mut c);
+            c.repair();
+            assert!(ALL.iter().enumerate().all(|(m, o)| o.on(&c) == (m == n)), "{}", l.id);
+        }
+    }
+}

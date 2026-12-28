@@ -221,6 +221,67 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NotesFrom(app) => {
+                let gone: Vec<u32> = self.st.notes.iter().filter(|n| n.app == app).map(|n| n.id).collect();
+                gone.into_iter().for_each(|id| self.dismiss(id));
+            }
+            Act::NewFolder(first) => {
+                let n = self.st.cfg.desk.folders.len();
+                self.set(|c| {
+                    c.desk.on = true;
+                    c.desk.folders.push(smooth_core::config::Folder { name: "Nova pasta".into(), ..Default::default() });
+                    c.desk.add(n, first);
+                });
+                self.open(What::Folder(n), Some(at.monitor), None);
+                // An empty one is of no use yet.
+                self.st.choosing = self.st.cfg.desk.folders[n].items.is_empty();
+            }
+            Act::FolderFile(n) => {
+                self.close(false);
+                crate::jobs::choose_file(&self.link, n);
+            }
+            Act::FolderEdit => {
+                self.st.choosing ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FolderUndo(n) => {
+                // The panel belongs to a number that is about to mean another folder.
+                self.st.field = None;
+                self.close(false);
+                self.set(|c| {
+                    if n < c.desk.folders.len() {
+                        c.desk.folders.remove(n);
+                    }
+                });
+            }
+            Act::Snip => {
+                self.close(false);
+                if !self.run.hands_off {
+                    let windows = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+                    crate::snip::start(&self.link, windows);
+                }
+            }
+            Act::Voice => {
+                if !std::mem::replace(&mut self.st.listening, true) {
+                    self.close(false);
+                    self.say("Ouvindo…", "Diga: abrir Chrome, procurar contrato");
+                    crate::jobs::listen(&self.link);
+                    self.dirty |= topic::VOICE;
+                }
+            }
+            Act::ReadyFolders => {
+                let made = crate::views::folder::ready(&self.st);
+                if made.is_empty() {
+                    self.say("Nada novo para juntar", "Seus apps já estão nas pastas");
+                } else {
+                    self.set(|c| {
+                        c.desk.on = true;
+                        c.desk.folders.extend(made);
+                    });
+                    self.close(false);
+                    self.say("Pastas prontas", "Arraste para mudar de lugar");
+                }
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
@@ -344,6 +405,39 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
+            Act::Theme(n) => {
+                let picture = match n.and_then(|n| crate::themes::ALL.get(n)) {
+                    Some(l) => {
+                        // Only what was there before the first of them counts as the user's own.
+                        if self.st.cfg.look.gallery.is_empty() {
+                            let m = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
+                            let mine = crate::themes::mine(&self.st.cfg, m);
+                            self.set(|c| c.look.mine = mine);
+                        }
+                        self.set(|c| l.apply(c));
+                        l.file().to_string_lossy().into_owned()
+                    }
+                    None => {
+                        let mine = self.st.cfg.look.mine.clone();
+                        if !mine.kept {
+                            return;
+                        }
+                        let picture = mine.wallpaper.clone();
+                        self.set(|c| {
+                            (c.look.theme, c.look.accent, c.look.tint, c.bar.model) = (mine.theme, mine.accent, mine.tint, mine.model);
+                            c.look.gallery.clear();
+                            c.look.mine = Default::default();
+                        });
+                        picture
+                    }
+                };
+                if !self.run.hands_off {
+                    util::thread("set wallpaper", move || {
+                        crate::themes::unpack();
+                        wallpaper::set(&picture);
+                    });
+                }
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -428,6 +522,105 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// What the microphone brought back.
+    pub fn heard(&mut self, h: smooth_platform::voice::Heard) {
+        use smooth_core::voice::{understand, Order};
+        use smooth_platform::voice::Heard;
+        self.st.listening = false;
+        self.dirty |= topic::VOICE;
+        let at = self.keyboard();
+        let text = match h {
+            Heard::Text(t) => t,
+            Heard::Silence => return self.say("Não ouvi nada", "Clique no microfone e fale de novo"),
+            Heard::Off => {
+                self.say("Ligue o reconhecimento de fala", "Abri a tela do Windows onde ele fica");
+                return self.act(Act::Url("ms-settings:privacy-speech".into()), at);
+            }
+            Heard::Microphone => {
+                self.say("Não consegui usar o microfone", "Abri a tela de permissão do Windows");
+                return self.act(Act::Url("ms-settings:privacy-microphone".into()), at);
+            }
+            Heard::Language => {
+                self.say("Falta a voz em português", "Em Idioma, instale a fala do Português (Brasil)");
+                return self.act(Act::Url("ms-settings:regionlanguage".into()), at);
+            }
+            Heard::Failed(code) => return self.say("A voz não funcionou", &format!("Código {code}")),
+        };
+        self.st.heard.clone_from(&text);
+        let find = |a: &mut App, q: String| {
+            a.open(What::Start, None, None);
+            a.st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(&q));
+            a.dirty |= topic::EDIT;
+            a.edited(Field::Search);
+        };
+        match understand(&text) {
+            Order::Open(name) => match self.meant(&name) {
+                Some((title, act)) => {
+                    self.act(act, at);
+                    self.say("Abrindo", &title);
+                }
+                None => find(self, name),
+            },
+            Order::Close(name) => {
+                let best = self.st.tasks.iter().filter(|t| !t.windows.is_empty()).filter_map(|t| Some((smooth_core::search::score(&name, &self.st.app_name(&t.id))?, t.id.clone()))).max();
+                match best {
+                    Some((_, id)) => {
+                        let title = self.st.app_name(&id);
+                        for h in self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)) {
+                            wins::close(h.hwnd);
+                        }
+                        self.say("Fechando", &title);
+                    }
+                    None => self.say("Não está aberto", &name),
+                }
+            }
+            Order::Find(q) => find(self, q),
+            Order::Web(q) => {
+                let url = self.st.cfg.search.engine.url(&q);
+                self.act(Act::Url(url), at);
+            }
+            Order::Volume(up) => self.volume(if up { 10 } else { -10 }),
+            Order::Mute => self.key(smooth_platform::keys::Key::Mute),
+            Order::Play => self.act(Act::Media(media::Cmd::Toggle), at),
+            Order::Next => self.act(Act::Media(media::Cmd::Next), at),
+            Order::Previous => self.act(Act::Media(media::Cmd::Prev), at),
+            Order::Desktop => self.show_desktop(),
+            Order::Themes => self.open(What::Settings(Page::Themes), None, None),
+            Order::Widgets => self.open(What::Settings(Page::Desk), None, None),
+            Order::Ai => self.open(What::Widget(smooth_core::config::Island::Ai), None, None),
+            Order::ClearNotes => {
+                self.act(Act::NotesClear, at);
+                self.say("Pronto", "Notificações apagadas");
+            }
+            Order::Shot => self.act(Act::Snip, at),
+            Order::Nothing => self.say("Não entendi", &text),
+        }
+    }
+    /// The thing that goes by this name: a folder on the desktop, a place Windows knows, or an app.
+    fn meant(&self, name: &str) -> Option<(String, Act)> {
+        use smooth_core::voice::plain;
+        let said = plain(name);
+        if let Some(n) = self.st.cfg.desk.folders.iter().position(|f| plain(&f.name) == said) {
+            return Some((self.st.cfg.desk.folders[n].name.clone(), Act::Open(What::Folder(n))));
+        }
+        let known = [
+            ("downloads", "shell:Downloads"),
+            ("documentos", "shell:Personal"),
+            ("imagens", "shell:My Pictures"),
+            ("fotos", "shell:My Pictures"),
+            ("videos", "shell:My Video"),
+            ("musicas", "shell:My Music"),
+            ("lixeira", "shell:RecycleBinFolder"),
+            ("configuracoes", "ms-settings:"),
+        ];
+        if let Some((_, to)) = known.iter().find(|k| k.0 == said) {
+            return Some((name.into(), Act::Url(to.to_string())));
+        }
+        let best = self.st.apps.iter().filter_map(|a| Some((smooth_core::search::score(name, &a.name)?, a))).max_by_key(|x| x.0)?;
+        // What is open comes forward instead of starting twice.
+        let act = if self.st.tasks.iter().any(|t| t.id == best.1.id && !t.windows.is_empty()) { Act::App(best.1.id.clone()) } else { Act::Launch(best.1.id.clone()) };
+        Some((best.1.name.clone(), act))
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
@@ -607,7 +800,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -617,6 +810,15 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Folder => {
+                if let Some(What::Folder(n)) = self.panel().cloned().filter(|_| !t.is_empty()) {
+                    self.set(|c| {
+                        if let Some(f) = c.desk.folders.get_mut(n) {
+                            f.name = t;
+                        }
+                    });
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

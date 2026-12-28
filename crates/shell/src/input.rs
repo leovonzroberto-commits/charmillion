@@ -58,6 +58,11 @@ impl App {
     }
 
     pub fn input(&mut self, e: Ev) {
+        if let Some(e) = self.on_desk(e) {
+            self.on_glass(e);
+        }
+    }
+    fn on_glass(&mut self, e: Ev) {
         match e {
             Ev::Move(h, x, y) => self.moved(h, x, y),
             Ev::Leave(h) => {
@@ -465,6 +470,7 @@ impl App {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
+                        Act::NoteOpen(id) => self.act(Act::NoteDismiss(id), at),
                         _ => {}
                     },
                 }
@@ -1248,8 +1254,11 @@ impl App {
             None => self.after(Tick::Unhover, 350),
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        if self.dropped_on_desk(h, &files) {
+            return;
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

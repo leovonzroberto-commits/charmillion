@@ -19,6 +19,8 @@ const ROW_RADIUS: f32 = 14.0;
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
+        Page::Themes => (g::PICTURE, "Temas"),
+        Page::Desk => (g::SCREEN, "Área de trabalho"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
@@ -160,6 +162,55 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// The gallery: a small picture of each theme, with its bar.
+    fn themes(&mut self) {
+        const COLS: usize = 3;
+        const GAP: f32 = 14.0;
+        let w = (self.a.w - GAP * (COLS - 1) as f32) / COLS as f32;
+        let tall = (w * 9.0 / 16.0).round();
+        for (row, chunk) in crate::themes::ALL.chunks(COLS).enumerate() {
+            let line = self.a.cut_top(tall + 62.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (k, l) in chunk.iter().enumerate() {
+                let on = l.on(&self.ui.st.cfg);
+                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, tall + 50.0);
+                let act = Act::Theme(Some(row * COLS + k));
+                let s = self.ui.spot(r, l.name, 16.0, act);
+                s.role = Role::Radio(on);
+                s.detail = l.sub.into();
+                let pic = rect(r.x, r.y, w, tall);
+                self.ui.p.fill(pic, 14.0, c.card);
+                if self.ui.p.sees(pic) {
+                    if let Some(b) = self.ui.st.icon(&format!("wall:{}", l.file().to_string_lossy())) {
+                        self.ui.p.image(&b, pic, 14.0, 1.0);
+                    }
+                }
+                let accent = smooth_core::color::Color::parse(l.accent).unwrap_or(c.accent);
+                let glass = if l.dark { smooth_core::color::Color::BLACK.alpha(0.62) } else { smooth_core::color::Color::WHITE.alpha(0.8) };
+                let y = pic.bottom() - 14.0;
+                if l.model == Model::Vidro {
+                    for (x, w) in [(pic.x + 8.0, 40.0), (pic.cx() - 19.0, 38.0), (pic.right() - 42.0, 34.0)] {
+                        self.ui.p.fill(rect(x, y, w, 8.0), 4.0, glass);
+                    }
+                    self.ui.p.circle(pic.cx() - 14.0, y + 4.0, 1.8, accent);
+                } else {
+                    self.ui.p.fill(rect(pic.cx() - 14.0, pic.y + 6.0, 28.0, 6.0), 3.0, glass);
+                    self.ui.p.fill(rect(pic.x + 10.0, pic.bottom() - 9.0, pic.w - 20.0, 1.5), 0.75, accent);
+                }
+                if on {
+                    self.ui.p.stroke(pic, 14.0, 2.5, c.accent);
+                }
+                self.ui.text(l.name, rect(r.x + 4.0, pic.bottom() + 7.0, w - 28.0, 20.0), 13.5, 600, c.text);
+                self.ui.text(l.sub, rect(r.x + 4.0, pic.bottom() + 26.0, w - 8.0, 18.0), 12.0, 400, c.dim);
+                if on {
+                    self.ui.p.icon(g::CHECK, rect(r.right() - 24.0, pic.bottom() + 7.0, 20.0, 20.0), 13.0, c.accent);
+                }
+            }
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -213,6 +264,31 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
+        Page::Themes => {
+            l.note("Um clique troca o fundo da tela, as cores e o estilo da barra.");
+            l.a.cut_top(6.0);
+            l.themes();
+            if cfg.look.mine.kept {
+                l.section("Seu visual");
+                l.button("Voltar ao meu visual", "Traz de volta o fundo e as cores de antes da galeria", "Voltar", Act::Theme(None));
+            }
+        }
+        Page::Desk => {
+            l.toggle("Mostrar na área de trabalho", "Widgets e pastas ficam atrás das janelas", cfg.desk.on, |c| c.desk.on ^= true);
+            l.section("Pastas");
+            l.button("Nova pasta", "Junte apps e arquivos num quadro grande", "Criar", Act::NewFolder(None));
+            l.button("Organizar meus apps", "Cria pastas por assunto: Internet, Trabalho, Jogos…", "Organizar", Act::ReadyFolders);
+            for (n, f) in cfg.desk.folders.iter().enumerate() {
+                l.button(&f.name, &super::folder::count(f.items.len()), "Abrir", Act::Open(What::Folder(n)));
+            }
+            l.note("Pôr algo numa pasta não move nem apaga o original. Arraste arquivos do Windows para cima dela.");
+            l.section("Widgets");
+            l.pick("Lado da tela", "", picks!(cfg.desk.left, desk.left; "Direita" => false, "Esquerda" => true));
+            for i in DeskItem::ALL.iter().copied() {
+                let (name, sub, _) = super::desk::name(i);
+                l.switch(name, sub, cfg.desk.items.contains(&i), Act::Set(Rc::new(move |c| c.desk.switch(i))));
+            }
+        }
         Page::Look => {
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
@@ -249,7 +325,7 @@ fn rows(l: &mut List, p: Page) {
                     picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
                 );
             }
-            l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            l.toggle(tr("Floating panels"), "Os ajustes abrem acima da barra. No Vidro, a ilha sempre cresce no lugar", cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),

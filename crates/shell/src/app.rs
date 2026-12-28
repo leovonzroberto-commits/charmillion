@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DeskItem, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -349,6 +349,7 @@ impl App {
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
         a.wallpaper();
+        util::thread("themes", crate::themes::unpack);
         a.power();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
@@ -357,6 +358,9 @@ impl App {
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
+        } else if !run.hands_off {
+            // Show at once what the island does.
+            a.say("Ilha ligada", "Clique aqui para abrir o painel");
         }
         Ok(a)
     }
@@ -492,8 +496,11 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
+        // On the desktop a look every now and then is enough.
+        let desk = self.visible && !self.game && self.st.cfg.desk.shows(DeskItem::System);
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let bar_stats = bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar_stats || desk;
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -502,6 +509,8 @@ impl App {
                     250
                 } else if widget.is_some() {
                     1000
+                } else if desk && !bar_stats {
+                    4000
                 } else {
                     2000
                 },
@@ -566,7 +575,7 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
+                    disks: widget == Some(Island::Disk) || disk_bar || self.st.cfg.desk.shows(DeskItem::System),
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
@@ -674,7 +683,7 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) || self.st.cfg.desk.shows(DeskItem::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -743,11 +752,16 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Folder(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
                 }
+            }
+            Ev::Hotkey(n) => {
+                let act = if n == win::SPEAK { Act::Voice } else { Act::Snip };
+                let at = self.keyboard();
+                self.act(act, at);
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
@@ -902,6 +916,14 @@ impl App {
     /// Another window came to the front.
     fn activated(&mut self) {
         let h = wins::root_owner(wins::foreground());
+        // "Show desktop" lifts the desktop over everything that was not minimised.
+        let bare = wins::is_desktop(h) && self.st.wins.iter().all(|w| w.minimized);
+        for s in &mut self.screens {
+            if s.desk.as_mut().is_some_and(|d| d.come_forward(bare)) {
+                // The bar and its panels stay above it.
+                s.raise();
+            }
+        }
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
@@ -1163,6 +1185,17 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::Snipped(p, c) => {
+                let done = clipboard::write(self.link_host(), &clipboard::Clip::Image(p));
+                match c {
+                    Some(c) if self.st.cfg.feeds.clipboard && self.st.cfg.alerts.shots => self.copied(c),
+                    Some(_) => self.say("Captura salva", "Em Imagens, na pasta Capturas Horizonte"),
+                    None if done => self.say("Captura copiada", "Não consegui salvar o arquivo, mas dá para colar"),
+                    None => self.say("A captura não funcionou", "Tente de novo"),
+                }
+            }
+            Msg::Heard(h) => self.heard(h),
+            Msg::FolderFile(n, path) => self.set(|c| c.desk.add(n, [path])),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1657,6 +1690,8 @@ impl App {
                 screen.vanish(false);
             }
         }
+        // What was typed belongs to the panel that is still there.
+        self.set_field(None);
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
@@ -1742,6 +1777,11 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::Folder(n) => {
+                self.st.choosing = false;
+                let name = self.st.cfg.desk.folders.get(*n).map_or("", |f| f.name.as_str());
+                self.st.drafts.insert(Field::Folder, TextBox::new(name));
+            }
             What::Settings(_) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
@@ -1758,6 +1798,8 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        // The name of a folder belongs to the one that is still open.
+        self.commit_field();
         let Some(p) = self.shown.panel.take() else { return };
         if p.what == What::Switcher {
             self.clear_switch();

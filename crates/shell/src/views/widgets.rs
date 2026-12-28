@@ -261,7 +261,7 @@ pub fn window_name(w: &Window) -> String {
     .to_string()
 }
 /// The accounts of the panel.
-fn plans(st: &State) -> impl Iterator<Item = &Plan> {
+pub(super) fn plans(st: &State) -> impl Iterator<Item = &Plan> {
     st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 != Seat::Hidden).map(|x| x.0)
 }
 const HEAD: f32 = 30.0;

@@ -67,6 +67,9 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    FolderFile(usize, String),
+    Snipped(Pixels, Option<Copied>),
+    Heard(smooth_platform::voice::Heard),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -529,10 +532,22 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 }
 
 /// Let the user choose a picture for an app.
+pub fn listen(link: &Link) {
+    let link = link.clone();
+    thread("voice", move || link.send(Msg::Heard(smooth_platform::voice::listen())));
+}
+pub fn choose_file(link: &Link, folder: usize) {
+    let link = link.clone();
+    thread("folder file", move || {
+        if let Some(p) = crate::pick::file(false) {
+            link.send(Msg::FolderFile(folder, p));
+        }
+    });
+}
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::file() {
+        if let Some(p) = crate::pick::file(true) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });

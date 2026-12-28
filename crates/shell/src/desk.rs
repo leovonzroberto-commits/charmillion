@@ -1,0 +1,376 @@
+//! What rests on the desktop of one screen, widgets and folders: a pair of windows like that of the bar, but behind all others.
+use crate::acts::At;
+use crate::app::App;
+use crate::layout;
+use crate::overlay::{Panel, Slot};
+use crate::state::*;
+use crate::surface::{px, Cx, Place, Surface};
+use crate::ui::Spot;
+use crate::views::{self, folder};
+use crate::win::{self, Button, Ev};
+use smooth_compose::{Gfx, GlassStyle};
+use smooth_core::config::{Edge, Model};
+use smooth_core::{rect, Rect};
+use smooth_platform::util::{self, Monitor};
+use std::rc::Rc;
+use std::time::Instant;
+use windows::core::*;
+use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::*;
+
+const GAP: f32 = 12.0;
+const EDGE: f32 = 24.0;
+/// The first column of icons on the desktop.
+const ICONS: f32 = 104.0;
+/// Pointer travel that turns a click into moving a folder.
+const DRAG: f32 = 6.0;
+
+/// A button that went down: on what, with which button, where, and the corner of the folder from there.
+struct Down {
+    at: (What, Place),
+    button: Button,
+    from: (f32, f32),
+    grip: Option<(usize, f32, f32)>,
+}
+
+pub struct Desk {
+    m: Monitor,
+    show: isize,
+    pub input: isize,
+    _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    cards: Vec<Surface>,
+    region: Vec<(i32, i32, i32, i32, i32)>,
+    hot: Option<(What, Place)>,
+    down: Option<Down>,
+    front: bool,
+}
+
+/// Cards from the top along one side; those that do not fit start another column towards the middle.
+fn columns(cards: &[(What, f32)], w: f32, top: f32, bottom: f32, left: bool) -> Vec<(What, Rect)> {
+    let (mut col, mut y) = (0, top);
+    let mut v = vec![];
+    for (i, h) in cards {
+        if y + h > bottom && y > top {
+            (col, y) = (col + 1, top);
+        }
+        // Half of the screen stays free for icons and folders.
+        if col > 0 && (col + 1) as f32 * (views::desk::W + GAP) + EDGE > w * 0.5 || y + h > bottom {
+            break;
+        }
+        let off = EDGE + col as f32 * (views::desk::W + GAP);
+        v.push((i.clone(), rect(if left { off } else { w - off - views::desk::W }, y, views::desk::W, *h)));
+        y += h + GAP;
+    }
+    v
+}
+fn meets(a: &Rect, b: &Rect) -> bool {
+    a.x < b.right() + GAP && b.x < a.right() + GAP && a.y < b.bottom() + GAP && b.y < a.bottom() + GAP
+}
+/// The first place for something of this size that is still free, line by line.
+fn free(taken: &[(What, Rect)], s: (f32, f32), w: f32, top: f32, bottom: f32, from: f32) -> Option<Rect> {
+    let mut y = top;
+    while y + s.1 <= bottom {
+        let mut x = from;
+        while x + s.0 <= w - EDGE {
+            let r = rect(x, y, s.0, s.1);
+            match taken.iter().find(|t| meets(&t.1, &r)) {
+                // Nothing fits before the end of what is in the way.
+                Some(t) => x = t.1.right() + GAP,
+                None => return Some(r),
+            }
+        }
+        y += GAP;
+    }
+    None
+}
+
+fn places(st: &State, w: f32, h: f32) -> Vec<(What, Rect)> {
+    let cfg = &st.cfg;
+    let (mut top, mut bottom) = (EDGE, h - EDGE);
+    if cfg.bar.edge == Edge::Top || cfg.bar.model == Model::Horizonte {
+        top = layout::STRIP + GAP;
+    }
+    if cfg.bar.edge == Edge::Bottom {
+        bottom = h - layout::STRIP - GAP;
+    }
+    let cards: Vec<_> = cfg.desk.items.iter().map(|i| (What::Desk(*i), views::desk::height(st, *i))).collect();
+    let mut v = columns(&cards, w, top, bottom, cfg.desk.left);
+    let mut loose = vec![];
+    for (n, f) in cfg.desk.folders.iter().enumerate() {
+        let s = folder::tile_size(st, n);
+        let at = st.carry.filter(|c| c.0 == n).map(|c| (c.1, c.2)).or(f.at);
+        match at {
+            Some((x, y)) => v.push((What::Tile(n), rect(x.clamp(0.0, (w - s.0).max(0.0)), y.clamp(0.0, (bottom - s.1).max(0.0)), s.0, s.1))),
+            None => loose.push((n, s)),
+        }
+    }
+    for (n, s) in loose {
+        if let Some(r) = free(&v, s, w, top, bottom, EDGE + ICONS) {
+            v.push((What::Tile(n), r));
+        }
+    }
+    v
+}
+
+impl Desk {
+    pub fn new(gfx: &Rc<Gfx>, m: &Monitor) -> Result<Desk> {
+        let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
+        let inside = || -> Result<Desk> {
+            let c = &gfx.compositor;
+            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+            let root = c.CreateContainerVisual()?;
+            target.SetRoot(&root)?;
+            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], region: vec![], hot: None, down: None, front: false })
+        };
+        let d = inside().inspect_err(|_| {
+            win::destroy(input);
+            win::destroy(show);
+        })?;
+        for h in [show, input] {
+            win::layer(h, false);
+            win::visible(h, true);
+        }
+        Ok(d)
+    }
+
+    pub fn refresh(&mut self, cx: &Cx, style: &GlassStyle, dirty: u32) -> Result<()> {
+        let want = places(cx.st, cx.ctx.w, cx.ctx.h);
+        let root = self.root.Children()?;
+        self.cards.retain(|s| {
+            let keep = want.iter().any(|w| w.0 == s.what);
+            if !keep {
+                let _ = root.Remove(&s.glass.root);
+            }
+            keep
+        });
+        for (what, r) in &want {
+            // What hangs on the pointer goes with it, everything else glides.
+            let carried = matches!((what, cx.st.carry), (What::Tile(n), Some(c)) if *n == c.0);
+            match self.cards.iter_mut().find(|c| c.what == *what) {
+                Some(s) => s.update(cx, what, *r, dirty, cx.motion.feedback().filter(|_| !carried))?,
+                None => {
+                    let s = Surface::new(cx, style, (self.m.w as f32, self.m.h as f32), what, *r, (0.5, 0.0))?;
+                    root.InsertAtTop(&s.glass.root)?;
+                    s.glass.show()?;
+                    self.cards.push(s);
+                }
+            }
+        }
+        let k = cx.scale;
+        let v: Vec<_> = want
+            .iter()
+            .map(|(w, r)| {
+                let q = px(*r, k);
+                (q.x as i32, q.y as i32, q.right() as i32, q.bottom() as i32, (views::radius(w, r.h) * k) as i32)
+            })
+            .collect();
+        if v != self.region {
+            let b = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
+            win::place(self.input, self.m.x + b.0, self.m.y + b.1, b.2, b.3);
+            win::region(self.input, (b.0, b.1), &v);
+            self.region = v;
+        }
+        Ok(())
+    }
+    pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
+        self.hot = None;
+        self.cards.iter_mut().try_for_each(|s| s.redo(cx, style))
+    }
+    /// The card at a point, in units of the interface, and what is on it there.
+    fn hit(&self, x: f32, y: f32) -> Option<(&Surface, Option<Place>)> {
+        self.cards.iter().rev().find_map(|s| s.local(x, y).map(|(px, py)| (s, s.page.hit(px, py))))
+    }
+    /// A place on a card and where that is on the screen.
+    fn spot(&self, at: &(What, Place)) -> Option<(Spot, Rect)> {
+        let s = self.cards.iter().find(|c| c.what == at.0)?;
+        Some((s.page.spot(at.1)?.clone(), s.page.place(at.1)?.offset(s.rect.x, s.rect.y)))
+    }
+    pub fn hover(&mut self, cx: &Cx, at: Option<(What, Place)>) {
+        if self.hot == at {
+            return;
+        }
+        for s in &mut self.cards {
+            let _ = s.page.hover(cx, at.as_ref().filter(|a| a.0 == s.what).map(|a| a.1));
+        }
+        self.hot = at;
+    }
+    /// With "show desktop" the desktop itself comes before all windows, and what rests on it with it.
+    /// Says whether that changed anything.
+    pub fn come_forward(&mut self, on: bool) -> bool {
+        let new = std::mem::replace(&mut self.front, on) != on;
+        if new {
+            win::layer(self.show, on);
+            win::layer(self.input, on);
+        }
+        new
+    }
+    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+        self.cards.iter_mut().filter_map(|c| c.tick(now)).min()
+    }
+    pub fn vanish(&self, on: bool) {
+        win::visible(self.show, !on);
+        win::visible(self.input, !on);
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        crate::drop::refuse(self.input);
+        win::destroy(self.input);
+        win::destroy(self.show);
+    }
+}
+
+impl App {
+    fn desk_of(&self, h: isize) -> Option<usize> {
+        self.screens.iter().position(|s| s.desk.as_ref().is_some_and(|d| d.input == h))
+    }
+    /// Take what happens on the desktop; anything else is handed back.
+    pub fn on_desk(&mut self, e: Ev) -> Option<Ev> {
+        if e == Ev::Lost && !win::captured() {
+            // Taken away in the middle of moving a folder: it goes back.
+            for d in self.screens.iter_mut().filter_map(|s| s.desk.as_mut()) {
+                d.down = None;
+            }
+            if self.st.carry.take().is_some() {
+                self.dirty |= crate::views::topic::VIEW;
+            }
+        }
+        let (Ev::Move(h, ..) | Ev::Leave(h) | Ev::Press(h, ..) | Ev::Release(h, ..) | Ev::Wheel(h, ..)) = e else { return Some(e) };
+        let Some(n) = self.desk_of(h) else { return Some(e) };
+        match e {
+            Ev::Move(_, x, y) => self.desk_moved(n, x, y),
+            Ev::Leave(_) => self.desk_point(n, None),
+            Ev::Press(_, b, x, y) => self.desk_pressed(n, b, x, y),
+            Ev::Release(_, b, x, y) => self.desk_released(n, b, x, y),
+            _ => {}
+        }
+        None
+    }
+    fn desk_moved(&mut self, n: usize, sx: i32, sy: i32) {
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let Some(d) = &self.screens[n].desk else { return };
+        if let Some(down) = &d.down {
+            let Some((f, gx, gy)) = down.grip else { return };
+            if self.st.carry.is_some() || (x - down.from.0).hypot(y - down.from.1) > DRAG {
+                self.st.carry = Some((f, x - gx, y - gy));
+                self.screens[n].rest(&self.st, self.motion, 0);
+            }
+            return;
+        }
+        let at = d.hit(x, y).and_then(|(s, p)| Some((s.what.clone(), p?)));
+        win::text_cursor(false);
+        self.desk_point(n, at);
+    }
+    /// The pointer is on this now; an icon without words says what it is.
+    fn desk_point(&mut self, n: usize, at: Option<(What, Place)>) {
+        let Some(d) = self.screens[n].desk.as_ref().filter(|d| d.hot != at) else { return };
+        let tip = at.as_ref().and_then(|a| d.spot(a)).and_then(|(s, r)| Some((s.tip?, r)));
+        let monitor = self.screens[n].m.id;
+        let new = tip.filter(|_| self.shown.menu.is_none()).map(|(t, from)| Panel { what: What::Tip(t), monitor, from });
+        if new.is_some() || matches!(&self.shown.tip, Some(t) if t.monitor == monitor) {
+            self.shown.tip = new;
+            self.dirty |= crate::views::topic::VIEW;
+        }
+        self.screens[n].desk_hover(&self.st, self.motion, at);
+    }
+    fn desk_pressed(&mut self, n: usize, button: Button, sx: i32, sy: i32) {
+        // Like a click on any other window, it closes what is open.
+        if self.shown.panel.is_some() || self.shown.menu.is_some() {
+            self.close(false);
+        }
+        if self.shown.tip.take().is_some() {
+            self.dirty |= crate::views::topic::VIEW;
+        }
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let Some(d) = &mut self.screens[n].desk else { return };
+        let Some((what, Some(place), r)) = d.hit(x, y).map(|(s, p)| (s.what.clone(), p, s.rect)) else { return };
+        let grip = match what {
+            What::Tile(f) if button == Button::Left => Some((f, x - r.x, y - r.y)),
+            _ => None,
+        };
+        d.down = Some(Down { at: (what, place), button, from: (x, y), grip });
+        win::capture(Some(d.input));
+    }
+    fn desk_released(&mut self, n: usize, button: Button, sx: i32, sy: i32) {
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let monitor = self.screens[n].m.id;
+        let Some(d) = &mut self.screens[n].desk else { return };
+        let down = d.down.take();
+        win::capture(None);
+        if let Some((f, x, y)) = self.st.carry.take() {
+            // On a grid, so that folders line up without trying.
+            let on = |v: f32| (v / GAP).round() * GAP;
+            self.set(|c| {
+                if let Some(f) = c.desk.folders.get_mut(f) {
+                    f.at = Some((on(x).max(0.0), on(y).max(0.0)));
+                }
+            });
+            self.dirty |= crate::views::topic::VIEW;
+            return;
+        }
+        let Some(down) = down.filter(|d| d.button == button) else { return };
+        let Some(d) = &self.screens[n].desk else { return };
+        // Letting go elsewhere does nothing.
+        if d.hit(x, y).is_none_or(|(s, p)| s.what != down.at.0 || p != Some(down.at.1)) {
+            return;
+        }
+        let Some((spot, from)) = d.spot(&down.at) else { return };
+        let act = match button {
+            Button::Left => spot.act,
+            Button::Middle => match spot.act {
+                Act::NoteOpen(id) => Act::NoteDismiss(id),
+                _ => return,
+            },
+            Button::Right if matches!(spot.alt, Act::None) => Act::Open(What::Settings(Page::Desk)),
+            Button::Right => spot.alt,
+        };
+        self.act(act, At { monitor, slot: Slot::Pop, from, x, y });
+    }
+    /// Files let go over a folder go into it.
+    pub fn dropped_on_desk(&mut self, h: isize, files: &[String]) -> bool {
+        let Some(n) = self.desk_of(h) else { return false };
+        let (sx, sy) = util::cursor();
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let to = self.screens[n].desk.as_ref().and_then(|d| match d.hit(x, y)?.0.what {
+            What::Tile(f) => Some(f),
+            _ => None,
+        });
+        if let Some(f) = to {
+            let files = files.to_vec();
+            self.set(|c| c.desk.add(f, files));
+            return true;
+        }
+        // On a widget they are kept like on the pill.
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::config::DeskItem;
+    #[test]
+    fn cards_wrap_into_columns_and_leave_the_icons_alone() {
+        let v: Vec<_> = DeskItem::ALL.iter().map(|i| (What::Desk(*i), 120.0)).collect();
+        let p = columns(&v, 1920.0, 24.0, 700.0, false);
+        assert_eq!(p.len(), v.len());
+        assert!(p.iter().all(|(_, r)| r.bottom() <= 700.0 && r.x > 1920.0 * 0.5));
+        // A small screen shows what fits.
+        let p = columns(&v, 800.0, 24.0, 400.0, true);
+        assert!(!p.is_empty() && p.len() < v.len());
+        assert_eq!(p[0].1.x, EDGE);
+    }
+    #[test]
+    fn folders_find_free_places() {
+        let mut v = columns(&[(What::Desk(DeskItem::Clock), 300.0)], 1280.0, 24.0, 700.0, false);
+        for n in 0..6 {
+            let r = free(&v, (210.0, 238.0), 1280.0, 24.0, 700.0, 128.0).unwrap();
+            assert!(v.iter().all(|o| !meets(&o.1, &r)));
+            v.push((What::Tile(n), r));
+        }
+        assert!(free(&v, (2000.0, 100.0), 1280.0, 24.0, 700.0, 128.0).is_none());
+    }
+}

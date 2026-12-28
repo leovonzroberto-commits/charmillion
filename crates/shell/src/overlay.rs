@@ -54,8 +54,12 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     }
 }
 
-/// Opens beside its island instead of out of it. Start rises from its own button.
+/// Opens beside its island instead of out of it. Start rises from its own button. The pill of `Vidro` always grows:
+/// that is what it is there for, whatever the panels of the other islands do.
 pub fn floats(st: &State, w: &What) -> bool {
+    if st.cfg.bar.model == Model::Vidro && panel_owner(w) == Some(Island::Pill) {
+        return false;
+    }
     st.cfg.bar.floating_panels || matches!(w, What::Start)
 }
 
@@ -69,7 +73,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Folder(_))
 }
 
 /// How much of the bar a screen shows.
@@ -175,6 +179,8 @@ pub struct Overlay {
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
+    /// Widgets and folders, behind all windows.
+    pub desk: Option<crate::desk::Desk>,
     pub side: Side,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
@@ -243,6 +249,7 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
+            desk: None,
             side: Side::Here,
             alone: false,
             unseen: false,
@@ -288,10 +295,39 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        if let Some(d) = &mut self.desk {
+            d.redo(&cx, &self.style)?;
+        }
         self.horizon.style(&st.pal, st.cfg.bar.edge == Edge::Bottom)?;
         self.sky(st, motion);
         self.target = None;
         Ok(())
+    }
+    /// Bring what rests on the desktop up to date. The bar must not suffer when that fails.
+    pub fn rest(&mut self, st: &State, motion: Motion, dirty: u32) {
+        let desk = &st.cfg.desk;
+        if !desk.on || desk.items.is_empty() && desk.folders.is_empty() {
+            self.desk = None;
+            return;
+        }
+        if self.desk.is_none() {
+            self.desk = crate::desk::Desk::new(&self.gfx, &self.m).ok();
+            if let Some(d) = &self.desk {
+                crate::drop::accept(d.input);
+            }
+        }
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        if let Some(d) = &mut self.desk {
+            if d.refresh(&cx, &self.style, dirty).is_err() {
+                self.desk = None;
+            }
+        }
+    }
+    pub fn desk_hover(&mut self, st: &State, motion: Motion, at: Option<(What, Place)>) {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        if let Some(d) = &mut self.desk {
+            d.hover(&cx, at);
+        }
     }
     /// Bring the line up to date.
     fn sky(&self, st: &State, motion: Motion) {
@@ -477,6 +513,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.rest(st, motion, dirty);
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -902,6 +939,9 @@ impl Overlay {
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
+        if let Some(d) = &self.desk {
+            d.vanish(gone);
+        }
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -934,6 +974,7 @@ impl Overlay {
             let list = self.wanted_pictures();
             self.thumbs.show(&list, 9.0 * self.scale);
         }
+        soon(self.desk.as_mut().and_then(|d| d.tick(now)));
         soon(self.thumbs_at);
         let panels = &self.panels;
         self.fading_drags.retain(|(v, t)| {
@@ -1019,6 +1060,9 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        st.cfg.bar.floating_panels = true;
+        assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
+        st.cfg.bar.model = Model::Horizonte;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Home, What::Clips, What::Code, What::Shot, What::Update] {

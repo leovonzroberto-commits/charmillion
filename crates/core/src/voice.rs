@@ -1,0 +1,129 @@
+//! What a spoken sentence asks for. Plain rules, in Portuguese: what they do not know becomes a search.
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Order {
+    Open(String),
+    Close(String),
+    Find(String),
+    Web(String),
+    /// Louder or quieter.
+    Volume(bool),
+    Mute,
+    /// Play or pause.
+    Play,
+    Next,
+    Previous,
+    Desktop,
+    Themes,
+    Widgets,
+    Ai,
+    ClearNotes,
+    Shot,
+    Nothing,
+}
+
+/// Lower case and without accents, so that "Área" and "area" are the same.
+pub fn plain(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'ê' | 'è' => 'e',
+            'í' | 'î' => 'i',
+            'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+/// Drop the first of these words that the sentence begins with, as often as there is one.
+fn without<'a>(mut words: &'a [&'a str], fill: &[&str]) -> &'a [&'a str] {
+    while words.first().is_some_and(|w| fill.contains(&plain(w).as_str())) {
+        words = &words[1..];
+    }
+    words
+}
+
+pub fn understand(said: &str) -> Order {
+    let clean: String = said.chars().map(|c| if matches!(c, ',' | '!' | '?' | ';') { ' ' } else { c }).collect();
+    let clean = clean.trim().trim_end_matches('.');
+    let words: Vec<&str> = clean.split_whitespace().collect();
+    let words = without(&words, &["horizonte", "ei", "oi", "ola", "por", "favor", "pode", "quero", "queria", "voce", "me"]);
+    if words.is_empty() {
+        return Order::Nothing;
+    }
+    let all = plain(&words.join(" "));
+    let has = |w: &str| all.split(' ').any(|x| x == w);
+    // Whole commands first: "abrir temas" is about the gallery, not a program of that name.
+    if has("notificacoes") && ["limpar", "limpa", "apagar", "apaga", "excluir", "tirar"].iter().any(|w| has(w)) {
+        return Order::ClearNotes;
+    }
+    if all.contains("area de trabalho") {
+        return Order::Desktop;
+    }
+    if has("limites") || all.contains("limite da ia") || all.contains("limite de ia") {
+        return Order::Ai;
+    }
+    if has("volume") || has("som") {
+        let any = |v: &[&str]| v.iter().any(|w| has(w));
+        if any(&["aumentar", "aumenta", "aumente", "subir", "mais", "sobe"]) {
+            return Order::Volume(true);
+        }
+        if any(&["diminuir", "diminui", "abaixar", "abaixa", "baixar", "baixa", "menos"]) {
+            return Order::Volume(false);
+        }
+        if any(&["tirar", "tira", "cortar", "desligar", "desliga", "mudo", "sem"]) {
+            return Order::Mute;
+        }
+    }
+    if words.len() <= 3 {
+        for (what, o) in [("proxima", Order::Next), ("pular", Order::Next), ("anterior", Order::Previous), ("pausar", Order::Play), ("pausa", Order::Play), ("continuar", Order::Play), ("temas", Order::Themes), ("widgets", Order::Widgets), ("print", Order::Shot), ("mudo", Order::Mute)] {
+            if has(what) {
+                return o;
+            }
+        }
+    }
+    let rest = |fill: &[&str]| without(&words[1..], fill).join(" ");
+    let small = ["o", "a", "os", "as", "um", "uma", "meu", "minha", "meus", "minhas", "app", "aplicativo", "programa", "por", "pelo", "pela", "arquivo", "pasta", "de", "do", "da"];
+    let (o, what): (fn(String) -> Order, String) = match plain(words[0]).as_str() {
+        "abrir" | "abra" | "abre" | "iniciar" | "inicia" | "entrar" | "entra" => (Order::Open, rest(&["no", "na", "o", "a", "os", "as", "um", "uma", "meu", "minha", "app", "aplicativo", "programa", "pasta", "de", "do", "da"])),
+        "fechar" | "feche" | "fecha" => (Order::Close, rest(&small)),
+        "pesquisar" | "pesquise" | "pesquisa" => (Order::Web, rest(&["na", "no", "internet", "google", "web", "por", "sobre"])),
+        "procurar" | "procure" | "procura" | "achar" | "ache" | "acha" | "buscar" | "busque" | "busca" | "encontrar" | "encontre" | "encontra" | "mostrar" | "mostre" | "mostra" | "cade" => (Order::Find, rest(&small)),
+        "onde" => (Order::Find, without(&words[1..], &["esta", "estao", "ta", "fica", "ficou", "o", "a", "os", "as", "meu", "minha", "arquivo", "pasta"]).join(" ")),
+        _ => (Order::Find, words.join(" ")),
+    };
+    if what.is_empty() {
+        Order::Nothing
+    } else {
+        o(what)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sentences_become_orders() {
+        let u = understand;
+        assert_eq!(u("Abrir o Google Chrome."), Order::Open("Google Chrome".into()));
+        assert_eq!(u("Horizonte, por favor, abre o WhatsApp"), Order::Open("WhatsApp".into()));
+        assert_eq!(u("fechar Spotify"), Order::Close("Spotify".into()));
+        assert_eq!(u("Procurar contrato de aluguel"), Order::Find("contrato de aluguel".into()));
+        assert_eq!(u("Onde está o arquivo orçamento 2026?"), Order::Find("orçamento 2026".into()));
+        assert_eq!(u("Pesquisar na internet sobre carros elétricos"), Order::Web("carros elétricos".into()));
+        assert_eq!(u("aumentar o volume"), Order::Volume(true));
+        assert_eq!(u("Abaixa o som"), Order::Volume(false));
+        assert_eq!(u("Limpar as notificações"), Order::ClearNotes);
+        assert_eq!(u("mostrar a área de trabalho"), Order::Desktop);
+        assert_eq!(u("próxima música"), Order::Next);
+        assert_eq!(u("abrir temas"), Order::Themes);
+        assert_eq!(u("quais os limites do Claude"), Order::Ai);
+        assert_eq!(u("nota fiscal março"), Order::Find("nota fiscal março".into()));
+        assert_eq!(u("  "), Order::Nothing);
+        assert_eq!(u("abrir"), Order::Nothing);
+        // Nothing that ends the session is done by ear alone.
+        assert_eq!(u("desligar o computador"), Order::Find("desligar o computador".into()));
+    }
+}

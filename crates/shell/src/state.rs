@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{DeskItem, Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -37,6 +37,11 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// A widget on the desktop, and a folder there.
+    Desk(DeskItem),
+    Tile(usize),
+    /// A folder that was opened.
+    Folder(usize),
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -64,6 +69,11 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
+    /// A folder on the desktop, and one of the things in it.
+    Folder(usize),
+    InFolder(usize, usize),
+    /// A notification.
+    Note(u32),
     Bar,
     Power,
     /// The languages to choose from.
@@ -76,6 +86,8 @@ pub enum Menu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    Themes,
+    Desk,
     Look,
     Bar,
     Home,
@@ -88,7 +100,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] = [Page::General, Page::Themes, Page::Desk, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,6 +128,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name of the folder that is open.
+    Folder,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,6 +209,22 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    /// Everything from one program.
+    NotesFrom(String),
+    /// A new folder on the desktop, perhaps with something in it.
+    NewFolder(Option<String>),
+    /// Choose a file for a folder.
+    FolderFile(usize),
+    /// Choose which apps are in the open folder, or stop doing so.
+    FolderEdit,
+    /// Take a folder off the desktop; what it points at stays.
+    FolderUndo(usize),
+    /// Take a picture of the screen.
+    Snip,
+    /// Listen to one sentence and do what it says.
+    Voice,
+    /// Folders made from the apps on this computer.
+    ReadyFolders,
     CopyCode,
     Day(Date),
     Month,
@@ -218,6 +248,8 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    /// One of the gallery; `None` goes back to how it was before.
+    Theme(Option<usize>),
     ScreenDay(i64),
     Url(String),
     Reveal(String),
@@ -403,6 +435,14 @@ pub struct State {
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
+    /// The open folder shows all apps, to choose from.
+    pub choosing: bool,
+    /// The microphone is on.
+    pub listening: bool,
+    /// What was heard last.
+    pub heard: String,
+    /// A folder on the pointer: which, and where its corner is.
+    pub carry: Option<(usize, f32, f32)>,
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
@@ -488,6 +528,10 @@ impl State {
             events: vec![],
             own: vec![],
             todos: vec![],
+            choosing: false,
+            listening: false,
+            heard: String::new(),
+            carry: None,
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],

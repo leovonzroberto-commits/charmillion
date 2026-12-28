@@ -59,6 +59,10 @@ fn cloaked(h: HWND) -> bool {
     }
     v != 0
 }
+/// The window with the icons of the desktop.
+pub fn is_desktop(h: isize) -> bool {
+    matches!(class(hwnd(h)).as_str(), "Progman" | "WorkerW")
+}
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
     let n = unsafe { GetWindowTextW(hwnd(h), &mut b) };
