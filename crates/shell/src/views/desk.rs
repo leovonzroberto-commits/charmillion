@@ -26,9 +26,9 @@ fn age(st: &State) -> Option<i64> {
 }
 /// Too old to be taken for what is true now.
 const OLD: i64 = 45 * 60;
-fn limits(st: &State) -> Vec<(String, Window)> {
+fn limits(st: &State) -> Vec<(String, Window, i64)> {
     let now = utc(st);
-    super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now)))).take(4).collect()
+    super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now), p.seen))).take(4).collect()
 }
 
 /// Where a folder is, by the names Windows itself uses: they hold wherever the user moved them.
@@ -217,6 +217,8 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
         DeskItem::Ai => {
             let v = limits(st);
             let to = Act::Open(What::Settings(Page::Ai));
+            // Numbers from before the limit started over say nothing about it.
+            let page = Act::Url("https://claude.ai/settings/usage".into());
             if v.is_empty() {
                 return quiet(ui, all, g::BOLT, "Limites de IA", "Clique para conectar o Claude", to);
             }
@@ -225,19 +227,23 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             let old = age(st).unwrap_or(0);
             let foot = rect(a.x, all.bottom() - PAD - 13.0, a.w, 17.0);
             if old > OLD {
-                ui.text(&format!("Lido há {}. Use o Claude para atualizar", span(old)), foot, 11.5, 400, c.warn);
+                ui.text(&format!("Lido há {}. Ver os limites no site", span(old)), foot, 11.5, 400, c.warn);
+                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Ver os limites no site do Claude", 9.0, page);
             } else {
                 let when = if old < 90 { "agora".to_string() } else { format!("há {}", span(old)) };
                 ui.text(&format!("Atualizado {when}"), foot, 11.5, 400, c.faint);
             }
             let now = utc(st);
-            for (who, w) in v {
+            for (who, w, seen) in v {
                 let mut r = a.cut_top(LIMIT);
-                let used = w.used / 100.0;
-                let shown = st.cfg.ai.shown(used);
+                // With the moment it starts over it stays true; without that not for long.
+                let known = w.resets_at > 0 || now - seen < (w.length / 2).min(3 * 3600);
+                let used = if known { w.used / 100.0 } else { 0.0 };
+                let shown = if known { st.cfg.ai.shown(used) } else { 0.0 };
                 let mut t = r.cut_top(19.0);
-                ui.right(&percent(shown), t.cut_right(44.0), 13.0, 600, if used > 0.8 { load_color(&c, used) } else { c.text });
+                ui.right(&if known { percent(shown) } else { "—".into() }, t.cut_right(44.0), 13.0, 600, if !known { c.faint } else if used > 0.8 { load_color(&c, used) } else { c.text });
                 let when = match w.resets_at - now {
+                    _ if !known => "sem leitura recente".into(),
                     _ if w.resets_at == 0 => String::new(),
                     s @ 1.. => format!("volta em {}", span(s)),
                     _ => "acabou de voltar".into(),

@@ -473,14 +473,43 @@ fn fetched(url: &str) -> String {
 type Dated = (std::time::SystemTime, PathBuf);
 /// In the folder of the Claude app: there is one for each edition of it.
 fn claude_app_file() -> Option<Dated> {
-    const NAME: &str = "plan-usage-history.json";
+    claude_dirs()?.into_iter().map(|d| d.join(USAGE)).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
+}
+const USAGE: &str = "plan-usage-history.json";
+/// Which of these files there are, how old they are and what they say last. Written down for whoever wonders why
+/// the numbers stand still; only names and percentages.
+pub fn explain_limits() {
+    thread("explain limits", || {
+        let mut out = format!("{}\n", date::stamp(os::util::local_now()));
+        let old = |p: &std::path::Path| age(p).map_or("?".into(), |a| format!("{} min", (os::util::now() - a) / 60));
+        out += &format!("Claude Code: {}\n", if claude_file().exists() { old(&claude_file()) } else { "nada recebido".into() });
+        for d in claude_dirs().unwrap_or_default() {
+            if !d.is_dir() {
+                continue;
+            }
+            out += &format!("{}\n", d.display());
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.contains("usage") || name.contains("limit") {
+                    out += &format!("  {name}: {}\n", old(&e.path()));
+                }
+            }
+            if let Some(p) = std::fs::read_to_string(d.join(USAGE)).ok().and_then(|t| usage::claude_app(&t, 0)) {
+                out += &format!("  leitura de {} min: {:?}\n", (os::util::now() - p.seen) / 60, p.windows.iter().map(|w| w.used).collect::<Vec<_>>());
+            }
+        }
+        let _ = std::fs::write(data_dir().join("limites.txt"), out);
+    });
+}
+/// Everywhere the Claude app may keep its files.
+fn claude_dirs() -> Option<Vec<PathBuf>> {
     let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
     let editions = std::fs::read_dir(dir("LOCALAPPDATA")?.join("Claude-Data")).into_iter().flatten().flatten().map(|e| e.path());
     // The one from the Store keeps its files in a place of its own.
     let store = std::fs::read_dir(dir("LOCALAPPDATA")?.join("Packages")).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Claude_"));
     let store = store.map(|e| e.path().join("LocalCache")).flat_map(|d| [d.join("Roaming\\Claude"), d.join("Local\\Claude")]);
-    let files = editions.chain(store).chain(dir("APPDATA").map(|d| d.join("Claude"))).map(|d| d.join(NAME));
-    files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
+    let own = ["Claude", "Claude-3p"].map(|n| dir("LOCALAPPDATA").map(|d| d.join(n)));
+    Some(editions.chain(store).chain(own.into_iter().flatten()).chain(dir("APPDATA").map(|d| d.join("Claude"))).collect())
 }
 fn claude_app(f: Dated) -> Option<Plan> {
     // It is written a few times an hour and looked at more often.

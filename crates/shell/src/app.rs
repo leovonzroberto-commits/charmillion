@@ -355,6 +355,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.tuck();
+        jobs::explain_limits();
         util::thread("themes", crate::themes::unpack);
         a.power();
         let now = Instant::now();
