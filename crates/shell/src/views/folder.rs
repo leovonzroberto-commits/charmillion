@@ -86,6 +86,10 @@ pub fn tile(ui: &mut Ui, n: usize) {
     let mut a = all.inset(PAD, PAD);
     let foot = rect(a.x, all.bottom() - NAME - 6.0, a.w, NAME);
     ui.center(&f.name, foot, 13.0, 600, c.text);
+    if !f.items.is_empty() {
+        // Opens it with the caret in the search.
+        ui.icon_button(rect(foot.right() - 26.0, foot.cy() - 13.0, 26.0, 26.0), g::SEARCH, "Buscar nesta pasta", open.clone());
+    }
     a.h -= NAME;
     if f.items.is_empty() {
         let q = a.center(a.w, 84.0);
@@ -126,6 +130,19 @@ pub fn tile(ui: &mut Ui, n: usize) {
     }
 }
 
+/// The things in a folder that the search leaves, with their numbers.
+pub fn found(st: &State, n: usize) -> Vec<(usize, &str)> {
+    use smooth_core::voice::plain;
+    let q = plain(st.draft(Field::Find).trim());
+    let hit = |id: &str| q.is_empty() || plain(&st.app_name(id)).contains(&q);
+    get(st, n).map_or(vec![], |f| f.items.iter().enumerate().filter(|i| hit(i.1)).map(|(k, i)| (k, i.as_str())).collect())
+}
+/// Apps to choose from.
+fn offered(st: &State) -> Vec<(usize, &str)> {
+    use smooth_core::voice::plain;
+    let q = plain(st.draft(Field::Find).trim());
+    st.apps.iter().enumerate().filter(|a| q.is_empty() || plain(&a.1.name).contains(&q)).map(|(k, a)| (k, a.id.as_str())).collect()
+}
 pub fn size(ctx: Ctx) -> (f32, f32) {
     (620.0f32.min(ctx.w - 40.0), 560.0f32.min(ctx.h - 110.0))
 }
@@ -137,7 +154,9 @@ pub fn draw(ui: &mut Ui, n: usize) {
     ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::CLOSE, "Fechar", Act::Close);
     ui.icon_button(head.cut_right(38.0).center(34.0, 34.0), g::DELETE, "Desfazer pasta", undo(n)).tip = Some("Desfaz a pasta. Os apps e arquivos continuam no PC".into());
     head.cut_right(10.0);
-    ui.field(rect(head.x, head.y + 1.0, head.w.min(320.0), 38.0), Field::Folder, "Nome da pasta", None, 15.0);
+    ui.field(rect(head.x, head.y + 1.0, head.w * 0.46, 38.0), Field::Folder, "Nome da pasta", None, 15.0);
+    let x = head.x + head.w * 0.46 + 10.0;
+    ui.field(rect(x, head.y + 1.0, head.right() - x, 38.0), Field::Find, "Buscar por nome", Some(g::SEARCH), 13.0);
     a.cut_top(12.0);
     let mut foot = a.cut_bottom(38.0);
     a.cut_bottom(10.0);
@@ -146,7 +165,10 @@ pub fn draw(ui: &mut Ui, n: usize) {
     foot.cut_left(8.0);
     ui.button(foot.cut_left(180.0), Some(g::FILE), "Adicionar arquivo", Kind::Normal, Act::FolderFile(n));
     ui.right(&count(f.items.len()), foot, 12.5, 400, c.faint);
-    let len = if st.choosing { st.apps.len() } else { f.items.len() };
+    let len = if st.choosing { offered(st).len() } else { found(st, n).len() };
+    if len == 0 && !st.draft(Field::Find).trim().is_empty() {
+        return ui.empty(a, g::SEARCH, "Nada com esse nome", "Tente outra parte do nome");
+    }
     if len == 0 {
         return ui.empty(a, g::FOLDER, "Pasta vazia", "Escolha apps ou arraste arquivos para ela");
     }
@@ -156,18 +178,23 @@ pub fn body(ui: &mut Ui, n: usize) {
     let (st, c) = (ui.st, ui.c);
     let Some(f) = get(st, n) else { return };
     let mut a = ui.p.area();
-    let ids: Vec<&String> = if st.choosing { st.apps.iter().map(|x| &x.id).collect() } else { f.items.iter().collect() };
+    let ids = if st.choosing { offered(st) } else { found(st, n) };
+    let searching = !st.choosing && !st.draft(Field::Find).trim().is_empty();
     for (line, row) in ids.chunks(COLS).enumerate() {
-        for (k, (id, r)) in row.iter().zip(a.cut_top(ROW).columns(COLS, 0.0)).enumerate() {
+        for (k, ((own, id), r)) in row.iter().zip(a.cut_top(ROW).columns(COLS, 0.0)).enumerate() {
             let q = r.inset(4.0, 3.0);
             let name = st.app_name(id);
-            let inside = f.items.contains(id);
+            let inside = f.items.iter().any(|i| i == id);
+            if searching && line + k == 0 {
+                // What Enter opens.
+                ui.p.stroke(q, 16.0, 1.5, c.accent.alpha(0.6));
+            }
             if st.choosing {
                 let it = id.to_string();
                 let act = if inside { take_out(n, it) } else { change(move |c| c.desk.add(n, [it.clone()])) };
                 ui.spot(q, &name, 16.0, act).role = Role::Toggle(inside);
             } else {
-                ui.spot(q, &name, 16.0, go(id)).alt = Act::Open(What::Menu(Menu::InFolder(n, line * COLS + k)));
+                ui.spot(q, &name, 16.0, go(id)).alt = Act::Open(What::Menu(Menu::InFolder(n, *own)));
             }
             icon(ui, id, rect(q.cx() - 22.0, q.y + 10.0, 44.0, 44.0));
             ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, c.text);

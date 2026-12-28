@@ -1,0 +1,156 @@
+//! What the file manager does with the disk. Everything slow happens on threads of its own, and whatever
+//! could lose something is left to Windows, with its questions, its recycle bin and its undo.
+use crate::app::App;
+use crate::jobs::Msg;
+use crate::state::*;
+use crate::views::topic;
+use smooth_platform::{clipboard, stats, util};
+use windows::core::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::UI::Shell::*;
+
+fn known() -> Vec<(Place, String)> {
+    let ids = [
+        (Place::Desktop, FOLDERID_Desktop),
+        (Place::Documents, FOLDERID_Documents),
+        (Place::Downloads, FOLDERID_Downloads),
+        (Place::Pictures, FOLDERID_Pictures),
+        (Place::Videos, FOLDERID_Videos),
+        (Place::Music, FOLDERID_Music),
+    ];
+    ids.into_iter().filter_map(|(p, id)| Some((p, unsafe { SHGetKnownFolderPath(&id, KNOWN_FOLDER_FLAG(0), None) }.map(util::take).ok()?))).collect()
+}
+fn read(dir: &str) -> std::result::Result<Vec<Entry>, String> {
+    let mut v = vec![];
+    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        use std::os::windows::fs::MetadataExt;
+        let Ok(m) = e.metadata() else { continue };
+        let path = e.path().to_string_lossy().into_owned();
+        let secret = m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0;
+        // What is in one of our folders is only out of sight on the desktop, not here.
+        if secret && !crate::tuck::is_ours(&path) {
+            continue;
+        }
+        v.push(Entry { name: e.file_name().to_string_lossy().into_owned(), folder: m.is_dir() || std::path::Path::new(&path).is_dir(), size: m.len(), path });
+    }
+    v.sort_by_cached_key(|e| (!e.folder, smooth_core::voice::plain(&e.name)));
+    Ok(v)
+}
+/// Copy or put in the recycle bin the way Explorer does it.
+fn operate(what: u32, from: &[String], to: Option<&str>) {
+    let list = |v: &[String]| -> Vec<u16> { v.iter().flat_map(|s| s.encode_utf16().chain([0])).chain([0]).collect() };
+    let (from, to) = (list(from), to.map(|t| list(&[t.to_string()])));
+    let mut op = SHFILEOPSTRUCTW { wFunc: what, pFrom: PCWSTR(from.as_ptr()), pTo: to.as_ref().map_or(PCWSTR::null(), |t| PCWSTR(t.as_ptr())), ..Default::default() };
+    op.fFlags = (FOF_ALLOWUNDO.0 | FOF_RENAMEONCOLLISION.0) as u16;
+    unsafe {
+        let _ = SHFileOperationW(&mut op);
+    }
+}
+
+impl App {
+    /// The folder this leads to, if ours is to show it.
+    pub fn folder_of(&self, to: &str) -> Option<String> {
+        if !self.st.cfg.desk.files {
+            return None;
+        }
+        let place = match to.strip_prefix("shell:") {
+            Some("Desktop") => Place::Desktop,
+            Some("Personal") => Place::Documents,
+            Some("Downloads") => Place::Downloads,
+            Some("My Pictures") => Place::Pictures,
+            Some("My Video") => Place::Videos,
+            Some("My Music") => Place::Music,
+            _ => return (to.contains(":\\") && std::path::Path::new(to).is_dir()).then(|| to.to_string()),
+        };
+        known().into_iter().find(|p| p.0 == place).map(|p| p.1)
+    }
+    /// Open the file manager at a folder, or go there if it is open.
+    pub fn files_at(&mut self, dir: Option<String>, back: bool) {
+        if self.st.files.places.is_empty() {
+            self.st.files.places = known();
+        }
+        let home = || self.st.files.places.first().map_or("C:\\".to_string(), |p| p.1.clone());
+        let dir = dir.or(Some(self.st.files.dir.clone()).filter(|d| !d.is_empty())).unwrap_or_else(home);
+        let f = &mut self.st.files;
+        if !back && !f.dir.is_empty() && f.dir != dir {
+            f.back.push(f.dir.clone());
+        }
+        if f.dir != dir {
+            f.list.clear();
+        }
+        (f.dir, f.loading, f.error) = (dir, true, None);
+        self.st.drafts.remove(&Field::Find);
+        self.look_into();
+        if self.panel() != Some(&What::Files) {
+            self.open(What::Files, None, None);
+        }
+        self.dirty |= topic::VIEW;
+    }
+    fn look_into(&self) {
+        let (dir, tell) = (self.st.files.dir.clone(), self.link_files());
+        util::thread("files", move || {
+            let v = read(&dir);
+            tell(Msg::Listed(dir, v, stats::disks()));
+        });
+    }
+    pub fn listed(&mut self, dir: String, v: std::result::Result<Vec<Entry>, String>, disks: Vec<stats::Disk>) {
+        let f = &mut self.st.files;
+        f.disks = disks;
+        if f.dir == dir {
+            f.loading = false;
+            match v {
+                Ok(v) => f.list = v,
+                Err(e) => f.error = Some(e),
+            }
+        }
+        self.dirty |= topic::VIEW;
+    }
+    pub fn files_up(&mut self) {
+        let up = std::path::Path::new(&self.st.files.dir).parent().map(|p| p.to_string_lossy().into_owned());
+        if up.is_some() {
+            self.files_at(up, false);
+        }
+    }
+    pub fn files_back(&mut self) {
+        if let Some(d) = self.st.files.back.pop() {
+            self.files_at(Some(d), true);
+        }
+    }
+    /// Do something in the folder on show, then look at it again.
+    fn in_folder(&self, f: impl FnOnce(&str) + Send + 'static) {
+        let (dir, tell) = (self.st.files.dir.clone(), self.link_files());
+        util::thread("files", move || {
+            f(&dir);
+            let v = read(&dir);
+            tell(Msg::Listed(dir, v, stats::disks()));
+        });
+    }
+    pub fn files_new(&self) {
+        self.in_folder(|dir| {
+            let name = |n: u32| std::path::Path::new(dir).join(if n == 1 { "Nova pasta".to_string() } else { format!("Nova pasta ({n})") });
+            if let Some(p) = (1..100).map(name).find(|p| !p.exists()) {
+                let _ = std::fs::create_dir(p);
+            }
+        });
+    }
+    pub fn files_paste(&mut self) {
+        match clipboard::read(0) {
+            Some(clipboard::Clip::Files(v)) => self.in_folder(move |dir| operate(FO_COPY, &v, Some(dir))),
+            _ => self.say("Nada para colar", "Copie um arquivo primeiro"),
+        }
+    }
+    pub fn recycle(&self, path: String) {
+        self.in_folder(move |_| operate(FO_DELETE, &[path], None));
+    }
+    /// Enter in the search: the first of what is left.
+    pub fn find_first(&mut self) -> Option<Act> {
+        if self.st.draft(Field::Find).trim().is_empty() {
+            return None;
+        }
+        match self.panel()? {
+            What::Files => crate::views::files::shown(&self.st).first().map(|e| if e.folder { Act::Files(e.path.clone()) } else { Act::Url(e.path.clone()) }),
+            What::Folder(n) => crate::views::folder::found(&self.st, *n).first().map(|i| crate::views::folder::go(i.1)),
+            _ => None,
+        }
+    }
+}

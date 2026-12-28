@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod clips;
 pub mod desk;
+pub mod files;
 pub mod folder;
 pub mod home;
 pub mod menu;
@@ -62,6 +63,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather => tr("Weather").into(),
         What::Desk(i) => desk::name(*i).0.into(),
         What::Tile(n) | What::Folder(n) => folder::name(st, *n).into(),
+        What::Files => "Arquivos".into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
@@ -115,7 +117,7 @@ pub fn topics(w: &What) -> u32 {
             }
         }
         What::Tile(_) => ICONS | APPS | VIEW,
-        What::Folder(_) => ICONS | APPS | VIEW | EDIT,
+        What::Folder(_) | What::Files => ICONS | APPS | VIEW | EDIT,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
@@ -171,7 +173,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}{}", st.draft(Field::Search).is_empty(), st.cfg.search.wide), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
-        What::Folder(n) => (format!("folder{n}"), st.choosing.to_string()),
+        What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, st.draft(Field::Find))),
+        What::Files => ("files".into(), format!("{}|{}|{}", st.files.dir, st.draft(Field::Find), st.files.list.len())),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -194,6 +197,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Desk(i) => (desk::W, desk::height(st, *i)),
         What::Tile(n) => folder::tile_size(st, *n),
         What::Folder(_) => folder::size(ctx),
+        What::Files => files::size(ctx),
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
@@ -238,6 +242,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Desk(i) => desk::draw(ui, *i),
         What::Tile(n) => folder::tile(ui, *n),
         What::Folder(n) => folder::draw(ui, *n),
+        What::Files => files::draw(ui),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
             let mut a = ui.p.area();
@@ -259,6 +264,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Folder(n) => folder::body(ui, *n),
+        What::Files => files::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

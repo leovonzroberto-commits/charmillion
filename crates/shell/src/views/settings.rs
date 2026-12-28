@@ -80,6 +80,44 @@ pub fn body(ui: &mut Ui, p: Page) {
     rows(&mut List { ui, a, dry: false }, p);
 }
 
+/// A model of the bar on a small picture of the screen.
+fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent: smooth_core::color::Color) {
+    let y = pic.bottom() - 14.0;
+    let ends = [(pic.x + 8.0, 40.0), (pic.cx() - 19.0, 38.0), (pic.right() - 42.0, 34.0)];
+    let dots = |x: f32, y: f32| (0..4).for_each(|k| ui.p.circle(x + k as f32 * 7.0, y, 2.0, if k == 0 { accent } else { smooth_core::color::Color::WHITE.alpha(0.85) }));
+    match m {
+        Model::Horizonte => {
+            ui.p.fill(rect(pic.cx() - 14.0, pic.y + 6.0, 28.0, 6.0), 3.0, glass);
+            ui.p.fill(rect(pic.x + 10.0, pic.bottom() - 9.0, pic.w - 20.0, 1.5), 0.75, accent);
+        }
+        Model::Doca => {
+            ui.p.fill(rect(pic.cx() - 52.0, y - 2.0, 104.0, 11.0), 5.0, glass);
+            dots(pic.cx() - 43.0, y + 3.5);
+        }
+        Model::Aba => {
+            // The lower corners are square, like at the edge of a screen.
+            let r = rect(pic.cx() - 56.0, y, 112.0, 14.0);
+            ui.p.fill(r, 6.0, glass);
+            dots(pic.cx() - 43.0, y + 7.0);
+        }
+        Model::Faixa => {
+            ui.p.fill(rect(pic.x, y, pic.w, 14.0), 0.0, glass);
+            dots(pic.x + 12.0, y + 7.0);
+        }
+        Model::Livre => {
+            dots(pic.x + 12.0, y + 4.0);
+            ui.p.fill(rect(pic.cx() - 19.0, y, 38.0, 8.0), 4.0, glass);
+        }
+        _ => {
+            for (x, w) in ends {
+                ui.p.fill(rect(x, y, w, 8.0), if m == Model::Blocos { 1.5 } else { 4.0 }, glass);
+            }
+            let x = if m == Model::Central { pic.cx() - 11.0 } else { pic.x + 14.0 };
+            dots(x, y + 4.0);
+        }
+    }
+}
+
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
@@ -163,6 +201,46 @@ impl List<'_, '_, '_> {
         }
     }
     /// The gallery: a small picture of each theme, with its bar.
+    /// The models of the bar, to choose from by their looks.
+    fn models(&mut self) {
+        const ALL: [(Model, &str, &str); 8] = [
+            (Model::Doca, "Doca", "Uma peça só, no meio"),
+            (Model::Aba, "Aba", "Nasce da borda da tela"),
+            (Model::Faixa, "Faixa", "De ponta a ponta"),
+            (Model::Horizonte, "Horizonte", "Linha fina, ilha no topo"),
+            (Model::Central, "Central", "Ilha à esquerda"),
+            (Model::Livre, "Livre", "Ícones sem fundo"),
+            (Model::Blocos, "Blocos", "Cantos retos"),
+            (Model::Vidro, "Ilhas", "Três ilhas soltas"),
+        ];
+        const COLS: usize = 4;
+        const GAP: f32 = 12.0;
+        let w = (self.a.w - GAP * (COLS - 1) as f32) / COLS as f32;
+        let tall = (w * 0.56).round();
+        for chunk in ALL.chunks(COLS) {
+            let line = self.a.cut_top(tall + 54.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (k, (m, name, sub)) in chunk.iter().enumerate() {
+                let on = self.ui.st.cfg.bar.model == *m;
+                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, tall + 46.0);
+                let to = *m;
+                let s = self.ui.spot(r, name, 14.0, Act::Set(Rc::new(move |c: &mut Config| c.bar.model = to)));
+                s.role = Role::Radio(on);
+                s.detail = sub.to_string();
+                let pic = rect(r.x, r.y, w, tall);
+                self.ui.p.fill_gradient(pic, 12.0, &[(0.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.72)), (1.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.45))], false);
+                bar_of(self.ui, pic, *m, smooth_core::color::Color::BLACK.alpha(0.62), c.accent);
+                if on {
+                    self.ui.p.stroke(pic, 12.0, 2.5, c.accent);
+                }
+                self.ui.text(name, rect(r.x + 4.0, pic.bottom() + 6.0, w - 8.0, 19.0), 13.0, 600, if on { c.accent } else { c.text });
+                self.ui.text(sub, rect(r.x + 4.0, pic.bottom() + 24.0, w - 6.0, 17.0), 11.5, 400, c.dim);
+            }
+        }
+    }
     fn themes(&mut self) {
         const COLS: usize = 3;
         const GAP: f32 = 14.0;
@@ -190,16 +268,7 @@ impl List<'_, '_, '_> {
                 }
                 let accent = smooth_core::color::Color::parse(l.accent).unwrap_or(c.accent);
                 let glass = if l.dark { smooth_core::color::Color::BLACK.alpha(0.62) } else { smooth_core::color::Color::WHITE.alpha(0.8) };
-                let y = pic.bottom() - 14.0;
-                if l.model == Model::Vidro {
-                    for (x, w) in [(pic.x + 8.0, 40.0), (pic.cx() - 19.0, 38.0), (pic.right() - 42.0, 34.0)] {
-                        self.ui.p.fill(rect(x, y, w, 8.0), 4.0, glass);
-                    }
-                    self.ui.p.circle(pic.cx() - 14.0, y + 4.0, 1.8, accent);
-                } else {
-                    self.ui.p.fill(rect(pic.cx() - 14.0, pic.y + 6.0, 28.0, 6.0), 3.0, glass);
-                    self.ui.p.fill(rect(pic.x + 10.0, pic.bottom() - 9.0, pic.w - 20.0, 1.5), 0.75, accent);
-                }
+                bar_of(self.ui, pic, l.model, glass, accent);
                 if on {
                     self.ui.p.stroke(pic, 14.0, 2.5, c.accent);
                 }
@@ -283,6 +352,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Horizonte", cfg.desk.tuck, |c| c.desk.tuck ^= true);
             l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");
+            l.toggle("Abrir pastas no Arquivos", "Usa a janela do Horizonte no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);
             l.section("Widgets");
             l.pick("Lado da tela", "", picks!(cfg.desk.left, desk.left; "Direita" => false, "Esquerda" => true));
             for i in DeskItem::ALL.iter().copied() {
@@ -315,7 +385,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section("Modelo");
-            l.pick("Visual da barra", "Vidro: ilhas flutuantes. Horizonte: linha fina e ilha no topo", picks!(cfg.bar.model, bar.model; "Vidro" => Model::Vidro, "Horizonte" => Model::Horizonte));
+            l.models();
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);

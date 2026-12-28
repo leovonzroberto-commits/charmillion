@@ -21,23 +21,30 @@ const PRIVACY: HRESULT = HRESULT(0x80045509_u32 as i32);
 const DENIED: HRESULT = HRESULT(0x80070005_u32 as i32);
 const NO_CAPTURE: HRESULT = HRESULT(0xC00DABE0_u32 as i32);
 
+/// `way` 0 writes down anything, with the help of Microsoft's servers. 1 only knows `words`, but does so on this computer.
 /// Waits until a sentence is over or nobody has said anything. Call it on its own thread.
-pub fn listen() -> Heard {
-    match once() {
+pub fn listen(way: u8, words: &[String]) -> Heard {
+    match once(way, words) {
         Ok(h) => h,
         Err(e) if e.code() == PRIVACY => Heard::Off,
         Err(e) if e.code() == DENIED || e.code() == NO_CAPTURE => Heard::Microphone,
         Err(e) => Heard::Failed(format!("{:08X}", e.code().0 as u32)),
     }
 }
-fn once() -> Result<Heard> {
+fn once(way: u8, words: &[String]) -> Result<Heard> {
     let wanted = Language::CreateLanguage(h!("pt-BR"))?;
-    let known = SpeechRecognizer::SupportedTopicLanguages()?.into_iter().any(|l| l.LanguageTag().is_ok_and(|t| t.to_string_lossy().eq_ignore_ascii_case("pt-BR")));
+    let list = if way == 0 { SpeechRecognizer::SupportedTopicLanguages()? } else { SpeechRecognizer::SupportedGrammarLanguages()? };
+    let known = list.into_iter().any(|l| l.LanguageTag().is_ok_and(|t| t.to_string_lossy().eq_ignore_ascii_case("pt-BR")));
     if !known {
         return Ok(Heard::Language);
     }
     let r = SpeechRecognizer::Create(&wanted)?;
-    r.Constraints()?.Append(&SpeechRecognitionTopicConstraint::Create(SpeechRecognitionScenario::Dictation, h!("comando"))?)?;
+    if way == 0 {
+        r.Constraints()?.Append(&SpeechRecognitionTopicConstraint::Create(SpeechRecognitionScenario::Dictation, h!("comando"))?)?;
+    } else {
+        let words: Vec<HSTRING> = words.iter().map(HSTRING::from).collect();
+        r.Constraints()?.Append(&SpeechRecognitionListConstraint::Create(&windows_collections::IIterable::<HSTRING>::from(words))?)?;
+    }
     if r.CompileConstraintsAsync()?.join()?.Status()? != SpeechRecognitionResultStatus::Success {
         return Ok(Heard::Language);
     }

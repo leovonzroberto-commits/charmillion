@@ -18,7 +18,9 @@ macro_rules! choice {
 choice!(Edge { Bottom, Top });
 choice!(
     /// How the bar is laid out. `Vidro`: islands of glass, apps on the left. `Horizonte`: no glass, a line, the pill at the other edge.
-    Model { Vidro, Horizonte }
+    /// `Doca`: one piece of glass with everything in it. `Aba`: the same, grown out of the edge. `Faixa`: from side to side.
+    /// `Central`: the pill at the left end, the apps in the middle. `Blocos`: like `Vidro` with square corners. `Livre`: only the pill has glass.
+    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre }
 );
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -78,6 +80,13 @@ impl Size {
             Size::Large => 1.14,
             Size::Larger => 1.3,
         }
+    }
+}
+
+impl Model {
+    /// The islands lie on one piece of glass.
+    pub fn one_piece(self) -> bool {
+        matches!(self, Model::Doca | Model::Aba | Model::Faixa)
     }
 }
 
@@ -372,7 +381,7 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
-            model: Model::Vidro,
+            model: Model::Doca,
             edge: Edge::Bottom,
             order: vec![Apps, Pill, Status],
             all_screens: true,
@@ -411,13 +420,15 @@ pub struct Desk {
     pub left: bool,
     /// What is in a folder is out of sight on the desktop of Windows.
     pub tuck: bool,
+    /// Folders open in our file manager instead of Explorer.
+    pub files: bool,
     pub items: Vec<DeskItem>,
     pub folders: Vec<Folder>,
 }
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, tuck: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+        Self { on: true, left: false, tuck: true, files: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
     }
 }
 impl Desk {

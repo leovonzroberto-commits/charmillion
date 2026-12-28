@@ -104,6 +104,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::FOLDER, "Arquivos", Act::Files(String::new())),
                 i(g::CAMERA, "Capturar tela", Act::Snip),
                 i(g::MIC, "Falar", Act::Voice),
                 i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
@@ -142,6 +143,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(x.clone())));
             }
             v.extend([None, i(g::CLOSE, "Tirar da pasta", super::folder::take_out(n, x.clone()))]);
+            v
+        }
+        Menu::Entry(path, folder) => {
+            let open = if *folder { Act::Files(path.clone()) } else { Act::Url(path.clone()) };
+            let mut v = vec![i(g::WINDOW, tr("Open"), open), i(g::COPY, "Copiar", Act::CopyFile(path.clone())), i(g::LINK, tr("Copy the path"), Act::Copy(path.clone())), i(g::FOLDER, "Mostrar no Windows", Act::Reveal(path.clone())), None];
+            for (n, f) in st.cfg.desk.folders.iter().enumerate().filter(|f| !f.1.items.contains(path)).take(5) {
+                let p = path.clone();
+                v.push(i(g::ADD, &format!("Pôr em “{}”", f.name), Act::Set(Rc::new(move |c| c.desk.add(n, [p.clone()])))));
+            }
+            if v.last().is_some_and(|l| l.is_some()) {
+                v.push(None);
+            }
+            v.push(bad(g::DELETE, "Mandar para a lixeira", Act::Recycle(path.clone())));
             v
         }
         Menu::Note(id) => {

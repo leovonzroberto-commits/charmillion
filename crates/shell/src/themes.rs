@@ -21,6 +21,15 @@ macro_rules! looks {
 }
 
 pub const ALL: &[Look] = looks! {
+    "aurora", "Aurora", "Verde e violeta, doca", true, "#8ff0c8", 0.60, Doca;
+    "orbita", "Órbita", "Planeta ao amanhecer, aba", true, "#ffb08c", 0.62, Aba;
+    "neon", "Neon", "Roxo e rosa, faixa inteira", true, "#ff9ad4", 0.58, Faixa;
+    "por-do-sol", "Pôr do sol", "Coral e vinho, doca", true, "#ffc08a", 0.62, Doca;
+    "dunas", "Dunas", "Areia ao entardecer, central", true, "#ffd3a6", 0.64, Central;
+    "meia-noite", "Meia-noite", "Preto quase puro, livre", true, "#e9ecf2", 0.66, Livre;
+    "nevoa", "Névoa", "Montanhas claras, aba", false, "#2f6480", 0.74, Aba;
+    "papel", "Papel", "Creme e terracota, blocos", false, "#a5481f", 0.78, Blocos;
+    "lavanda", "Lavanda", "Lilás suave, faixa inteira", false, "#6a4a9c", 0.74, Faixa;
     "seda-noite", "Seda noite", "Grafite e champanhe", true, "#e8cda6", 0.62, Vidro;
     "seda-dia", "Seda dia", "Claro e suave", false, "#8a5f2a", 0.72, Vidro;
     "grafite", "Grafite", "Neutro e discreto", true, "#d8dce6", 0.66, Vidro;

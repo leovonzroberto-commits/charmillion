@@ -57,7 +57,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// Opens beside its island instead of out of it. Start rises from its own button. The pill of `Vidro` always grows:
 /// that is what it is there for, whatever the panels of the other islands do.
 pub fn floats(st: &State, w: &What) -> bool {
-    if st.cfg.bar.model == Model::Vidro && panel_owner(w) == Some(Island::Pill) {
+    if st.cfg.bar.model != Model::Horizonte && panel_owner(w) == Some(Island::Pill) {
         return false;
     }
     st.cfg.bar.floating_panels || matches!(w, What::Start)
@@ -73,7 +73,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Folder(_))
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Folder(_) | What::Files)
 }
 
 /// How much of the bar a screen shows.
@@ -179,6 +179,8 @@ pub struct Overlay {
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
+    /// The one piece of glass under all islands, for the models that have it.
+    band: Option<smooth_compose::Glass>,
     /// Widgets and folders, behind all windows.
     pub desk: Option<crate::desk::Desk>,
     pub side: Side,
@@ -249,6 +251,7 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
+            band: None,
             desk: None,
             side: Side::Here,
             alone: false,
@@ -295,12 +298,36 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        if let Some(b) = &self.band {
+            b.style(&self.style, &st.pal)?;
+        }
         if let Some(d) = &mut self.desk {
             d.redo(&cx, &self.style)?;
         }
         self.horizon.style(&st.pal, st.cfg.bar.edge == Edge::Bottom)?;
         self.sky(st, motion);
         self.target = None;
+        Ok(())
+    }
+    /// Put the one piece of glass where it belongs, or take it away.
+    fn lay(&mut self, st: &State, motion: Motion, at: Option<(Rect, f32)>) -> Result<()> {
+        let Some((r, q)) = at else {
+            if let Some(b) = self.band.take() {
+                self.bars.Children()?.Remove(&b.root)?;
+            }
+            return Ok(());
+        };
+        let shape = smooth_compose::Shape { rect: px(r, self.scale), radius: q * self.scale };
+        if let Some(b) = &self.band {
+            return b.move_to(shape, motion.follow().or(motion.panel()));
+        }
+        let b = smooth_compose::Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
+        b.style(&self.style, &st.pal)?;
+        b.set_anchor(0.5, if st.cfg.bar.edge == Edge::Bottom { 1.0 } else { 0.0 })?;
+        b.move_to(shape, None)?;
+        self.bars.Children()?.InsertAtBottom(&b.root)?;
+        b.show()?;
+        self.band = Some(b);
         Ok(())
     }
     /// Bring what rests on the desktop up to date. The bar must not suffer when that fails.
@@ -333,6 +360,9 @@ impl Overlay {
     fn sky(&self, st: &State, motion: Motion) {
         let day = smooth_core::date::minutes(st.now) as f32 / 1440.0;
         let _ = self.horizon.at(day, st.cfg.bar.edge == Edge::Bottom);
+        if let Some(b) = &self.band {
+            let _ = b.bare(self.side != Side::Here, motion.popover());
+        }
         let _ = self.horizon.show(self.side == Side::Here && st.cfg.bar.model == Model::Horizonte, motion.popover());
     }
 
@@ -399,6 +429,9 @@ impl Overlay {
                 p.1.x = x - p.1.w / 2.0;
             }
         }
+        // The bar as it is without what grows out of it.
+        let rest = if grown.is_some() { layout::islands(st, &sh, &mut self.ctx.clone(), None) } else { places.clone() };
+        self.lay(st, motion, layout::band(st, self.ctx, &rest))?;
         self.sky(st, motion);
         let hold = |i: Island| if layout::edge(st, i) == Edge::Bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         // What grows out of the bar keeps its foot there, what grows out of the island its head.

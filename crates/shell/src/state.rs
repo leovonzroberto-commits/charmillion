@@ -42,6 +42,8 @@ pub enum What {
     Tile(usize),
     /// A folder that was opened.
     Folder(usize),
+    /// The file manager.
+    Files,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -74,6 +76,8 @@ pub enum Menu {
     InFolder(usize, usize),
     /// A notification.
     Note(u32),
+    /// Something in the file manager: where it is, and whether it is a folder.
+    Entry(String, bool),
     Bar,
     Power,
     /// The languages to choose from.
@@ -130,6 +134,36 @@ pub enum Field {
     Clips,
     /// The name of the folder that is open.
     Folder,
+    /// The search in a folder or among files.
+    Find,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Desktop,
+    Documents,
+    Downloads,
+    Pictures,
+    Videos,
+    Music,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub path: String,
+    pub folder: bool,
+    pub size: u64,
+}
+/// The file manager: where it is and what is there.
+#[derive(Default)]
+pub struct Files {
+    pub dir: String,
+    pub list: Vec<Entry>,
+    pub back: Vec<String>,
+    pub places: Vec<(Place, String)>,
+    pub disks: Vec<os::stats::Disk>,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -221,6 +255,15 @@ pub enum Act {
     FolderUndo(usize),
     /// Take a picture of the screen.
     Snip,
+    /// Show this folder in the file manager; empty: where it was last.
+    Files(String),
+    FilesBack,
+    FilesUp,
+    FilesNew,
+    FilesPaste,
+    FilesWindows,
+    Recycle(String),
+    CopyFile(String),
     /// Listen to one sentence and do what it says.
     Voice,
     /// Folders made from the apps on this computer.
@@ -437,6 +480,9 @@ pub struct State {
     pub todos: Vec<Todo>,
     /// The open folder shows all apps, to choose from.
     pub choosing: bool,
+    pub files: Files,
+    /// Which way of listening works here; the ones before it have failed.
+    pub ear: u8,
     /// Files opened from a folder, in sight until their window is closed.
     pub using: Vec<(String, Instant)>,
     /// The microphone is on.
@@ -531,6 +577,8 @@ impl State {
             own: vec![],
             todos: vec![],
             choosing: false,
+            files: Files::default(),
+            ear: 0,
             using: vec![],
             listening: false,
             heard: String::new(),

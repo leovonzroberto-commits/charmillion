@@ -71,6 +71,7 @@ pub enum Msg {
     Snipped(Pixels, Option<Copied>),
     /// So many things on the desktop could not be hidden.
     Tucked(usize),
+    Listed(String, Result<Vec<crate::state::Entry>, String>, Vec<os::stats::Disk>),
     Heard(smooth_platform::voice::Heard),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -475,7 +476,10 @@ fn claude_app_file() -> Option<Dated> {
     const NAME: &str = "plan-usage-history.json";
     let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
     let editions = std::fs::read_dir(dir("LOCALAPPDATA")?.join("Claude-Data")).into_iter().flatten().flatten().map(|e| e.path());
-    let files = editions.chain(dir("APPDATA").map(|d| d.join("Claude"))).map(|d| d.join(NAME));
+    // The one from the Store keeps its files in a place of its own.
+    let store = std::fs::read_dir(dir("LOCALAPPDATA")?.join("Packages")).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Claude_"));
+    let store = store.map(|e| e.path().join("LocalCache")).flat_map(|d| [d.join("Roaming\\Claude"), d.join("Local\\Claude")]);
+    let files = editions.chain(store).chain(dir("APPDATA").map(|d| d.join("Claude"))).map(|d| d.join(NAME));
     files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
 }
 fn claude_app(f: Dated) -> Option<Plan> {
@@ -534,9 +538,15 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 }
 
 /// Let the user choose a picture for an app.
-pub fn listen(link: &Link) {
+pub fn listen(link: &Link, way: u8, words: Vec<String>) {
     let link = link.clone();
-    thread("voice", move || link.send(Msg::Heard(smooth_platform::voice::listen())));
+    thread("voice", move || {
+        let h = smooth_platform::voice::listen(way, &words);
+        // Something to look at when it does not work on some computer.
+        let line = format!("{} caminho {way}: {}\n", date::stamp(os::util::local_now()), if let os::voice::Heard::Text(_) = h { "ok".into() } else { format!("{h:?}") });
+        let _ = std::fs::write(data_dir().join("voz.txt"), std::fs::read_to_string(data_dir().join("voz.txt")).unwrap_or_default().lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().map(|l| format!("{l}\n")).collect::<String>() + &line);
+        link.send(Msg::Heard(h))
+    });
 }
 pub fn choose_file(link: &Link, folder: usize) {
     let link = link.clone();

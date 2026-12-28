@@ -20,6 +20,12 @@ const LIMIT: f32 = 40.0;
 const NOTE: f32 = 46.0;
 
 /// The limits worth a line: up to two of each account, four in all.
+/// How long ago the youngest of the numbers was written, in seconds.
+fn age(st: &State) -> Option<i64> {
+    super::widgets::plans(st).map(|p| utc(st) - p.seen).min().map(|a| a.max(0))
+}
+/// Too old to be taken for what is true now.
+const OLD: i64 = 45 * 60;
 fn limits(st: &State) -> Vec<(String, Window)> {
     let now = utc(st);
     super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now)))).take(4).collect()
@@ -27,7 +33,7 @@ fn limits(st: &State) -> Vec<(String, Window)> {
 
 /// Where a folder is, by the names Windows itself uses: they hold wherever the user moved them.
 const FOLDERS: [(char, &str, &str); 4] =
-    [(g::SCREEN, "Mesa", "shell:Desktop"), (g::FILE, "Documentos", "shell:Personal"), (g::DOWNLOAD, "Downloads", "shell:Downloads"), (g::PICTURE, "Imagens", "shell:My Pictures")];
+    [(g::FOLDER, "Arquivos", ""), (g::FILE, "Documentos", "shell:Personal"), (g::DOWNLOAD, "Downloads", "shell:Downloads"), (g::PICTURE, "Imagens", "shell:My Pictures")];
 
 pub fn name(i: DeskItem) -> (&'static str, &'static str, char) {
     match i {
@@ -40,7 +46,7 @@ pub fn name(i: DeskItem) -> (&'static str, &'static str, char) {
         DeskItem::System => ("Computador", "Processador, memória e disco", g::SPEED),
         DeskItem::Ai => ("Limites de IA", "Claude, Claude Code e Codex deste PC", g::BOLT),
         DeskItem::Notes => ("Notificações", "As últimas, com apagar e limpar tudo", g::BELL),
-        DeskItem::Quick => ("Atalhos", "Mesa, Documentos, Downloads e Imagens", g::FOLDER),
+        DeskItem::Quick => ("Atalhos", "Arquivos, Documentos, Downloads e Imagens", g::FOLDER),
     }
 }
 
@@ -69,7 +75,7 @@ pub fn height(st: &State, i: DeskItem) -> f32 {
         DeskItem::Quick => 98.0,
         DeskItem::Ai => match limits(st).len() {
             0 => 72.0,
-            n => PAD * 2.0 + HEAD + n as f32 * LIMIT - 6.0,
+            n => PAD * 2.0 + HEAD + n as f32 * LIMIT - 6.0 + 20.0,
         },
         DeskItem::Notes if st.notes.is_empty() => 64.0,
         DeskItem::Notes => PAD * 2.0 + HEAD + st.notes.len().min(3) as f32 * NOTE - 4.0,
@@ -216,6 +222,14 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             }
             let left = st.cfg.ai.count == Count::Left;
             heading(ui, &mut a, "Limites de IA", if left { "quanto resta" } else { "quanto usou" }, Act::Open(What::Widget(Island::Ai)));
+            let old = age(st).unwrap_or(0);
+            let foot = rect(a.x, all.bottom() - PAD - 13.0, a.w, 17.0);
+            if old > OLD {
+                ui.text(&format!("Lido há {}. Use o Claude para atualizar", span(old)), foot, 11.5, 400, c.warn);
+            } else {
+                let when = if old < 90 { "agora".to_string() } else { format!("há {}", span(old)) };
+                ui.text(&format!("Atualizado {when}"), foot, 11.5, 400, c.faint);
+            }
             let now = utc(st);
             for (who, w) in v {
                 let mut r = a.cut_top(LIMIT);
@@ -259,7 +273,7 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
         }
         DeskItem::Quick => {
             for (r, (glyph, label, to)) in a.columns(4, 6.0).into_iter().zip(FOLDERS) {
-                ui.spot(r.inset(-3.0, -6.0), label, 14.0, Act::Url(to.into()));
+                ui.spot(r.inset(-3.0, -6.0), label, 14.0, if to.is_empty() { Act::Files(String::new()) } else { Act::Url(to.into()) });
                 let k = rect(r.cx() - 22.0, r.y - 1.0, 44.0, 44.0);
                 ui.p.fill(k, 13.0, c.card);
                 ui.p.icon(glyph, k, 18.0, c.accent);

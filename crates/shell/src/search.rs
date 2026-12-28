@@ -96,7 +96,9 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
-    let q = query.trim();
+    // Spoken into the search, or typed the same way: "abrir chrome".
+    let said = smooth_core::voice::subject(query);
+    let q = said.trim();
     if q.is_empty() {
         return vec![];
     }
@@ -119,9 +121,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 17] = [
+    let commands: [(&'static str, char, Act); 18] = [
         ("Widgets e pastas", g::SCREEN, Act::Open(What::Settings(Page::Desk))),
         ("Nova pasta", g::FOLDER, Act::NewFolder(None)),
+        ("Arquivos", g::FOLDER, Act::Files(String::new())),
         ("Limpar notificações", g::BELL, Act::NotesClear),
         ("Temas", g::PICTURE, Act::Open(What::Settings(Page::Themes))),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),

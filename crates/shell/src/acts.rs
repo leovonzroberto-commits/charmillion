@@ -39,6 +39,7 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::App(id) | Act::Launch(id) if self.st.cfg.desk.files && id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.windows_of(&id, at.monitor).is_empty() => self.files_at(None, false),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -254,6 +255,25 @@ impl App {
                     }
                 });
             }
+            Act::Files(dir) => self.files_at(Some(dir).filter(|d| !d.is_empty()), false),
+            Act::FilesBack => self.files_back(),
+            Act::FilesUp => self.files_up(),
+            Act::FilesNew => self.files_new(),
+            Act::FilesPaste => self.files_paste(),
+            Act::FilesWindows => {
+                let dir = self.st.files.dir.clone();
+                self.expect();
+                self.close(false);
+                util::thread("open", move || {
+                    util::open(&dir);
+                });
+            }
+            Act::Recycle(p) => self.recycle(p),
+            Act::CopyFile(p) => {
+                if smooth_platform::clipboard::write(self.link_host(), &smooth_platform::clipboard::Clip::Files(vec![p])) {
+                    self.say("Copiado", "Use Colar na pasta de destino");
+                }
+            }
             Act::Snip => {
                 self.close(false);
                 if !self.run.hands_off {
@@ -262,10 +282,12 @@ impl App {
                 }
             }
             Act::Voice => {
-                if !std::mem::replace(&mut self.st.listening, true) {
+                if self.st.ear == 2 {
+                    self.dictate();
+                } else if !std::mem::replace(&mut self.st.listening, true) {
                     self.close(false);
                     self.say("Ouvindo…", "Diga: abrir Chrome, procurar contrato");
-                    crate::jobs::listen(&self.link);
+                    self.hear();
                     self.dirty |= topic::VOICE;
                 }
             }
@@ -442,6 +464,10 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::Url(u) if self.folder_of(&u).is_some() => {
+                let to = self.folder_of(&u);
+                self.files_at(to, false)
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
@@ -536,6 +562,24 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
+    /// Listen in the way that works here.
+    fn hear(&mut self) {
+        let mut words: Vec<String> = ["área de trabalho", "aumentar o volume", "abaixar o volume", "limpar notificações", "próxima", "anterior", "pausar", "temas", "widgets", "limites da IA", "tirar print", "abrir arquivos"].map(String::from).to_vec();
+        for name in self.st.cfg.desk.folders.iter().map(|f| f.name.clone()).chain(self.st.apps.iter().map(|a| a.name.clone())).take(150) {
+            words.push(format!("abrir {name}"));
+            words.push(format!("fechar {name}"));
+        }
+        crate::jobs::listen(&self.link, self.st.ear, words);
+    }
+    /// Windows' own voice typing, into our search. It asks for whatever it still needs by itself.
+    fn dictate(&mut self) {
+        self.open(What::Start, None, None);
+        self.set_field(Some(Field::Search));
+        util::thread("dictate", || {
+            std::thread::sleep(Duration::from_millis(450));
+            smooth_platform::keys::dictate();
+        });
+    }
     /// What the microphone brought back.
     pub fn heard(&mut self, h: smooth_platform::voice::Heard) {
         use smooth_core::voice::{understand, Order};
@@ -555,10 +599,19 @@ impl App {
                 return self.act(Act::Url("ms-settings:privacy-microphone".into()), at);
             }
             Heard::Language => {
-                self.say("Falta a voz em português", "Em Idioma, instale a fala do Português (Brasil)");
-                return self.act(Act::Url("ms-settings:regionlanguage".into()), at);
+                self.st.ear = 2;
+                return self.dictate();
             }
-            Heard::Failed(code) => return self.say("A voz não funcionou", &format!("Código {code}")),
+            Heard::Failed(_) if self.st.ear == 0 => {
+                self.st.ear = 1;
+                self.st.listening = true;
+                self.say("Tentando de outro jeito", "Fale de novo: abrir Chrome");
+                return self.hear();
+            }
+            Heard::Failed(_) => {
+                self.st.ear = 2;
+                return self.dictate();
+            }
         };
         self.st.heard.clone_from(&text);
         let find = |a: &mut App, q: String| {
@@ -599,6 +652,7 @@ impl App {
             Order::Next => self.act(Act::Media(media::Cmd::Next), at),
             Order::Previous => self.act(Act::Media(media::Cmd::Prev), at),
             Order::Desktop => self.show_desktop(),
+            Order::Files => self.files_at(None, false),
             Order::Themes => self.open(What::Settings(Page::Themes), None, None),
             Order::Widgets => self.open(What::Settings(Page::Desk), None, None),
             Order::Ai => self.open(What::Widget(smooth_core::config::Island::Ai), None, None),
@@ -739,6 +793,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Find => {
+                if let Some(act) = self.find_first() {
+                    let at = self.keyboard();
+                    self.act(act, at);
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

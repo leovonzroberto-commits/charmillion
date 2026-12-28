@@ -15,6 +15,7 @@ pub enum Order {
     Previous,
     Desktop,
     Themes,
+    Files,
     Widgets,
     Ai,
     ClearNotes,
@@ -43,6 +44,16 @@ fn without<'a>(mut words: &'a [&'a str], fill: &[&str]) -> &'a [&'a str] {
         words = &words[1..];
     }
     words
+}
+
+/// What is looked for in a search that was spoken or typed like an order: "abrir chrome" is about Chrome.
+pub fn subject(query: &str) -> String {
+    const VERBS: [&str; 14] = ["abrir", "abra", "abre", "iniciar", "procurar", "procure", "procura", "achar", "buscar", "busca", "encontrar", "onde", "cade", "horizonte"];
+    let first = query.split_whitespace().next().map(plain).unwrap_or_default();
+    match understand(query) {
+        Order::Open(x) | Order::Find(x) if VERBS.contains(&first.as_str()) && query.split_whitespace().count() > 1 => x,
+        _ => query.to_string(),
+    }
 }
 
 pub fn understand(said: &str) -> Order {
@@ -78,7 +89,7 @@ pub fn understand(said: &str) -> Order {
         }
     }
     if words.len() <= 3 {
-        for (what, o) in [("proxima", Order::Next), ("pular", Order::Next), ("anterior", Order::Previous), ("pausar", Order::Play), ("pausa", Order::Play), ("continuar", Order::Play), ("temas", Order::Themes), ("widgets", Order::Widgets), ("print", Order::Shot), ("mudo", Order::Mute)] {
+        for (what, o) in [("proxima", Order::Next), ("pular", Order::Next), ("anterior", Order::Previous), ("pausar", Order::Play), ("pausa", Order::Play), ("continuar", Order::Play), ("temas", Order::Themes), ("widgets", Order::Widgets), ("arquivos", Order::Files), ("print", Order::Shot), ("mudo", Order::Mute)] {
             if has(what) {
                 return o;
             }
@@ -105,6 +116,13 @@ pub fn understand(said: &str) -> Order {
 mod tests {
     use super::*;
     #[test]
+    fn a_search_may_be_an_order() {
+        assert_eq!(subject("abrir Google Chrome"), "Google Chrome");
+        for s in ["2,5 * 3", "abrir", "quero 10% de 50", "chrome", "nota, fiscal"] {
+            assert_eq!(subject(s), s);
+        }
+    }
+    #[test]
     fn sentences_become_orders() {
         let u = understand;
         assert_eq!(u("Abrir o Google Chrome."), Order::Open("Google Chrome".into()));
@@ -119,6 +137,7 @@ mod tests {
         assert_eq!(u("mostrar a área de trabalho"), Order::Desktop);
         assert_eq!(u("próxima música"), Order::Next);
         assert_eq!(u("abrir temas"), Order::Themes);
+        assert_eq!(u("abrir arquivos"), Order::Files);
         assert_eq!(u("quais os limites do Claude"), Order::Ai);
         assert_eq!(u("nota fiscal março"), Order::Find("nota fiscal março".into()));
         assert_eq!(u("  "), Order::Nothing);

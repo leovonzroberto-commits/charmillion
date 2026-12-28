@@ -758,7 +758,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Folder(_))) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Folder(_) | What::Files)) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1212,6 +1212,7 @@ impl App {
                     None => self.say("A captura não funcionou", "Tente de novo"),
                 }
             }
+            Msg::Listed(dir, v, disks) => self.listed(dir, v, disks),
             Msg::Heard(h) => self.heard(h),
             Msg::FolderFile(n, path) => self.set(|c| c.desk.add(n, [path])),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
@@ -1797,6 +1798,7 @@ impl App {
             }
             What::Folder(n) => {
                 self.st.choosing = false;
+                self.st.drafts.remove(&Field::Find);
                 let name = self.st.cfg.desk.folders.get(*n).map_or("", |f| f.name.as_str());
                 self.st.drafts.insert(Field::Folder, TextBox::new(name));
             }
@@ -2326,6 +2328,10 @@ impl App {
 
     // For the parts of the program that live in other files.
 
+    pub fn link_files(&self) -> impl Fn(Msg) + Send + 'static {
+        let link = self.link.clone();
+        move |m| link.send(m)
+    }
     pub fn link_host(&self) -> isize {
         self.host
     }

@@ -791,7 +791,13 @@ pub struct Surface {
 
 /// What rests on the line has no glass of its own.
 fn bare(st: &State, w: &What) -> bool {
-    st.cfg.bar.model == smooth_core::config::Model::Horizonte && matches!(w, What::Island(i) if *i != smooth_core::config::Island::Pill)
+    use smooth_core::config::{Island, Model};
+    let What::Island(i) = w else { return false };
+    match st.cfg.bar.model {
+        Model::Horizonte | Model::Livre => *i != Island::Pill,
+        // A notification rises out of the bar and needs glass of its own.
+        m => m.one_piece() && (*i != Island::Pill || views::bar::pill_height(st) <= views::bar::PILL_H),
+    }
 }
 
 impl Surface {
@@ -810,7 +816,8 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        let square = cx.st.cfg.bar.model == smooth_core::config::Model::Blocos && matches!(self.what, What::Island(_));
+        Shape { rect: px(r, cx.scale), radius: if square { 9.0 } else { views::radius(&self.what, r.h) } * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

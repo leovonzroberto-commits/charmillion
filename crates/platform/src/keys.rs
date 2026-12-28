@@ -319,6 +319,12 @@ thread_local! {
 const OURS: usize = 0x534d_4f4f;
 
 /// False if Windows did not take it.
+/// Win+H: the voice typing of Windows.
+pub fn dictate() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_H, false), press(VK_H, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
 fn mask_key() -> bool {
     const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
     unsafe { SendInput(&[press(NOTHING, false), press(NOTHING, true)], size_of::<INPUT>() as i32) == 2 }

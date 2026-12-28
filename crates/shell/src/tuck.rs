@@ -118,6 +118,10 @@ fn mark(path: &str, hide: bool) -> Option<bool> {
         Some(done)
     }
 }
+/// Hidden by us, and not by its owner.
+pub fn is_ours(path: &str) -> bool {
+    ours().contains_key(path)
+}
 fn is_hidden(path: &str) -> bool {
     let a = unsafe { GetFileAttributesW(&HSTRING::from(path)) };
     a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_HIDDEN.0 != 0

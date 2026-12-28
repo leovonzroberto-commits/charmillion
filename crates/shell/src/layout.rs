@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island, Model};
-use smooth_core::layout::{fit_apps, flank, make_room, row, spread, Item};
+use smooth_core::layout::{fit_apps, flank, make_room, row, spread, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -23,7 +23,7 @@ pub const LINE: f32 = 9.0;
 /// The island floats at the other end of the screen, everything else rests on the line.
 pub fn edge(st: &State, i: Island) -> Edge {
     match (st.cfg.bar.edge, i) {
-        (e, _) if st.cfg.bar.model == Model::Vidro => e,
+        (e, _) if st.cfg.bar.model != Model::Horizonte => e,
         (Edge::Bottom, Island::Pill) => Edge::Top,
         (Edge::Top, Island::Pill) => Edge::Bottom,
         (e, _) => e,
@@ -33,7 +33,7 @@ pub fn edge(st: &State, i: Island) -> Edge {
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    if st.cfg.bar.model == Model::Vidro {
+    if st.cfg.bar.model != Model::Horizonte {
         return glass(st, sh, ctx, grown);
     }
     let order = &st.cfg.bar.order;
@@ -97,24 +97,52 @@ const PILL: f32 = 380.0;
 /// Islands of glass: the apps at the left end, the pill in the middle, everything else at the right end.
 fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let item = |c: Ctx, i: Island| Item { kind: i, w: bar::size(st, sh, c, i).0 };
-    let half = (ctx.w - PILL) / 2.0 - GAP - SIDE;
+    let model = st.cfg.bar.model;
+    // Everything side by side in the middle, instead of at the ends.
+    let close = matches!(model, Model::Doca | Model::Aba);
+    let half = if close { ctx.w * 0.32 } else { (ctx.w - PILL) / 2.0 - GAP - SIDE };
     let mut right: Vec<_> = st.cfg.bar.order.iter().filter(|i| !matches!(i, Island::Pill | Island::Apps | Island::Status)).map(|i| item(*ctx, *i)).collect();
     right.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     right.push(item(*ctx, Island::Status));
     // Those furthest from the end go first when it gets tight.
-    while right.len() > 1 && right.iter().map(|i| i.w + GAP).sum::<f32>() - GAP > half {
+    let long = |v: &[Item<Island>]| v.iter().map(|i| i.w + GAP).sum::<f32>() - GAP;
+    while right.len() > 1 && long(&right) > half {
         right.remove(0);
     }
     let n = st.tasks_on(ctx.monitor).len();
-    ctx.apps = fit_apps(n, bar::SLOT, 10.0 + bar::SLOT + bar::LABEL, half);
-    let row = flank(item(*ctx, Island::Apps), item(*ctx, Island::Pill), &right, ctx.w, GAP, SIDE);
+    let room = match model {
+        Model::Doca | Model::Aba => ctx.w - 2.0 * SIDE - 24.0 - PILL - GAP - long(&right),
+        // In the middle of the screen the longer side counts twice.
+        Model::Central => ctx.w - 2.0 * (SIDE + GAP + PILL.max(long(&right))),
+        _ => half,
+    };
+    ctx.apps = fit_apps(n, bar::SLOT, 10.0 + bar::SLOT + bar::LABEL, room);
+    let (apps, pill) = (item(*ctx, Island::Apps), item(*ctx, Island::Pill));
+    let row = match model {
+        Model::Doca | Model::Aba => {
+            let all: Vec<_> = [apps, pill].into_iter().chain(right).collect();
+            let mut x = ((ctx.w - all.iter().map(|i| i.w + TOGETHER).sum::<f32>() + TOGETHER) / 2.0).round();
+            let place = |i: Item<Island>| {
+                let p = Placed { kind: i.kind, x, w: i.w };
+                x += i.w + TOGETHER;
+                p
+            };
+            all.into_iter().map(place).collect()
+        }
+        Model::Central => flank(pill, apps, &right, ctx.w, GAP, SIDE),
+        _ => flank(apps, pill, &right, ctx.w, GAP, SIDE),
+    };
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     row.into_iter()
         .map(|p| {
             let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
             let (x, w, h) = match grown {
                 // A panel opens over its neighbours, which stay where they are.
-                Some((Island::Pill, s)) if p.kind == Island::Pill => (((ctx.w - s.0) / 2.0).round(), s.0, s.1),
+                Some((Island::Pill, s)) if p.kind == Island::Pill => {
+                    // Out of itself, wherever it rests; in the middle of the screen if that is where it belongs.
+                    let x = if close || model == Model::Central { p.x + (p.w - s.0) / 2.0 } else { (ctx.w - s.0) / 2.0 };
+                    (x.round().clamp(MARGIN, (ctx.w - MARGIN - s.0).max(MARGIN)), s.0, s.1)
+                }
                 Some((i, s)) if p.kind == i => ((p.x + p.w - s.0).max(MARGIN), s.0, s.1),
                 _ => (p.x, p.w, if p.kind == Island::Pill { bar::pill_height(st) } else { bar::H }),
             };
@@ -122,6 +150,27 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
         })
         .collect()
 }
+
+/// Between the islands of a bar that is one piece.
+const TOGETHER: f32 = 4.0;
+/// The one piece of glass under all islands: its place and its corners. `rest`: the islands, none of them grown.
+pub fn band(st: &State, ctx: Ctx, rest: &[(Island, Rect)]) -> Option<(Rect, f32)> {
+    let model = st.cfg.bar.model;
+    if !model.one_piece() || rest.is_empty() {
+        return None;
+    }
+    let (l, r) = rest.iter().fold((f32::MAX, f32::MIN), |m, i| (m.0.min(i.1.x), m.1.max(i.1.right())));
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    // It goes on past the edge of the screen, so that no corner shows there.
+    let edge = |x: f32, w: f32| rect(x, if bottom { ctx.h - EDGE_H } else { -BEYOND }, w, EDGE_H + BEYOND);
+    Some(match model {
+        Model::Doca => (rect(l - 8.0, if bottom { ctx.h - AXIS - 26.0 } else { AXIS - 26.0 }, r - l + 16.0, 52.0), 20.0),
+        Model::Aba => (edge(l - 20.0, r - l + 40.0), 28.0),
+        _ => (edge(-BEYOND, ctx.w + 2.0 * BEYOND), 0.0),
+    })
+}
+const EDGE_H: f32 = 62.0;
+const BEYOND: f32 = 40.0;
 
 /// Which half of the screen the owner of something is in decides where that opens.
 fn low(ctx: Ctx, r: Rect) -> bool {
@@ -260,6 +309,25 @@ mod tests {
                 assert_eq!(of(Island::Status).right(), w - SIDE);
                 assert_eq!(of(Island::Pill).cy() < h / 2.0, e == Edge::Bottom);
                 assert_eq!(of(Island::Apps).cy() < h / 2.0, e == Edge::Top);
+            }
+        }
+    }
+    #[test]
+    fn every_model_fits_on_the_screen() {
+        let sh = shared();
+        for model in Model::ALL.iter().copied() {
+            for w in [1920.0, 1366.0, 1280.0] {
+                let (mut ctx, mut st) = screen(w, 800.0);
+                st.cfg.bar.model = model;
+                let v = islands(&st, &sh, &mut ctx, None);
+                let mut row: Vec<_> = v.iter().filter(|i| model != Model::Horizonte || i.0 != Island::Pill).map(|i| i.1).collect();
+                row.sort_by(|a, b| a.x.total_cmp(&b.x));
+                assert!(row.windows(2).all(|p| p[0].right() <= p[1].x), "{model:?} {row:?}");
+                assert!(row[0].x >= MARGIN && row[row.len() - 1].right() <= w - MARGIN, "{model:?} {row:?}");
+                assert_eq!(band(&st, ctx, &v).is_some(), model.one_piece());
+                if let Some((b, _)) = band(&st, ctx, &v) {
+                    assert!(row.iter().all(|r| r.x >= b.x && r.right() <= b.right() && r.y >= b.y && r.bottom() <= b.bottom()), "{model:?}");
+                }
             }
         }
     }

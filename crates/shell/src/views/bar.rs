@@ -77,7 +77,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, if st.cfg.bar.model == Model::Blocos { 9.0 } else { a.h / 2.0 }, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
@@ -475,7 +475,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
-    let glass = st.cfg.bar.model == Model::Vidro;
+    let glass = st.cfg.bar.model != Model::Horizonte;
     for t in &tasks[..n] {
         // The window in use says what it is.
         let title = st.wins.iter().find(|w| glass && w.hwnd == st.active && t.windows.contains(&w.hwnd)).map(|w| w.title.clone()).filter(|t| !t.is_empty());
@@ -577,7 +577,7 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
-        Pill::Idle if st.cfg.bar.model == Model::Vidro => {
+        Pill::Idle if st.cfg.bar.model != Model::Horizonte => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 4.0, c.accent));
             f.gap(10.0);
