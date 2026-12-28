@@ -174,7 +174,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, st.draft(Field::Find))),
-        What::Files => ("files".into(), format!("{}|{}|{}", st.files.dir, st.draft(Field::Find), st.files.list.len())),
+        What::Files => ("files".into(), format!("{}|{}|{}|{:?}{:?}", st.files.dir, st.draft(Field::Find), st.files.list.len(), st.cfg.desk.view, st.cfg.desk.sort)),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }

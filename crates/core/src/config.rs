@@ -32,6 +32,11 @@ choice!(
     DeskItem { Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System, Quick }
 );
 choice!(
+    /// How the file manager lays things out.
+    FileView { Grade, Lista, Compacta, Galeria, Tipos, Datas }
+);
+choice!(FileSort { Name, Date, Size, Kind });
+choice!(
     /// How many icons a folder on the desktop shows without being opened: 3×3, 4×4 or 2×2.
     FolderSize { Big, Huge, Small }
 );
@@ -422,13 +427,17 @@ pub struct Desk {
     pub tuck: bool,
     /// Folders open in our file manager instead of Explorer.
     pub files: bool,
+    pub view: FileView,
+    pub sort: FileSort,
+    /// A click on an icon in a folder starts it, without opening the folder first.
+    pub direct: bool,
     pub items: Vec<DeskItem>,
     pub folders: Vec<Folder>,
 }
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, tuck: true, files: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
     }
 }
 impl Desk {

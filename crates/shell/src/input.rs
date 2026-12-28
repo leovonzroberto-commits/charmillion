@@ -359,6 +359,10 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        // A folder is only open as long as one is in it.
+        if matches!(self.panel(), Some(What::Folder(_))) && !matches!(slot, Slot::Sheet | Slot::Menu) {
+            self.close(false);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -378,7 +382,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Folder(_) | What::Files)) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));

@@ -84,7 +84,7 @@ fn put_back(v: &[(String, (i32, i32))]) -> Result<()> {
     Ok(())
 }
 /// Everything on the desktop: that of the user, and that of all users.
-fn desktop() -> Vec<String> {
+pub fn desktop() -> Vec<String> {
     let dirs = [FOLDERID_Desktop, FOLDERID_PublicDesktop];
     let dirs = dirs.iter().filter_map(|d| unsafe { SHGetKnownFolderPath(d, KNOWN_FOLDER_FLAG(0), None) }.map(util::take).ok());
     dirs.filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path().to_string_lossy().into_owned()).collect()
@@ -121,6 +121,9 @@ fn mark(path: &str, hide: bool) -> Option<bool> {
 /// Hidden by us, and not by its owner.
 pub fn is_ours(path: &str) -> bool {
     ours().contains_key(path)
+}
+pub fn hidden(path: &str) -> bool {
+    is_hidden(path)
 }
 fn is_hidden(path: &str) -> bool {
     let a = unsafe { GetFileAttributesW(&HSTRING::from(path)) };

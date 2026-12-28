@@ -317,6 +317,7 @@ pub fn host() -> Result<isize> {
         // Print Screen may belong to Windows or another program already; with Ctrl it hardly ever does.
         let _ = RegisterHotKey(Some(h), 1, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32);
         let _ = RegisterHotKey(Some(h), 2, MOD_CONTROL | MOD_NOREPEAT, VK_SNAPSHOT.0 as u32);
+        let _ = RegisterHotKey(Some(h), 4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_P.0 as u32);
         let _ = RegisterHotKey(Some(h), SPEAK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F.0 as u32);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);

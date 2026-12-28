@@ -263,14 +263,20 @@ fn folder() -> std::path::PathBuf {
     known.map(std::path::PathBuf::from).unwrap_or_else(util::data_dir).join("Capturas Horizonte")
 }
 
-pub fn start(link: &Link, windows: Vec<isize>) {
+/// The screen is being cut: nothing of ours may come in front of it.
+pub fn busy() -> bool {
+    BUSY.load(SeqCst)
+}
+/// `wait`: something of ours is still on its way out of the picture.
+pub fn start(link: &Link, windows: Vec<isize>, wait: bool) {
     if BUSY.swap(true, SeqCst) {
         return;
     }
     let link = link.clone();
-    // Closing panels should not be in the picture.
     util::thread("snip", move || {
-        std::thread::sleep(std::time::Duration::from_millis(320));
+        if wait {
+            std::thread::sleep(std::time::Duration::from_millis(320));
+        }
         let p = choose(windows);
         BUSY.store(false, SeqCst);
         let Some(p) = p else { return };

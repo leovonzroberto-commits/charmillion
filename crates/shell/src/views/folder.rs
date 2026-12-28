@@ -107,7 +107,11 @@ pub fn tile(ui: &mut Ui, n: usize) {
     let face = |r: Rect, s: f32| if named { rect(r.cx() - s / 2.0, r.y + 7.0 + (42.0 - s) / 2.0, s, s) } else { r.center(s, s) };
     for (i, id) in f.items.iter().take(k * k - more as usize).enumerate() {
         let r = cell(i);
-        let s = ui.spot(r.inset(3.0, 3.0), &st.app_name(id), 15.0, go(id));
+        let direct = st.cfg.desk.direct;
+        let s = ui.spot(r.inset(3.0, 3.0), &st.app_name(id), 15.0, if direct { go(id) } else { open.clone() });
+        if !direct {
+            s.glow = None;
+        }
         s.alt = Act::Open(What::Menu(Menu::InFolder(n, i)));
         s.tip = Some(st.app_name(id));
         icon(ui, id, face(r, 40.0));

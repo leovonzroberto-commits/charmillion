@@ -1,0 +1,76 @@
+//! What kind of thing a file is, and how long ago it was changed, in words to sort by.
+use crate::date::{Date, DAY};
+
+/// The kinds, in the order they are shown: the name of the group, of one of them, and the endings.
+const KINDS: [(&str, &str, &[&str]); 9] = [
+    ("Planilhas", "Planilha", &["xlsx", "xls", "xlsm", "csv", "ods", "et", "tsv"]),
+    ("Documentos", "Documento", &["docx", "doc", "odt", "rtf", "txt", "wps", "md", "pages"]),
+    ("PDFs", "PDF", &["pdf"]),
+    ("Apresentações", "Apresentação", &["pptx", "ppt", "odp", "dps"]),
+    ("Imagens", "Imagem", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "svg", "tif", "tiff", "psd", "ai", "cdr"]),
+    ("Vídeos", "Vídeo", &["mp4", "mov", "mkv", "avi", "webm", "wmv"]),
+    ("Áudios", "Áudio", &["mp3", "wav", "ogg", "m4a", "flac", "opus"]),
+    ("Compactados", "Compactado", &["zip", "rar", "7z", "gz", "tar"]),
+    ("Aplicativos", "Aplicativo", &["lnk", "url", "exe", "msi", "apk", "bat"]),
+];
+pub const FOLDERS: &str = "Pastas";
+pub const OTHER: &str = "Outros";
+
+fn ending(name: &str) -> String {
+    name.rsplit_once('.').map_or(String::new(), |x| x.1.to_lowercase())
+}
+/// The group a file belongs to.
+pub fn group(name: &str, folder: bool) -> &'static str {
+    let e = ending(name);
+    match folder {
+        true => FOLDERS,
+        false => KINDS.iter().find(|k| k.2.contains(&e.as_str())).map_or(OTHER, |k| k.0),
+    }
+}
+/// What one file is called.
+pub fn kind(name: &str, folder: bool) -> &'static str {
+    let e = ending(name);
+    match folder {
+        true => "Pasta",
+        false => KINDS.iter().find(|k| k.2.contains(&e.as_str())).map_or("Arquivo", |k| k.1),
+    }
+}
+/// Where a group comes among the others.
+pub fn rank(group: &str) -> usize {
+    match group {
+        FOLDERS => 0,
+        g => KINDS.iter().position(|k| k.0 == g).map_or(KINDS.len() + 1, |n| n + 1),
+    }
+}
+/// How long ago, in words, and the place of that among the others. Both in local seconds.
+pub fn when(now: i64, at: i64) -> (usize, &'static str) {
+    match Date::of(now).days() - at.div_euclid(DAY) {
+        ..=0 => (0, "Hoje"),
+        1 => (1, "Ontem"),
+        2..=6 => (2, "Últimos 7 dias"),
+        7..=29 => (3, "Últimos 30 dias"),
+        30..=364 => (4, "Este ano"),
+        _ => (5, "Mais antigos"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn files_have_a_kind() {
+        assert_eq!(group("PLANILHA PV.XLSX", false), "Planilhas");
+        assert_eq!(group("a.b.pdf", false), "PDFs");
+        assert_eq!(group("sem ponto", false), OTHER);
+        assert_eq!(group("x.pdf", true), FOLDERS);
+        assert_eq!(kind("Grok.lnk", false), "Aplicativo");
+        assert!(rank(FOLDERS) < rank("Planilhas") && rank("Aplicativos") < rank(OTHER));
+    }
+    #[test]
+    fn days_count_from_midnight() {
+        let now = 100 * DAY + 60;
+        for (at, w) in [(now, "Hoje"), (now - 120, "Ontem"), (now + 5, "Hoje"), (now - 5 * DAY, "Últimos 7 dias"), (now - 20 * DAY, "Últimos 30 dias"), (now - 60 * DAY, "Este ano"), (0, "Este ano"), (-400 * DAY, "Mais antigos")] {
+            assert_eq!(when(now, at).1, w, "{at}");
+        }
+    }
+}

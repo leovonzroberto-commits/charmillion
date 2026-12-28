@@ -153,6 +153,8 @@ pub struct Entry {
     pub path: String,
     pub folder: bool,
     pub size: u64,
+    /// Last changed, local seconds.
+    pub time: i64,
 }
 /// The file manager: where it is and what is there.
 #[derive(Default)]
@@ -266,6 +268,8 @@ pub enum Act {
     CopyFile(String),
     /// Listen to one sentence and do what it says.
     Voice,
+    /// Everything loose on the desktop goes into folders by its kind.
+    ReadyFiles,
     /// Folders made from the apps on this computer.
     ReadyFolders,
     CopyCode,

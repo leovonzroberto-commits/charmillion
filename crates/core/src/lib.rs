@@ -21,6 +21,7 @@ pub mod tasks;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
+pub mod files;
 pub mod tuck;
 pub mod voice;
 

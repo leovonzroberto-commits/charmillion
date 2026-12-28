@@ -1025,6 +1025,9 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
+        if crate::snip::busy() {
+            return;
+        }
         if self.side != Side::Gone {
             win::raise(self.show);
             win::raise(self.input);

@@ -31,7 +31,7 @@ fn read(dir: &str) -> std::result::Result<Vec<Entry>, String> {
         if secret && !crate::tuck::is_ours(&path) {
             continue;
         }
-        v.push(Entry { name: e.file_name().to_string_lossy().into_owned(), folder: m.is_dir() || std::path::Path::new(&path).is_dir(), size: m.len(), path });
+        v.push(Entry { name: e.file_name().to_string_lossy().into_owned(), folder: m.is_dir() || std::path::Path::new(&path).is_dir(), size: m.len(), time: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| util::to_local(d.as_secs() as i64)), path });
     }
     v.sort_by_cached_key(|e| (!e.folder, smooth_core::voice::plain(&e.name)));
     Ok(v)
@@ -85,6 +85,40 @@ impl App {
             self.open(What::Files, None, None);
         }
         self.dirty |= topic::VIEW;
+    }
+    /// Folders for everything that lies on the desktop, by kind. Nothing is moved. Returns how many things that were.
+    pub fn tidy_desktop(&mut self) -> usize {
+        use smooth_core::files::{group, rank, OTHER};
+        let kept: Vec<String> = self.st.cfg.desk.folders.iter().flat_map(|f| &f.items).map(|i| i.to_lowercase()).collect();
+        let mut by: std::collections::BTreeMap<(usize, &str), Vec<String>> = Default::default();
+        for p in crate::tuck::desktop() {
+            let name = p.rsplit('\\').next().unwrap_or(&p).to_string();
+            if crate::tuck::hidden(&p) || kept.contains(&p.to_lowercase()) {
+                continue;
+            }
+            let g = group(&name, std::path::Path::new(&p).is_dir());
+            by.entry((rank(g), g)).or_default().push(p);
+        }
+        // One of a kind is no reason for a folder of its own.
+        let alone: Vec<String> = by.iter_mut().filter(|(k, v)| v.len() < 2 && k.1 != OTHER).flat_map(|(_, v)| std::mem::take(v)).collect();
+        if !alone.is_empty() {
+            by.entry((rank(OTHER), OTHER)).or_default().extend(alone);
+        }
+        by.retain(|_, v| !v.is_empty());
+        let n = by.values().map(Vec::len).sum();
+        if n > 0 {
+            self.set(|c| {
+                (c.desk.on, c.desk.tuck) = (true, true);
+                for ((_, name), v) in by {
+                    let at = c.desk.folders.iter().position(|f| f.name == name).unwrap_or_else(|| {
+                        c.desk.folders.push(smooth_core::config::Folder { name: name.into(), size: smooth_core::config::FolderSize::Small, ..Default::default() });
+                        c.desk.folders.len() - 1
+                    });
+                    c.desk.add(at, v);
+                }
+            });
+        }
+        n
     }
     fn look_into(&self) {
         let (dir, tell) = (self.st.files.dir.clone(), self.link_files());
@@ -148,7 +182,7 @@ impl App {
             return None;
         }
         match self.panel()? {
-            What::Files => crate::views::files::shown(&self.st).first().map(|e| if e.folder { Act::Files(e.path.clone()) } else { Act::Url(e.path.clone()) }),
+            What::Files => crate::views::files::first(&self.st).map(|e| if e.folder { Act::Files(e.path.clone()) } else { Act::Url(e.path.clone()) }),
             What::Folder(n) => crate::views::folder::found(&self.st, *n).first().map(|i| crate::views::folder::go(i.1)),
             _ => None,
         }

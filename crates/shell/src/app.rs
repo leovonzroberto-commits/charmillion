@@ -59,6 +59,8 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// Was there a click outside the open folder?
+    Outside,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -591,6 +593,22 @@ impl App {
                 };
                 let _ = self.to.stats.send(ask);
             }
+            Tick::Outside => {
+                // Not every click outside takes the keyboard away from us, so nobody would say.
+                if let Some((What::Folder(_), m)) = self.shown.panel.as_ref().map(|p| (p.what.clone(), p.monitor)) {
+                    let down = util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
+                    let (sx, sy) = util::cursor();
+                    let inside = self.screen(m).is_some_and(|s| {
+                        let (x, y) = s.desktop_point(sx, sy);
+                        matches!(s.hit(&self.st, x, y), Some((Slot::Sheet | Slot::Menu, _)))
+                    });
+                    if down && !inside && self.shown.menu.is_none() && !crate::snip::busy() {
+                        self.close(false);
+                    } else {
+                        self.after(Tick::Outside, 60);
+                    }
+                }
+            }
             Tick::Pill => {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
@@ -752,22 +770,26 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                if !on && !self.soft && here(&self.shown.panel) && !crate::snip::busy() && !self.panel().is_some_and(|w| in_the_middle(w) && !matches!(w, What::Folder(_))) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Folder(_) | What::Files)) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Files)) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
                 }
             }
             Ev::Hotkey(n) => {
-                let act = if n == win::SPEAK { Act::Voice } else { Act::Snip };
-                let at = self.keyboard();
-                self.act(act, at);
+                if n == win::SPEAK {
+                    let at = self.keyboard();
+                    self.act(Act::Voice, at);
+                } else {
+                    // By the keys everything stays as it is, so that our own panels can be cut out too.
+                    self.snip(false);
+                }
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
@@ -1797,6 +1819,9 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Folder(n) => {
+                // The click that opened it does not count.
+                let _ = util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
+                self.later(Tick::Outside, 60);
                 self.st.choosing = false;
                 self.st.drafts.remove(&Field::Find);
                 let name = self.st.cfg.desk.folders.get(*n).map_or("", |f| f.name.as_str());

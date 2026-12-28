@@ -350,6 +350,8 @@ fn rows(l: &mut List, p: Page) {
             for (n, f) in cfg.desk.folders.iter().enumerate() {
                 l.button(&f.name, &super::folder::count(f.items.len()), "Abrir", Act::Open(What::Folder(n)));
             }
+            l.button("Organizar arquivos da tela", "Junta o que está solto em pastas: Planilhas, PDFs, Imagens…", "Organizar", Act::ReadyFiles);
+            l.toggle("Abrir o app direto", "Um clique no ícone abre o app, sem abrir a pasta antes", cfg.desk.direct, |c| c.desk.direct ^= true);
             l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Horizonte", cfg.desk.tuck, |c| c.desk.tuck ^= true);
             l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");
             l.toggle("Abrir pastas no Arquivos", "Usa a janela do Horizonte no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);

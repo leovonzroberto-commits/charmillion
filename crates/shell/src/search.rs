@@ -121,9 +121,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands: [(&'static str, char, Act); 19] = [
         ("Widgets e pastas", g::SCREEN, Act::Open(What::Settings(Page::Desk))),
         ("Nova pasta", g::FOLDER, Act::NewFolder(None)),
+        ("Organizar arquivos da tela", g::APPS, Act::ReadyFiles),
         ("Arquivos", g::FOLDER, Act::Files(String::new())),
         ("Limpar notificações", g::BELL, Act::NotesClear),
         ("Temas", g::PICTURE, Act::Open(What::Settings(Page::Themes))),

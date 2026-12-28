@@ -276,10 +276,7 @@ impl App {
             }
             Act::Snip => {
                 self.close(false);
-                if !self.run.hands_off {
-                    let windows = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
-                    crate::snip::start(&self.link, windows);
-                }
+                self.snip(true);
             }
             Act::Voice => {
                 if self.st.ear == 2 {
@@ -289,6 +286,15 @@ impl App {
                     self.say("Ouvindo…", "Diga: abrir Chrome, procurar contrato");
                     self.hear();
                     self.dirty |= topic::VOICE;
+                }
+            }
+            Act::ReadyFiles => {
+                let n = self.tidy_desktop();
+                if n == 0 {
+                    self.say("Nada solto para juntar", "A tela já está organizada");
+                } else {
+                    self.close(false);
+                    self.say("Tela organizada", &format!("{n} itens guardados em pastas"));
                 }
             }
             Act::ReadyFolders => {
@@ -561,6 +567,13 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Cut something out of the screen.
+    pub fn snip(&mut self, wait: bool) {
+        if !self.run.hands_off {
+            let windows = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+            crate::snip::start(&self.link, windows, wait);
+        }
     }
     /// Listen in the way that works here.
     fn hear(&mut self) {

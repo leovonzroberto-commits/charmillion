@@ -107,9 +107,10 @@ fn places(st: &State, w: f32, h: f32) -> Vec<(What, Rect)> {
         }
     }
     for (n, s) in loose {
-        if let Some(r) = free(&v, s, w, top, bottom, EDGE + ICONS) {
-            v.push((What::Tile(n), r));
-        }
+        // Without room they lie on top of each other: what is in them is nowhere else to be seen.
+        let k = n as f32 % 8.0;
+        let r = free(&v, s, w, top, bottom, EDGE + ICONS).unwrap_or(rect(EDGE + ICONS + k * 44.0, top + k * 36.0, s.0, s.1));
+        v.push((What::Tile(n), r));
     }
     v
 }
@@ -278,7 +279,8 @@ impl App {
     }
     fn desk_pressed(&mut self, n: usize, button: Button, sx: i32, sy: i32) {
         // Like a click on any other window, it closes what is open.
-        if self.shown.panel.is_some() || self.shown.menu.is_some() {
+        let open = self.panel().cloned();
+        if open.is_some() || self.shown.menu.is_some() {
             self.close(false);
         }
         if self.shown.tip.take().is_some() {
@@ -287,6 +289,12 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some(d) = &mut self.screens[n].desk else { return };
         let Some((what, Some(place), r)) = d.hit(x, y).map(|(s, p)| (s.what.clone(), p, s.rect)) else { return };
+        // A second click on the folder that is open only closes it.
+        if let (What::Tile(a), Some(What::Folder(b))) = (&what, &open) {
+            if a == b && button == Button::Left {
+                return;
+            }
+        }
         let grip = match what {
             What::Tile(f) if button == Button::Left => Some((f, x - r.x, y - r.y)),
             _ => None,

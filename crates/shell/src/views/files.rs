@@ -2,12 +2,28 @@
 use super::bar::percent;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::{Config, FileSort, FileView};
+use smooth_core::date::Date;
+use smooth_core::files::{group, kind, rank, when};
 use smooth_core::voice::plain;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
 const NAV: f32 = 200.0;
-const COLS: usize = 5;
-const ROW: f32 = 112.0;
+/// The heading of a group, or of the columns.
+const TITLE: f32 = 34.0;
+const VIEWS: [(FileView, &str); 6] =
+    [(FileView::Grade, "Grade"), (FileView::Lista, "Lista"), (FileView::Compacta, "Compacta"), (FileView::Galeria, "Galeria"), (FileView::Tipos, "Por tipo"), (FileView::Datas, "Por data")];
+
+/// How many side by side, and how high.
+fn cells(v: FileView) -> (usize, f32) {
+    match v {
+        FileView::Lista => (1, 42.0),
+        FileView::Compacta => (3, 44.0),
+        FileView::Galeria => (3, 176.0),
+        _ => (5, 112.0),
+    }
+}
 
 /// The places Windows has names for.
 pub const PLACES: [(char, &str, Place); 6] = [
@@ -26,6 +42,38 @@ pub fn size(ctx: Ctx) -> (f32, f32) {
 pub fn shown(st: &State) -> Vec<&Entry> {
     let q = plain(st.draft(Field::Find).trim());
     st.files.list.iter().filter(|e| q.is_empty() || plain(&e.name).contains(&q)).collect()
+}
+/// The same in the order and the groups the user wants. The title of a group may be empty.
+fn groups(st: &State) -> Vec<(&'static str, Vec<&Entry>)> {
+    let mut v = shown(st);
+    match st.cfg.desk.sort {
+        // They come in this order already.
+        FileSort::Name => {}
+        FileSort::Date => v.sort_by_key(|e| std::cmp::Reverse(e.time)),
+        FileSort::Size => v.sort_by_key(|e| (!e.folder, std::cmp::Reverse(e.size))),
+        FileSort::Kind => v.sort_by_key(|e| rank(group(&e.name, e.folder))),
+    }
+    let of = |e: &Entry| match st.cfg.desk.view {
+        FileView::Tipos => {
+            let g = group(&e.name, e.folder);
+            (rank(g), g)
+        }
+        FileView::Datas => when(st.now, e.time),
+        _ => (0, ""),
+    };
+    let mut out: std::collections::BTreeMap<(usize, &'static str), Vec<&Entry>> = Default::default();
+    for e in v {
+        out.entry(of(e)).or_default().push(e);
+    }
+    out.into_iter().map(|(k, v)| (k.1, v)).collect()
+}
+/// The very first, which Enter opens.
+pub fn first(st: &State) -> Option<&Entry> {
+    groups(st).first()?.1.first().copied()
+}
+fn date(t: i64) -> String {
+    let d = Date::of(t);
+    format!("{:02}/{:02}/{}", d.d, d.m, d.y)
 }
 /// The steps from the drive to here: what to write, and where it leads.
 fn steps(dir: &str) -> Vec<(String, String)> {
@@ -109,6 +157,20 @@ pub fn draw(ui: &mut Ui) {
         ui.text(name, r.inset(7.0, 0.0), 13.0, if last { 600 } else { 400 }, if last { c.text } else { c.dim });
     }
     a.cut_top(10.0);
+    let mut bar = a.cut_top(34.0);
+    let (view, sort) = (st.cfg.desk.view, st.cfg.desk.sort);
+    let (name, next) = match sort {
+        FileSort::Name => ("Nome", FileSort::Date),
+        FileSort::Date => ("Data", FileSort::Size),
+        FileSort::Size => ("Tamanho", FileSort::Kind),
+        FileSort::Kind => ("Tipo", FileSort::Name),
+    };
+    let set = |f: Rc<dyn Fn(&mut Config)>| Act::Set(f);
+    ui.button(bar.cut_right(142.0), None, &format!("Ordem: {name}"), Kind::Normal, set(Rc::new(move |c| c.desk.sort = next)));
+    bar.cut_right(10.0);
+    let items: Vec<_> = VIEWS.iter().map(|(v, n)| (n.to_string(), *v == view, set(Rc::new(move |c: &mut Config| c.desk.view = *v)))).collect();
+    ui.segments(bar, &items);
+    a.cut_top(10.0);
     let mut foot = a.cut_bottom(34.0);
     a.cut_bottom(8.0);
     ui.button(foot.cut_left(124.0), Some(g::ADD), "Nova pasta", Kind::Normal, Act::FilesNew);
@@ -116,8 +178,9 @@ pub fn draw(ui: &mut Ui) {
     ui.button(foot.cut_left(92.0), Some(g::PASTE), "Colar", Kind::Normal, Act::FilesPaste);
     foot.cut_left(8.0);
     ui.button(foot.cut_left(176.0), None, "Abrir no Windows", Kind::Quiet, Act::FilesWindows);
-    let list = shown(st);
-    ui.right(&super::folder::count(list.len()), foot, 12.5, 400, c.faint);
+    let list = groups(st);
+    let n: usize = list.iter().map(|g| g.1.len()).sum();
+    ui.right(&super::folder::count(n), foot, 12.5, 400, c.faint);
     if list.is_empty() {
         let (title, sub) = match (&st.files.error, st.files.loading, st.files.list.is_empty()) {
             (Some(_), ..) => ("Não consegui abrir", "O Windows não deixou ler esta pasta"),
@@ -127,33 +190,98 @@ pub fn draw(ui: &mut Ui) {
         };
         return ui.empty(a, g::FOLDER, title, sub);
     }
-    ui.out.body = Some((a, list.len().div_ceil(COLS) as f32 * ROW));
+    let (cols, tall) = cells(view);
+    let titled = |t: &str| if t.is_empty() && view != FileView::Lista { 0.0 } else { TITLE };
+    ui.out.body = Some((a, list.iter().map(|g| titled(g.0) + g.1.len().div_ceil(cols) as f32 * tall).sum()));
 }
 
+/// Its picture: what is in it if it is to be large, or what it is.
+fn face(ui: &mut Ui, e: &Entry, r: Rect, large: bool) {
+    let c = ui.c;
+    if e.folder {
+        let q = if large { r.center(64.0, 64.0) } else { r };
+        ui.p.fill(q, q.h * 0.29, c.accent.alpha(0.16));
+        return ui.p.icon(g::FOLDER, q, q.h * 0.46, c.accent);
+    }
+    let picture = matches!(group(&e.name, false), "Imagens" | "Vídeos" | "PDFs");
+    if large && picture && ui.p.sees(r) {
+        if let Some(b) = ui.st.icon(&format!("preview:{}", e.path)) {
+            return ui.p.image_fit(&b, r, 1.0);
+        }
+    }
+    ui.picture(&IconRef::File(e.path.clone()), if large { r.center(64.0, 64.0) } else { r });
+}
+fn one(ui: &mut Ui, e: &Entry, r: Rect, view: FileView, chosen: bool) {
+    let c = ui.c;
+    let q = r.inset(if view == FileView::Lista { 0.0 } else { 4.0 }, if r.h < 60.0 { 1.0 } else { 3.0 });
+    let round = if r.h < 60.0 { 11.0 } else { 16.0 };
+    let s = ui.spot(q, &e.name, round, if e.folder { Act::Files(e.path.clone()) } else { Act::Url(e.path.clone()) });
+    s.alt = Act::Open(What::Menu(Menu::Entry(e.path.clone(), e.folder)));
+    if !ui.p.sees(q) {
+        return;
+    }
+    if chosen {
+        // What Enter opens.
+        ui.p.stroke(q, round, 1.5, c.accent.alpha(0.6));
+    }
+    let size = if e.folder { String::new() } else { bytes(e.size) };
+    match view {
+        FileView::Lista => {
+            let mut a = q.inset(10.0, 0.0);
+            face(ui, e, a.cut_left(28.0).center(28.0, 28.0), false);
+            a.cut_left(12.0);
+            for (w, t) in [(86.0, size.as_str()), (110.0, kind(&e.name, e.folder)), (96.0, date(e.time).as_str())] {
+                ui.right(t, a.cut_right(w), 12.0, 400, c.dim);
+            }
+            a.cut_right(12.0);
+            ui.text(&e.name, a, 13.0, 400, c.text);
+        }
+        FileView::Compacta => {
+            let mut a = q.inset(9.0, 0.0);
+            face(ui, e, a.cut_left(26.0).center(26.0, 26.0), false);
+            a.cut_left(10.0);
+            ui.text(&e.name, a, 12.5, 400, c.text);
+        }
+        FileView::Galeria => {
+            ui.p.fill(q, round, c.card);
+            face(ui, e, rect(q.x + 8.0, q.y + 8.0, q.w - 16.0, q.h - 42.0), true);
+            ui.text(&e.name, rect(q.x + 12.0, q.bottom() - 29.0, q.w - 24.0, 20.0), 12.5, 600, c.text);
+        }
+        _ => {
+            face(ui, e, rect(q.cx() - 26.0, q.y + 9.0, 52.0, 52.0), false);
+            ui.center(&e.name, rect(q.x + 6.0, q.y + 66.0, q.w - 12.0, 18.0), 12.0, 400, c.text);
+            let sub = match view {
+                FileView::Datas => date(e.time),
+                _ if e.folder => "Pasta".into(),
+                _ => size,
+            };
+            ui.center(&sub, rect(q.x + 6.0, q.y + 83.0, q.w - 12.0, 15.0), 10.5, 400, c.faint);
+        }
+    }
+}
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
+    let view = st.cfg.desk.view;
     let mut a = ui.p.area();
-    let searching = !st.draft(Field::Find).trim().is_empty();
-    for (line, row) in shown(st).chunks(COLS).enumerate() {
-        for (k, (e, r)) in row.iter().zip(a.cut_top(ROW).columns(COLS, 0.0)).enumerate() {
-            let q = r.inset(4.0, 3.0);
-            let s = ui.spot(q, &e.name, 16.0, if e.folder { Act::Files(e.path.clone()) } else { Act::Url(e.path.clone()) });
-            s.alt = Act::Open(What::Menu(Menu::Entry(e.path.clone(), e.folder)));
-            s.tip = Some(e.name.clone());
-            if searching && line == 0 && k == 0 {
-                // What Enter opens.
-                ui.p.stroke(q, 16.0, 1.5, c.accent.alpha(0.6));
+    let mut chosen = !st.draft(Field::Find).trim().is_empty();
+    let (cols, tall) = cells(view);
+    for (title, list) in groups(st) {
+        if view == FileView::Lista {
+            let mut t = a.cut_top(TITLE).inset(10.0, 0.0);
+            for (w, s) in [(86.0, "Tamanho"), (110.0, "Tipo"), (96.0, "Alterado")] {
+                ui.right(s, t.cut_right(w), 11.5, 600, c.faint);
             }
-            let face = rect(q.cx() - 26.0, q.y + 9.0, 52.0, 52.0);
-            if e.folder {
-                ui.p.fill(face, 15.0, c.accent.alpha(0.16));
-                ui.p.icon(g::FOLDER, face, 24.0, c.accent);
-            } else {
-                ui.picture(&IconRef::File(e.path.clone()), face);
+            ui.text("Nome", t.inset(40.0, 0.0), 11.5, 600, c.faint);
+        } else if !title.is_empty() {
+            let t = a.cut_top(TITLE).inset(8.0, 0.0);
+            let w = ui.p.measure(title, 14.0, 600) + 10.0;
+            ui.text(title, t, 14.0, 600, c.text);
+            ui.text(&list.len().to_string(), rect(t.x + w, t.y, 60.0, t.h), 12.5, 400, c.faint);
+        }
+        for row in list.chunks(cols) {
+            for (e, r) in row.iter().zip(a.cut_top(tall).columns(cols, 0.0)) {
+                one(ui, e, r, view, std::mem::take(&mut chosen));
             }
-            ui.center(&e.name, rect(q.x + 6.0, q.y + 66.0, q.w - 12.0, 18.0), 12.0, 400, c.text);
-            let sub = if e.folder { "Pasta".into() } else { bytes(e.size) };
-            ui.center(&sub, rect(q.x + 6.0, q.y + 83.0, q.w - 12.0, 15.0), 10.5, 400, c.faint);
         }
     }
 }
