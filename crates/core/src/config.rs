@@ -333,7 +333,7 @@ impl Default for Look {
             theme: Theme::Dark,
             glass: Glass::Live,
             tint: 0.62,
-            accent: "#ffc6a8".into(),
+            accent: "#e8cda6".into(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
