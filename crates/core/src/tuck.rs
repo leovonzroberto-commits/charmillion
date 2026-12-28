@@ -33,9 +33,19 @@ pub fn wanted(desktop: &[String], files: &[String], apps: &[String]) -> BTreeSet
     };
     desktop.iter().filter(|p| name(p) != "desktop.ini").filter(is).cloned().collect()
 }
+/// A line of the list: the path, and where its icon was. No name of a file has a `|` in it.
+pub fn line(path: &str, at: Option<(i32, i32)>) -> String {
+    at.map_or(path.to_string(), |(x, y)| format!("{path}|{x}|{y}"))
+}
+pub fn read(l: &str) -> Option<(String, Option<(i32, i32)>)> {
+    let mut p = l.trim_end().split('|');
+    let path = p.next().filter(|p| !p.is_empty())?;
+    let mut n = || p.next()?.parse().ok();
+    Some((path.into(), n().zip(n())))
+}
 /// What comes back into sight: what we have hidden, and nothing that somebody else has.
-pub fn returning(ours: &BTreeSet<String>, wanted: &BTreeSet<String>) -> Vec<String> {
-    ours.iter().filter(|p| !wanted.contains(*p)).cloned().collect()
+pub fn returning<'a>(ours: impl IntoIterator<Item = &'a String>, wanted: &BTreeSet<String>) -> Vec<String> {
+    ours.into_iter().filter(|p| !wanted.contains(*p)).cloned().collect()
 }
 
 #[cfg(test)]
@@ -50,6 +60,14 @@ mod tests {
         let w = wanted(&desk, &v(&["c:\\u\\desktop\\planilha pv.XLSX", "D:\\longe.pdf", "C:\\U\\Desktop\\desktop.ini"]), &v(&["Grok Bot", "Notas"]));
         assert_eq!(w.into_iter().collect::<Vec<_>>(), v(&["C:\\U\\Desktop\\Grok Bot.lnk", "C:\\U\\Desktop\\Notas - Atalho.lnk", "C:\\U\\Desktop\\PLANILHA PV.xlsx"]));
         assert!(wanted(&desk, &[], &[]).is_empty());
+    }
+    #[test]
+    fn a_line_keeps_the_place() {
+        for (p, at) in [("C:\\a b.txt", Some((10, -1900))), ("C:\\x", None)] {
+            assert_eq!(read(&line(p, at)), Some((p.to_string(), at)));
+        }
+        assert_eq!(read("C:\\x|3|q"), Some(("C:\\x".into(), None)));
+        assert_eq!(read(""), None);
     }
     #[test]
     fn what_left_the_folder_comes_back() {

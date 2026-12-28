@@ -2,12 +2,15 @@
 //! a file; which ones we marked is written down first, so that they come back even after a crash.
 use smooth_core::{store, tuck};
 use smooth_platform::util;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Mutex;
 use windows::core::*;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::*;
 
 /// One at a time, and only the last wish counts.
@@ -17,11 +20,68 @@ static LATEST: AtomicU64 = AtomicU64::new(0);
 fn list() -> PathBuf {
     util::data_dir().join("guardados.txt")
 }
-fn ours() -> BTreeSet<String> {
-    store::read(&list()).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect()
+/// What we have hidden, and where its icon was.
+type Ours = BTreeMap<String, Option<(i32, i32)>>;
+fn ours() -> Ours {
+    store::read(&list()).unwrap_or_default().lines().filter_map(tuck::read).collect()
 }
-fn note(v: &BTreeSet<String>) -> bool {
-    store::write_atomic(&list(), v.iter().cloned().collect::<Vec<_>>().join("\n").as_bytes()).is_ok()
+fn note(v: &Ours) -> bool {
+    store::write_atomic(&list(), v.iter().map(|(p, at)| tuck::line(p, *at)).collect::<Vec<_>>().join("\n").as_bytes()).is_ok()
+}
+
+/// The icons of the desktop, as Explorer has them.
+fn view() -> Result<IFolderView> {
+    unsafe {
+        let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        let (none, mut h) = (VARIANT::default(), 0);
+        let desk = all.FindWindowSW(&none, &none, SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
+        let browser: IShellBrowser = desk.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        browser.QueryActiveShellView()?.cast()
+    }
+}
+/// The item of a file in that view; call `free` with it.
+fn item(folder: &IShellFolder, path: &str) -> Option<*mut Common::ITEMIDLIST> {
+    let name = HSTRING::from(std::path::Path::new(path).file_name()?);
+    let mut id = std::ptr::null_mut();
+    unsafe { folder.ParseDisplayName(HWND::default(), None, &name, None, &mut id, std::ptr::null_mut()) }.ok()?;
+    Some(id).filter(|i| !i.is_null())
+}
+fn free(id: *mut Common::ITEMIDLIST) {
+    unsafe { CoTaskMemFree(Some(id as _)) };
+}
+fn where_is(paths: &[String]) -> Ours {
+    let find = || -> Result<(IFolderView, IShellFolder)> {
+        let v = view()?;
+        let f = unsafe { v.GetFolder()? };
+        Ok((v, f))
+    };
+    let found = find().ok();
+    let at = |p: &String| {
+        let (v, f) = found.as_ref()?;
+        let id = item(f, p)?;
+        let r = unsafe { v.GetItemPosition(id) };
+        free(id);
+        r.ok().map(|p| (p.x, p.y))
+    };
+    paths.iter().map(|p| (p.clone(), at(p))).collect()
+}
+/// Icons that have come back go where they were. If Explorer arranges them by itself, it has the last word.
+fn put_back(v: &[(String, (i32, i32))]) -> Result<()> {
+    if v.is_empty() {
+        return Ok(());
+    }
+    // Explorer has to have noticed them first.
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    let desk = view()?;
+    let folder: IShellFolder = unsafe { desk.GetFolder()? };
+    for (p, (x, y)) in v {
+        if let Some(id) = item(&folder, p) {
+            let (ids, at) = ([id as *const _], POINT { x: *x, y: *y });
+            let _ = unsafe { desk.SelectAndPositionItems(1, ids.as_ptr(), Some(&at), SVSI_POSITIONITEM.0 as u32) };
+            free(id);
+        }
+    }
+    Ok(())
 }
 /// Everything on the desktop: that of the user, and that of all users.
 fn desktop() -> Vec<String> {
@@ -66,21 +126,31 @@ fn is_hidden(path: &str) -> bool {
 /// Make the desktop fit the folders. Returns how many Windows did not let us hide.
 fn fit(want: BTreeSet<String>) -> usize {
     let mut mine = ours();
-    for p in tuck::returning(&mine, &want) {
+    let mut back = vec![];
+    for p in tuck::returning(mine.keys(), &want) {
         if mark(&p, false) != Some(false) {
-            mine.remove(&p);
+            if let Some(Some(at)) = mine.remove(&p) {
+                back.push((p, at));
+            }
         }
     }
     // What was hidden before we came is not ours to show again.
-    let new: Vec<&String> = want.iter().filter(|p| !is_hidden(p)).collect();
-    mine.extend(new.iter().map(|p| p.to_string()));
+    let new: Vec<String> = want.into_iter().filter(|p| !is_hidden(p)).collect();
+    if !new.is_empty() {
+        for (p, at) in where_is(&new) {
+            // One that was in sight for a moment keeps its first place.
+            let old = mine.get(&p).copied().flatten();
+            mine.insert(p, old.or(at));
+        }
+    }
     if !note(&mine) {
         // Without the list nobody would know what to bring back.
         return 0;
     }
-    let refused: Vec<String> = new.into_iter().filter(|p| mark(p, true) != Some(true)).cloned().collect();
+    let _ = put_back(&back);
+    let refused: Vec<String> = new.into_iter().filter(|p| mark(p, true) != Some(true)).collect();
     if !refused.is_empty() {
-        mine.retain(|p| !refused.contains(p));
+        mine.retain(|p, _| !refused.contains(p));
         note(&mine);
     }
     refused.iter().filter(|p| std::path::Path::new(p).exists()).count()
@@ -109,9 +179,12 @@ pub fn release() {
 pub fn show(path: &str) {
     let _one = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut mine = ours();
-    if mine.contains(path) && mark(path, false) == Some(true) {
-        mine.remove(path);
+    if mine.contains_key(path) && mark(path, false) == Some(true) {
+        let at = mine.remove(path).flatten();
         note(&mine);
+        if let Some(at) = at {
+            let _ = put_back(&[(path.to_string(), at)]);
+        }
     }
 }
 /// Explorer is set to show hidden files, so they only turn pale.
