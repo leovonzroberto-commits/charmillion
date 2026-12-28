@@ -88,8 +88,7 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
 /// The mark of the app: four drops around a point.
 pub fn mark(ui: &Ui, r: Rect) {
     let c = ui.c;
-    let (s, gap) = (r.w * 0.46, r.w * 0.08);
-    for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {
-        ui.p.fill(rect(r.x + (i % 2) as f32 * (s + gap), r.y + (i / 2) as f32 * (s + gap), s, s), s * 0.38, col);
-    }
+    // The sun over the horizon.
+    ui.p.circle(r.cx(), r.y + r.h * 0.40, r.w * 0.29, c.accent);
+    ui.p.fill(rect(r.x + r.w * 0.04, r.y + r.h * 0.80, r.w * 0.92, r.h * 0.10), r.h * 0.05, c.text);
 }

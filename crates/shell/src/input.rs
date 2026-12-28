@@ -150,7 +150,7 @@ impl App {
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
-                        let home = self.screens[n].nest(&self.st).unwrap_or_default();
+                        let home = self.screens[n].nest().unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
                         self.close(false);
                         self.point(n, None);
@@ -593,7 +593,7 @@ impl App {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.0 != Island::Pill && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());

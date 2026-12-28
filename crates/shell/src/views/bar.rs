@@ -5,7 +5,8 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use crate::layout::{FOOT, LINE};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -13,7 +14,9 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+pub const SLOT: f32 = 46.0;
+/// The island when there is nothing to say: only a stroke at the edge.
+const REST: (f32, f32) = (116.0, 8.0);
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -63,6 +66,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
+        Pill::Idle => REST.1,
         _ => PILL_H,
     }
 }
@@ -489,20 +493,25 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
-                    16.0
+                    24.0
                 } else if t.windows.len() > 1 {
-                    9.0
+                    11.0
                 } else {
-                    4.0
+                    5.0
                 };
                 let col = if alert {
-                    c.warn
+                    c.bad
                 } else if on {
                     c.accent
                 } else {
-                    c.faint
+                    c.text
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                // It lies on the line, which runs past below the island.
+                let y = match st.cfg.bar.edge {
+                    Edge::Bottom => r.h + FOOT - LINE,
+                    Edge::Top => LINE - FOOT,
+                };
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, y - 2.0, w, 4.0), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -556,11 +565,7 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            f.add(REST.0, |ui, r| ui.p.fill(r.center(30.0, 2.0), 1.0, c.accent));
         }
         Pill::Agents => {
             let list = st.busy_agents();

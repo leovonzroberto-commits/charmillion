@@ -316,17 +316,17 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }
 impl Default for Look {
     fn default() -> Self {
         Self {
-            theme: Theme::Auto,
+            theme: Theme::Dark,
             glass: Glass::Live,
             tint: 0.62,
-            accent: String::new(),
+            accent: "#ffcf8f".into(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -340,7 +340,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Pill, Apps, Status],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -450,7 +450,7 @@ impl Config {
         }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+        for (must, at) in [(Island::Pill, 0), (Island::Apps, usize::MAX), (Island::Status, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }

@@ -53,6 +53,60 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// Horizonte: one island rests in the middle, what comes before it goes to the left end and what comes
+/// after it to the right end. `None` if they would touch.
+pub fn spread<K: Copy + PartialEq>(items: &[Item<K>], mid: K, width: f32, gap: f32, side: f32) -> Option<Vec<Placed<K>>> {
+    let at = items.iter().position(|i| i.kind == mid)?;
+    let m = ((width - items[at].w) / 2.0).round();
+    let mut out = Vec::with_capacity(items.len());
+    let mut x = side;
+    for i in &items[..at] {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    if at > 0 && x > m {
+        return None;
+    }
+    out.push(Placed { kind: mid, x: m, w: items[at].w });
+    let total: f32 = items[at + 1..].iter().map(|i| i.w + gap).sum::<f32>() - gap;
+    let mut x = (width - side - total).floor();
+    if at + 1 < items.len() && x < m + items[at].w + gap {
+        return None;
+    }
+    for i in &items[at + 1..] {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    Some(out)
+}
+
+/// Like `grow`, but whoever is not in the way stays where it is.
+pub fn make_room<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let old = row[at];
+    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, (width - margin - w).max(margin)), w, ..old };
+    let mut out = vec![new];
+    let mut edge = new.x;
+    for p in row[..at].iter().rev() {
+        let x = p.x.min(edge - gap - p.w);
+        if x < margin {
+            break;
+        }
+        out.insert(0, Placed { x, ..*p });
+        edge = x;
+    }
+    let mut edge = new.x + new.w;
+    for p in &row[at + 1..] {
+        let x = p.x.max(edge + gap);
+        if x + p.w > width - margin {
+            break;
+        }
+        out.push(Placed { x, ..*p });
+        edge = x + p.w;
+    }
+    out
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -155,6 +209,22 @@ mod tests {
         assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
         assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "spa", "the outermost gives way");
+    }
+    #[test]
+    fn the_middle_is_in_the_middle_and_the_ends_at_the_ends() {
+        let items = [it('m', 90.0), it('a', 400.0), it('s', 240.0)];
+        let p = spread(&items, 'a', 1920.0, 8.0, 24.0).unwrap();
+        assert_eq!((p[0].x, p[1].x, p[2].x + p[2].w), (24.0, 760.0, 1896.0));
+        assert_eq!(spread(&items, 'a', 800.0, 8.0, 24.0), None, "they would touch");
+        assert_eq!(spread(&items[1..2], 'a', 1000.0, 8.0, 24.0).unwrap()[0].x, 300.0);
+    }
+    #[test]
+    fn only_who_is_in_the_way_moves() {
+        let p = spread(&[it('m', 90.0), it('a', 400.0), it('s', 240.0)], 'a', 1920.0, 8.0, 24.0).unwrap();
+        let q = make_room(&p, 's', 384.0, 1.0, 1920.0, 8.0, 8.0);
+        assert_eq!((q[0], q[1], q[2].x + q[2].w), (p[0], p[1], 1896.0));
+        let q = make_room(&p, 's', 1000.0, 1.0, 1920.0, 8.0, 8.0);
+        assert_eq!(q[1].x + q[1].w + 8.0, q[2].x);
     }
     #[test]
     fn overflow_keeps_room_for_more() {
