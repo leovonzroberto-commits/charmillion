@@ -161,6 +161,8 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    /// How much of the desktop Windows did not let us hide.
+    refused: usize,
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
@@ -284,6 +286,7 @@ impl App {
             host,
             to,
             screens: vec![],
+            refused: 0,
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
@@ -349,6 +352,7 @@ impl App {
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
         a.wallpaper();
+        a.tuck();
         util::thread("themes", crate::themes::unpack);
         a.power();
         let now = Instant::now();
@@ -559,6 +563,8 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                // Some programs save by writing a new file, which is in sight again.
+                self.tuck();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -823,6 +829,9 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                if !self.run.hands_off {
+                    crate::tuck::release();
+                }
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -1065,6 +1074,8 @@ impl App {
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
+                // Only now the shortcuts of apps go by a name.
+                self.tuck();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
             Msg::AppsChanged => {
@@ -1184,6 +1195,13 @@ impl App {
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
+            }
+            Msg::Tucked(n) => {
+                // Said once, not every minute.
+                if n > self.refused {
+                    self.say("Alguns atalhos ficaram na tela", "São de todos os usuários e o Windows não deixa esconder");
+                }
+                self.refused = n;
             }
             Msg::Snipped(p, c) => {
                 let done = clipboard::write(self.link_host(), &clipboard::Clip::Image(p));
@@ -2193,6 +2211,12 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
+        if was.desk.folders != now.desk.folders || was.desk.on != now.desk.on || was.desk.tuck != now.desk.tuck {
+            if now.desk.tuck && !was.desk.tuck && crate::tuck::sees_hidden() {
+                self.say("Eles vão ficar só mais claros", "O Windows está mostrando arquivos ocultos");
+            }
+            self.tuck();
+        }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
             self.st.towns.clear();
@@ -2261,12 +2285,36 @@ impl App {
         }
     }
 
+    /// Out of sight on the desktop is what is in a folder there, except for documents that are open.
+    pub fn tuck(&mut self) {
+        if self.run.hands_off {
+            return;
+        }
+        let wins = &self.st.wins;
+        self.st.using.retain(|(p, since)| since.elapsed() < Duration::from_secs(60) || smooth_core::tuck::is_open(p, wins.iter().map(|w| w.title.as_str())));
+        let desk = &self.st.cfg.desk;
+        let (mut files, mut apps) = (vec![], vec![]);
+        if desk.on && desk.tuck {
+            for id in desk.folders.iter().flat_map(|f| &f.items) {
+                if !crate::views::folder::is_file(id) {
+                    apps.push(self.st.app_name(id));
+                } else if !self.st.using.iter().any(|u| u.0 == *id) {
+                    files.push(id.clone());
+                }
+            }
+        }
+        let tell = self.link.post(Msg::Tucked);
+        crate::tuck::start(files, apps, move |n| tell(n));
+    }
     pub fn quit(&mut self) {
         self.quit = true;
     }
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        if !self.run.hands_off {
+            crate::tuck::release();
+        }
         audio::stop_listening();
         keys::stop();
         tray::stop();

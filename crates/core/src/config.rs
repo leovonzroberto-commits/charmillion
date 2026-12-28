@@ -409,13 +409,15 @@ pub struct Folder {
 pub struct Desk {
     pub on: bool,
     pub left: bool,
+    /// What is in a folder is out of sight on the desktop of Windows.
+    pub tuck: bool,
     pub items: Vec<DeskItem>,
     pub folders: Vec<Folder>,
 }
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+        Self { on: true, left: false, tuck: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
     }
 }
 impl Desk {

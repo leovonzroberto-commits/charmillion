@@ -5,7 +5,9 @@ use smooth_core::config::{Config, Folder, FolderSize};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-const CELL: f32 = 62.0;
+/// With documents in it the icons alone say too little, so their names go below.
+const PLAIN: (f32, f32) = (62.0, 62.0);
+const NAMED: (f32, f32) = (84.0, 78.0);
 const PAD: f32 = 12.0;
 const NAME: f32 = 28.0;
 const COLS: usize = 5;
@@ -57,8 +59,15 @@ fn side(s: FolderSize) -> usize {
     }
 }
 pub fn tile_size(st: &State, n: usize) -> (f32, f32) {
-    let k = side(get(st, n).map_or(FolderSize::Big, |f| f.size)) as f32 * CELL + 2.0 * PAD;
-    (k, k + NAME)
+    let (k, c) = get(st, n).map_or((3, PLAIN), |f| (side(f.size), cell(f)));
+    (k as f32 * c.0 + 2.0 * PAD, k as f32 * c.1 + 2.0 * PAD + NAME)
+}
+fn cell(f: &Folder) -> (f32, f32) {
+    if f.items.iter().any(|i| is_file(i)) {
+        NAMED
+    } else {
+        PLAIN
+    }
 }
 fn icon(ui: &mut Ui, id: &str, r: Rect) {
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
@@ -87,18 +96,28 @@ pub fn tile(ui: &mut Ui, n: usize) {
     }
     let k = side(f.size);
     let more = f.items.len() > k * k;
-    let cell = |i: usize| rect(a.x + (i % k) as f32 * CELL, a.y + (i / k) as f32 * CELL, CELL, CELL);
+    let (w, h) = cell(f);
+    let named = (w, h) == NAMED;
+    let cell = |i: usize| rect(a.x + (i % k) as f32 * w, a.y + (i / k) as f32 * h, w, h);
+    // Above the name, or in the middle.
+    let face = |r: Rect, s: f32| if named { rect(r.cx() - s / 2.0, r.y + 7.0 + (42.0 - s) / 2.0, s, s) } else { r.center(s, s) };
     for (i, id) in f.items.iter().take(k * k - more as usize).enumerate() {
         let r = cell(i);
         let s = ui.spot(r.inset(3.0, 3.0), &st.app_name(id), 15.0, go(id));
         s.alt = Act::Open(What::Menu(Menu::InFolder(n, i)));
         s.tip = Some(st.app_name(id));
-        icon(ui, id, r.center(40.0, 40.0));
+        icon(ui, id, face(r, 40.0));
+        if named {
+            ui.center(&st.app_name(id), rect(r.x + 5.0, r.y + 53.0, r.w - 10.0, 17.0), 11.0, 400, c.text);
+        }
     }
     if more {
         // The last place shows the next four, small.
         let r = cell(k * k - 1);
-        let q = r.center(44.0, 44.0);
+        let q = face(r, 44.0);
+        if named {
+            ui.center(&format!("mais {}", f.items.len() - (k * k - 1)), rect(r.x + 5.0, r.y + 53.0, r.w - 10.0, 17.0), 11.0, 400, c.dim);
+        }
         ui.p.fill(q, 12.0, c.card);
         for (i, id) in f.items[k * k - 1..].iter().take(4).enumerate() {
             icon(ui, id, rect(q.x + 5.0 + (i % 2) as f32 * 18.0, q.y + 5.0 + (i / 2) as f32 * 18.0, 16.0, 16.0));

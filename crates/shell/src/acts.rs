@@ -446,15 +446,28 @@ impl App {
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
+                let kept = self.st.cfg.desk.folders.iter().any(|f| f.items.contains(&u)) && !smooth_core::tuck::is_link(&u);
+                if kept {
+                    self.st.using.retain(|x| x.0 != u);
+                    self.st.using.push((u.clone(), Instant::now()));
+                }
                 util::thread("open", move || {
                     if shot {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
+                    if kept {
+                        crate::tuck::show(&u);
+                    }
                     util::open(&u);
                 });
             }
             Act::Reveal(p) => {
+                // Explorer cannot point at what it does not show.
+                if self.st.cfg.desk.folders.iter().any(|f| f.items.contains(&p)) {
+                    self.st.using.push((p.clone(), Instant::now()));
+                    crate::tuck::show(&p);
+                }
                 self.expect();
                 self.close(false);
                 util::thread("open", move || util::reveal(&p));

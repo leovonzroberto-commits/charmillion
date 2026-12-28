@@ -437,6 +437,8 @@ pub struct State {
     pub todos: Vec<Todo>,
     /// The open folder shows all apps, to choose from.
     pub choosing: bool,
+    /// Files opened from a folder, in sight until their window is closed.
+    pub using: Vec<(String, Instant)>,
     /// The microphone is on.
     pub listening: bool,
     /// What was heard last.
@@ -529,6 +531,7 @@ impl State {
             own: vec![],
             todos: vec![],
             choosing: false,
+            using: vec![],
             listening: false,
             heard: String::new(),
             carry: None,

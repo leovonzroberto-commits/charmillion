@@ -69,6 +69,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     FolderFile(usize, String),
     Snipped(Pixels, Option<Copied>),
+    /// So many things on the desktop could not be hidden.
+    Tucked(usize),
     Heard(smooth_platform::voice::Heard),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),

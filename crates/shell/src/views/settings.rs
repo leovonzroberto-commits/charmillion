@@ -281,7 +281,8 @@ fn rows(l: &mut List, p: Page) {
             for (n, f) in cfg.desk.folders.iter().enumerate() {
                 l.button(&f.name, &super::folder::count(f.items.len()), "Abrir", Act::Open(What::Folder(n)));
             }
-            l.note("Pôr algo numa pasta não move nem apaga o original. Arraste arquivos do Windows para cima dela.");
+            l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Horizonte", cfg.desk.tuck, |c| c.desk.tuck ^= true);
+            l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");
             l.section("Widgets");
             l.pick("Lado da tela", "", picks!(cfg.desk.left, desk.left; "Direita" => false, "Esquerda" => true));
             for i in DeskItem::ALL.iter().copied() {
