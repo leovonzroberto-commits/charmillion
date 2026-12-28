@@ -790,8 +790,8 @@ pub struct Surface {
 }
 
 /// What rests on the line has no glass of its own.
-fn bare(w: &What) -> bool {
-    matches!(w, What::Island(i) if *i != smooth_core::config::Island::Pill)
+fn bare(st: &State, w: &What) -> bool {
+    st.cfg.bar.model == smooth_core::config::Model::Horizonte && matches!(w, What::Island(i) if *i != smooth_core::config::Island::Pill)
 }
 
 impl Surface {
@@ -804,7 +804,7 @@ impl Surface {
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
-        s.glass.bare(bare(what), Duration::ZERO)?;
+        s.glass.bare(bare(cx.st, what), Duration::ZERO)?;
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -859,7 +859,7 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
-        self.glass.bare(bare(what), cx.motion.content_in())?;
+        self.glass.bare(bare(cx.st, what), cx.motion.content_in())?;
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over, without a transition.

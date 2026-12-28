@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// How the bar is laid out. `Vidro`: islands of glass, apps on the left. `Horizonte`: no glass, a line, the pill at the other edge.
+    Model { Vidro, Horizonte }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -183,6 +187,7 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub model: Model,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -254,6 +259,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Start opens as a large panel of apps.
+    pub wide: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -326,7 +333,7 @@ impl Default for Look {
             theme: Theme::Dark,
             glass: Glass::Live,
             tint: 0.62,
-            accent: "#ffcf8f".into(),
+            accent: "#ffc6a8".into(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -339,8 +346,9 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            model: Model::Vidro,
             edge: Edge::Bottom,
-            order: vec![Pill, Apps, Status],
+            order: vec![Apps, Pill, Status],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -371,7 +379,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, wide: false }
     }
 }
 impl Default for Alerts {

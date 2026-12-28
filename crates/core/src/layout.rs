@@ -80,6 +80,22 @@ pub fn spread<K: Copy + PartialEq>(items: &[Item<K>], mid: K, width: f32, gap: f
     Some(out)
 }
 
+/// Vidro: one at the left end, one in the middle, the rest at the right end. The one in the middle steps
+/// aside when the left one is long, and never lies on either.
+pub fn flank<K: Copy>(left: Item<K>, mid: Item<K>, right: &[Item<K>], width: f32, gap: f32, side: f32) -> Vec<Placed<K>> {
+    let total = right.iter().map(|i| i.w + gap).sum::<f32>() - gap;
+    let mut x = (width - side - total.max(0.0)).floor();
+    let start = x;
+    let mut out = vec![Placed { kind: left.kind, x: side, w: left.w }];
+    let m = ((width - mid.w) / 2.0).round().min(start - gap - mid.w).max(side + left.w + gap);
+    out.push(Placed { kind: mid.kind, x: m, w: mid.w });
+    for i in right {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    out
+}
+
 /// Like `grow`, but whoever is not in the way stays where it is.
 pub fn make_room<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
@@ -217,6 +233,16 @@ mod tests {
         assert_eq!((p[0].x, p[1].x, p[2].x + p[2].w), (24.0, 760.0, 1896.0));
         assert_eq!(spread(&items, 'a', 800.0, 8.0, 24.0), None, "they would touch");
         assert_eq!(spread(&items[1..2], 'a', 1000.0, 8.0, 24.0).unwrap()[0].x, 300.0);
+    }
+    #[test]
+    fn the_middle_steps_aside_for_a_long_left() {
+        let right = [it('c', 90.0), it('s', 240.0)];
+        let p = flank(it('a', 400.0), it('p', 300.0), &right, 1920.0, 8.0, 28.0);
+        assert_eq!((p[0].x, p[1].x, p[3].x + p[3].w), (28.0, 810.0, 1892.0));
+        assert_eq!(p[2].x + p[2].w + 8.0, p[3].x);
+        let p = flank(it('a', 560.0), it('p', 300.0), &right[1..], 1366.0, 8.0, 28.0);
+        assert_eq!(p[1].x, 596.0);
+        assert!(p[1].x + p[1].w <= p[2].x);
     }
     #[test]
     fn only_who_is_in_the_way_moves() {

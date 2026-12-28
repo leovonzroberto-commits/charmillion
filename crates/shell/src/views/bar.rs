@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
 use crate::layout::{FOOT, LINE};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Model};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -17,6 +17,8 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 46.0;
 /// The island when there is nothing to say: only a stroke at the edge.
 const REST: (f32, f32) = (116.0, 8.0);
+/// The most the name of the window in use takes, with the space around it.
+pub const LABEL: f32 = 172.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -66,7 +68,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        Pill::Idle => REST.1,
+        Pill::Idle if st.cfg.bar.model == Model::Horizonte => REST.1,
         _ => PILL_H,
     }
 }
@@ -473,13 +475,23 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
+    let glass = st.cfg.bar.model == Model::Vidro;
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        // The window in use says what it is.
+        let title = st.wins.iter().find(|w| glass && w.hwnd == st.active && t.windows.contains(&w.hwnd)).map(|w| w.title.clone()).filter(|t| !t.is_empty());
+        let label = title.as_ref().map_or(0.0, |s| (f.sh.measure(s, 13.0, 600, None).0.ceil() + 2.0).min(LABEL - 14.0));
+        let wide = if label > 0.0 { label + 14.0 } else { 0.0 };
+        f.add(SLOT + wide, |ui, all| {
+            let r = rect(all.x, all.y, SLOT, all.h);
+            if let Some(s) = &title {
+                ui.p.fill(all.inset(2.0, 3.0), 17.0, c.raised);
+                ui.text(s, rect(r.right() - 4.0, r.y, label, r.h), 13.0, 600, c.text);
+            }
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(if wide > 0.0 { all.inset(2.0, 3.0) } else { r.center(38.0, 34.0) }, &format!("{name}{open}"), 17.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
@@ -493,7 +505,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
-                    24.0
+                    if glass { 14.0 } else { 24.0 }
                 } else if t.windows.len() > 1 {
                     11.0
                 } else {
@@ -508,10 +520,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 };
                 // It lies on the line, which runs past below the island.
                 let y = match st.cfg.bar.edge {
+                    _ if glass => r.h - 5.0,
                     Edge::Bottom => r.h + FOOT - LINE,
                     Edge::Top => LINE - FOOT,
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, y - 2.0, w, 4.0), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, y - if glass { 1.5 } else { 2.0 }, w, if glass { 3.0 } else { 4.0 }), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -564,6 +577,13 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
+        Pill::Idle if st.cfg.bar.model == Model::Vidro => {
+            f.gap(18.0);
+            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 4.0, c.accent));
+            f.gap(10.0);
+            f.text(&greeting(st), 13.5, 600, c.text);
+            f.gap(20.0);
+        }
         Pill::Idle => {
             f.add(REST.0, |ui, r| ui.p.fill(r.center(30.0, 2.0), 1.0, c.accent));
         }

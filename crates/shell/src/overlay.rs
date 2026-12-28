@@ -10,7 +10,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, Model};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -297,7 +297,7 @@ impl Overlay {
     fn sky(&self, st: &State, motion: Motion) {
         let day = smooth_core::date::minutes(st.now) as f32 / 1440.0;
         let _ = self.horizon.at(day, st.cfg.bar.edge == Edge::Bottom);
-        let _ = self.horizon.show(self.side == Side::Here, motion.popover());
+        let _ = self.horizon.show(self.side == Side::Here && st.cfg.bar.model == Model::Horizonte, motion.popover());
     }
 
     /// Keep maximised windows off the bar.
@@ -378,6 +378,9 @@ impl Overlay {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
+                    // Another model may keep it at the other edge.
+                    let a = hold(*i);
+                    s.glass.set_anchor(a.0, a.1)?;
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {

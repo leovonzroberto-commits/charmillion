@@ -237,6 +237,8 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            l.section("Modelo");
+            l.pick("Visual da barra", "Vidro: ilhas flutuantes. Horizonte: linha fina e ilha no topo", picks!(cfg.bar.model, bar.model; "Vidro" => Model::Vidro, "Horizonte" => Model::Horizonte));
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);

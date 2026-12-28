@@ -3,8 +3,8 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, make_room, row, spread, Item};
+use smooth_core::config::{Edge, Island, Model};
+use smooth_core::layout::{fit_apps, flank, make_room, row, spread, Item};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -23,6 +23,7 @@ pub const LINE: f32 = 9.0;
 /// The island floats at the other end of the screen, everything else rests on the line.
 pub fn edge(st: &State, i: Island) -> Edge {
     match (st.cfg.bar.edge, i) {
+        (e, _) if st.cfg.bar.model == Model::Vidro => e,
         (Edge::Bottom, Island::Pill) => Edge::Top,
         (Edge::Top, Island::Pill) => Edge::Bottom,
         (e, _) => e,
@@ -32,6 +33,9 @@ pub fn edge(st: &State, i: Island) -> Edge {
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    if st.cfg.bar.model == Model::Vidro {
+        return glass(st, sh, ctx, grown);
+    }
     let order = &st.cfg.bar.order;
     let mut items: Vec<_> =
         order.iter().filter(|i| **i != Island::Pill).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
@@ -85,6 +89,40 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     out
 }
 
+/// The middle of the glass islands, from the edge.
+const AXIS: f32 = 34.0;
+/// What the pill may take before the apps have to give way.
+const PILL: f32 = 380.0;
+
+/// Islands of glass: the apps at the left end, the pill in the middle, everything else at the right end.
+fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    let item = |c: Ctx, i: Island| Item { kind: i, w: bar::size(st, sh, c, i).0 };
+    let half = (ctx.w - PILL) / 2.0 - GAP - SIDE;
+    let mut right: Vec<_> = st.cfg.bar.order.iter().filter(|i| !matches!(i, Island::Pill | Island::Apps | Island::Status)).map(|i| item(*ctx, *i)).collect();
+    right.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    right.push(item(*ctx, Island::Status));
+    // Those furthest from the end go first when it gets tight.
+    while right.len() > 1 && right.iter().map(|i| i.w + GAP).sum::<f32>() - GAP > half {
+        right.remove(0);
+    }
+    let n = st.tasks_on(ctx.monitor).len();
+    ctx.apps = fit_apps(n, bar::SLOT, 10.0 + bar::SLOT + bar::LABEL, half);
+    let row = flank(item(*ctx, Island::Apps), item(*ctx, Island::Pill), &right, ctx.w, GAP, SIDE);
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    row.into_iter()
+        .map(|p| {
+            let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+            let (x, w, h) = match grown {
+                // A panel opens over its neighbours, which stay where they are.
+                Some((Island::Pill, s)) if p.kind == Island::Pill => (((ctx.w - s.0) / 2.0).round(), s.0, s.1),
+                Some((i, s)) if p.kind == i => ((p.x + p.w - s.0).max(MARGIN), s.0, s.1),
+                _ => (p.x, p.w, if p.kind == Island::Pill { bar::pill_height(st) } else { bar::H }),
+            };
+            (p.kind, rect(x, if bottom { ctx.h - AXIS + rest / 2.0 - h } else { AXIS - rest / 2.0 }, w, h))
+        })
+        .collect()
+}
+
 /// Which half of the screen the owner of something is in decides where that opens.
 fn low(ctx: Ctx, r: Rect) -> bool {
     r.cy() > ctx.h / 2.0
@@ -102,7 +140,9 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 
 /// A panel of size `s` that floats next to `from`, away from the nearer edge.
 pub fn above(_: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
-    let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
+    // What is large lines up with the ends of the row, small tips may come closer to the side.
+    let side = if s.0 > 300.0 { SIDE } else { MARGIN };
+    let x = (from.cx() - s.0 / 2.0).clamp(side, (ctx.w - s.0 - side).max(side));
     let row = FOOT + bar::H;
     let y = if low(ctx, from) { from.y.min(ctx.h - row + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + 8.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -209,6 +249,7 @@ mod tests {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (2560.0, 1440.0)] {
             let (mut ctx, mut st) = screen(w, h);
+            st.cfg.bar.model = Model::Horizonte;
             for e in [Edge::Bottom, Edge::Top] {
                 st.cfg.bar.edge = e;
                 let v = islands(&st, &sh, &mut ctx, None);
