@@ -452,6 +452,22 @@ impl Desk {
             self.items = DeskItem::ALL.iter().copied().filter(|x| *x == i || self.items.contains(x)).collect();
         }
     }
+    /// Take something out of a folder. Says whether it was in there.
+    pub fn take(&mut self, folder: usize, id: &str) -> bool {
+        let Some(f) = self.folders.get_mut(folder) else { return false };
+        let n = f.items.len();
+        f.items.retain(|i| i != id);
+        f.items.len() < n
+    }
+    /// Put something before another thing in the same folder, or at its end.
+    pub fn sort(&mut self, folder: usize, id: &str, before: Option<&str>) {
+        if before == Some(id) || !self.take(folder, id) {
+            return;
+        }
+        let v = &mut self.folders[folder].items;
+        let at = before.and_then(|b| v.iter().position(|i| i == b)).unwrap_or(v.len());
+        v.insert(at, id.to_string());
+    }
     /// Put things into a folder; what is in there already stays where it is.
     pub fn add(&mut self, folder: usize, items: impl IntoIterator<Item = String>) {
         let Some(f) = self.folders.get_mut(folder) else { return };
@@ -677,6 +693,12 @@ mod tests {
         c.desk.folders.push(Folder { name: "Trabalho".into(), at: Some((120.0, 24.0)), ..Default::default() });
         c.desk.add(0, ["a".to_string(), "a".into(), String::new(), "C:\\x.pdf".into()]);
         c.desk.add(7, ["b".to_string()]);
+        c.desk.add(0, ["z".to_string()]);
+        c.desk.sort(0, "z", Some("a"));
+        assert_eq!(c.desk.folders[0].items[0], "z");
+        c.desk.sort(0, "z", None);
+        assert_eq!(c.desk.folders[0].items[2], "z");
+        assert!(c.desk.take(0, "z") && !c.desk.take(0, "z") && !c.desk.take(9, "a"));
         c.desk.switch(DeskItem::Music);
         assert_eq!(c.desk.folders[0].items, ["a", "C:\\x.pdf"]);
         let t = toml::to_string(&c).unwrap();

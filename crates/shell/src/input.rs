@@ -41,7 +41,17 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// An app or a file on its way into a folder of the desktop, out of one, or both.
+    Thing(Thing),
 }
+pub struct Thing {
+    id: String,
+    /// The folder it is in.
+    from: Option<usize>,
+    look: std::rc::Rc<smooth_compose::Bitmap>,
+}
+/// The size of what hangs on the pointer.
+const THING: f32 = 68.0;
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
@@ -115,6 +125,9 @@ impl App {
         }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
+        if self.pick_up(n, x, y) || matches!(self.grab, Grab::Thing(_)) {
+            return self.hang_thing();
+        }
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
@@ -181,8 +194,94 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Thing(_) => {}
         }
+    }
+
+    /// Begins to drag what the button went down on, if it can go into a folder.
+    fn pick_up(&mut self, n: usize, x: f32, y: f32) -> bool {
+        let Grab::Press { slot: slot @ (Slot::Sheet | Slot::Pop), place, button: Button::Left, x: px, y: py, .. } = &self.grab else { return false };
+        if (x - px).hypot(y - py) <= TAKE_DRAG {
+            return false;
+        }
+        let (slot, place) = (*slot, *place);
+        let (id, from) = match self.screens[n].spot(slot, place).map(|(s, _)| s.alt.clone()) {
+            Some(Act::Open(What::Menu(Menu::InFolder(f, k)))) => match self.st.cfg.desk.folders.get(f).and_then(|f| f.items.get(k)) {
+                Some(i) => (i.clone(), Some(f)),
+                None => return false,
+            },
+            Some(Act::Open(What::Menu(Menu::Entry(path, _)))) => (path, None),
+            Some(Act::Open(What::Menu(Menu::StartApp(id)))) => (id, None),
+            _ => return false,
+        };
+        let scale = self.screens[n].scale;
+        let px = (THING * scale).ceil() as u32;
+        let (st, monitor) = (&self.st, self.st.monitor);
+        let drawn = self.gfx.offscreen(px, px, scale, |p| {
+            let a = p.area();
+            let mut ui = crate::ui::Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w: THING, h: THING });
+            let c = ui.c;
+            ui.p.fill(a, 19.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
+            crate::views::folder::icon(&mut ui, &id, a.center(44.0, 44.0));
+            ui.out = Default::default();
+        });
+        let Ok(bgra) = drawn else { return false };
+        self.feel(n, slot, place, None);
+        self.point(n, None);
+        self.grab = Grab::Thing(Thing { id, from, look: smooth_compose::Bitmap::new(px, px, bgra) });
+        true
+    }
+    fn hang_thing(&mut self) {
+        let Grab::Thing(t) = &self.grab else { return };
+        for s in &mut self.screens {
+            let _ = s.hold(self.motion, &t.look, (THING, THING), self.last, 0.0);
+        }
+    }
+    /// It is let go of: over a folder it goes in there, over the desktop it leaves the one it was in.
+    fn drop_thing(&mut self, n: usize, t: Thing, x: f32, y: f32) {
+        let over = self.screens[n].hit(&self.st, x, y);
+        let tile = if over.is_some() { None } else { self.screens[n].desk.as_ref().and_then(|d| d.folder_at(x, y)) };
+        let gently = tile.is_some();
+        for s in &mut self.screens {
+            s.let_go(self.motion, gently);
+        }
+        let id = t.id;
+        match (over, tile, t.from) {
+            (Some((slot, place)), _, Some(f)) => {
+                // Still in the panel: another place among the others.
+                let before = place.and_then(|p| self.screens[n].spot(slot, p)).and_then(|(s, _)| match s.alt {
+                    Act::Open(What::Menu(Menu::InFolder(g, k))) if g == f => self.st.cfg.desk.folders.get(f)?.items.get(k).cloned(),
+                    _ => None,
+                });
+                if let Some(b) = before {
+                    self.set(|c| c.desk.sort(f, &id, Some(&b)));
+                }
+            }
+            (Some(_), ..) => {}
+            (None, Some(to), from) => {
+                if from != Some(to) {
+                    self.set(|c| {
+                        if let Some(f) = from {
+                            c.desk.take(f, &id);
+                        }
+                        c.desk.add(to, [id]);
+                    });
+                }
+            }
+            (None, None, Some(f)) => {
+                // Back on the desktop, right here.
+                let origin = unsafe { use windows::Win32::UI::WindowsAndMessaging::*; (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
+                let half = (38.0 * self.screens[n].m.scale) as i32;
+                crate::tuck::place(&id, (self.last.0 - origin.0 - half, self.last.1 - origin.1 - half));
+                self.set(|c| {
+                    c.desk.take(f, &id);
+                });
+                let name = self.st.app_name(&id);
+                self.say("Saiu da pasta", &name);
+            }
+            (None, None, None) => {}
+        }
+        self.dirty |= topic::VIEW;
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -490,6 +589,10 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Thing(t) => {
+                self.last = (sx, sy);
+                self.drop_thing(n, t, x, y);
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -516,6 +619,11 @@ impl App {
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+            }
+            Grab::Thing(_) => {
+                for s in &mut self.screens {
+                    s.let_go(self.motion, false);
+                }
             }
             Grab::Window => {
                 self.shown.cargo = None;

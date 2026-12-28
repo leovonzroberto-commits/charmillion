@@ -603,7 +603,7 @@ impl App {
                         let (x, y) = s.desktop_point(sx, sy);
                         matches!(s.hit(&self.st, x, y), Some((Slot::Sheet | Slot::Menu, _)))
                     });
-                    if down && !inside && self.shown.menu.is_none() && !crate::snip::busy() {
+                    if down && !inside && matches!(self.grab, crate::input::Grab::None) && self.shown.menu.is_none() && !crate::snip::busy() {
                         self.close(false);
                     } else {
                         self.after(Tick::Outside, 60);

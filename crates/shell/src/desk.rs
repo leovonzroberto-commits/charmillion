@@ -183,6 +183,13 @@ impl Desk {
     fn hit(&self, x: f32, y: f32) -> Option<(&Surface, Option<Place>)> {
         self.cards.iter().rev().find_map(|s| s.local(x, y).map(|(px, py)| (s, s.page.hit(px, py))))
     }
+    /// The folder under a point.
+    pub fn folder_at(&self, x: f32, y: f32) -> Option<usize> {
+        match self.hit(x, y)?.0.what {
+            What::Tile(n) => Some(n),
+            _ => None,
+        }
+    }
     /// A place on a card and where that is on the screen.
     fn spot(&self, at: &(What, Place)) -> Option<(Spot, Rect)> {
         let s = self.cards.iter().find(|c| c.what == at.0)?;

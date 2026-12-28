@@ -69,7 +69,7 @@ fn cell(f: &Folder) -> (f32, f32) {
         PLAIN
     }
 }
-fn icon(ui: &mut Ui, id: &str, r: Rect) {
+pub fn icon(ui: &mut Ui, id: &str, r: Rect) {
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&if is_file(id) { IconRef::File(key.into()) } else { IconRef::App(key.into()) }, r);
 }
@@ -168,7 +168,7 @@ pub fn draw(ui: &mut Ui, n: usize) {
     ui.button(foot.cut_left(150.0), Some(if st.choosing { g::CHECK } else { g::APPS }), if st.choosing { "Pronto" } else { "Escolher apps" }, kind, Act::FolderEdit);
     foot.cut_left(8.0);
     ui.button(foot.cut_left(180.0), Some(g::FILE), "Adicionar arquivo", Kind::Normal, Act::FolderFile(n));
-    ui.right(&count(f.items.len()), foot, 12.5, 400, c.faint);
+    ui.right(&if f.items.is_empty() { count(0) } else { format!("{} · arraste para fora para tirar", count(f.items.len())) }, foot, 12.0, 400, c.faint);
     let len = if st.choosing { offered(st).len() } else { found(st, n).len() };
     if len == 0 && !st.draft(Field::Find).trim().is_empty() {
         return ui.empty(a, g::SEARCH, "Nada com esse nome", "Tente outra parte do nome");

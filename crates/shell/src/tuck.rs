@@ -182,6 +182,15 @@ pub fn release() {
         fit(BTreeSet::new());
     }
 }
+/// Something is about to come back into sight here, in pixels of the desktop, and not where it was.
+pub fn place(path: &str, at: (i32, i32)) {
+    let _one = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut mine = ours();
+    if let Some(p) = mine.get_mut(path) {
+        *p = Some(at);
+        note(&mine);
+    }
+}
 /// Some programs cannot save over a hidden file, so one that is about to be opened is shown first.
 pub fn show(path: &str) {
     let _one = TURN.lock().unwrap_or_else(|e| e.into_inner());
