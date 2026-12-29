@@ -21,6 +21,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Themes => (g::PICTURE, "Temas"),
         Page::Desk => (g::SCREEN, "Área de trabalho"),
+        Page::Library => (g::ADD, "Meus widgets"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
@@ -45,14 +46,16 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let tall = (nav.h / Page::ALL.len() as f32).min(38.0);
     for x in Page::ALL {
-        let r = nav.cut_top(38.0).inset(0.0, 1.0);
+        let r = nav.cut_top(tall).inset(0.0, 1.0);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        let to = if x == Page::Library { Act::OwnLibrary } else { Act::Open(What::Settings(x)) };
+        ui.spot(r, name, 12.0, to).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
@@ -64,7 +67,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.frame_keys(&mut head, What::Settings(p));
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -337,6 +340,105 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// Every kind of widget as it would look, ready to be taken.
+    fn library(&mut self) {
+        use smooth_core::own::{Kind, Own, Size};
+        const S: f32 = 144.0;
+        let mine = &self.ui.st.cfg.desk.own;
+        if !mine.is_empty() {
+            self.section("Na sua tela");
+            for o in mine {
+                let name = if o.name.is_empty() { o.kind.title() } else { &o.name };
+                self.button(name, o.kind.title(), "Personalizar", Act::OwnEdit(o.id));
+            }
+        }
+        self.section("Escolha um para colocar na tela e deixar do seu jeito");
+        let cols = ((self.a.w + 12.0) / (S + 12.0)).floor().max(1.0) as usize;
+        let step = (self.a.w - S) / (cols.max(2) - 1) as f32;
+        let today = self.ui.st.today();
+        for chunk in Kind::ALL.chunks(cols) {
+            let line = self.a.cut_top(S + 56.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (n, k) in chunk.iter().enumerate() {
+                let r = rect(line.x + n as f32 * step.min(S + 20.0), line.y, S, S);
+                if self.ui.p.sees(r) {
+                    let mut o = Own::new(0, *k, today);
+                    (o.size, o.count) = (Size::Pequeno, if *k == Kind::Meta { 13 } else { 0 });
+                    if *k == Kind::Agua {
+                        o.bump(3, today);
+                    }
+                    self.ui.p.fill(r, 22.0, c.card);
+                    super::own::paint(self.ui, &o, r, false);
+                }
+                let s = self.ui.spot(rect(r.x, r.y, S, S + 46.0), k.title(), 22.0, Act::OwnAdd(*k));
+                s.detail = k.about().into();
+                self.ui.text(k.title(), rect(r.x + 5.0, r.bottom() + 6.0, S - 10.0, 19.0), 13.0, 600, c.text);
+                self.ui.text(k.about(), rect(r.x + 5.0, r.bottom() + 24.0, S - 8.0, 17.0), 11.5, 400, c.dim);
+            }
+        }
+    }
+    /// One widget with everything about it that can be changed.
+    fn tune(&mut self, o: &smooth_core::own::Own) {
+        use smooth_core::own::{Ground, Kind, Size};
+        let id = o.id;
+        let with = |f: fn(&mut smooth_core::own::Own, u8), v: u8| Act::Set(Rc::new(move |c: &mut Config| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| f(o, v))));
+        let mut top = self.a.cut_top(36.0);
+        if !self.dry {
+            self.ui.button(top.cut_left(130.0).inset(0.0, 1.0), Some(g::BACK), "Biblioteca", crate::ui::Kind::Normal, Act::OwnLibrary);
+            self.ui.button(top.cut_right(120.0).inset(0.0, 1.0), Some(g::COPY), "Duplicar", crate::ui::Kind::Normal, Act::OwnCopy(id));
+        }
+        let (w, h) = o.size.units();
+        let show = self.a.cut_top(h + 28.0);
+        if !self.dry {
+            let c = self.ui.c;
+            let r = show.center(w, h);
+            self.ui.p.fill(r, 22.0, c.card);
+            super::own::paint(self.ui, o, r, false);
+        }
+        let sizes = [("Pequeno", Size::Pequeno), ("Largo", Size::Largo), ("Grande", Size::Grande)];
+        let items: Vec<_> = sizes.iter().enumerate().map(|(n, (l, s))| (l.to_string(), o.size == *s, with(|o, v| o.size = [Size::Pequeno, Size::Largo, Size::Grande][v as usize % 3], n as u8))).collect();
+        self.choose("Tamanho", "", &items);
+        if o.kind != Kind::Foto {
+            let grounds = [("Vidro", Ground::Vidro), ("Cor", Ground::Cor), ("Brilho", Ground::Brilho)];
+            let items: Vec<_> = grounds.iter().enumerate().map(|(n, (l, s))| (l.to_string(), o.ground == *s, with(|o, v| o.ground = [Ground::Vidro, Ground::Cor, Ground::Brilho][v as usize % 3], n as u8))).collect();
+            self.choose("Fundo", "", &items);
+            if let Some(q) = self.row("Cor", "", 9.0 * 31.0) {
+                for n in 0..9u8 {
+                    let r = rect(q.right() - (9 - n) as f32 * 31.0 + 3.0, q.cy() - 13.0, 26.0, 26.0);
+                    let col = super::own::tint(self.ui, n);
+                    self.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+                    if n == 0 {
+                        self.ui.center("T", r, 11.0, 600, smooth_core::color::rgb(0x101014));
+                    }
+                    if o.tint == n {
+                        self.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, self.ui.c.text, self.ui.c.text);
+                    }
+                    self.ui.spot(r, if n == 0 { "Cor do tema" } else { "Cor" }, 13.0, with(|o, v| o.tint = v, n)).role = Role::Radio(o.tint == n);
+                }
+            }
+        }
+        if !matches!(o.kind, Kind::Ponteiros | Kind::Calendario | Kind::Frase | Kind::Progresso) {
+            self.field(if o.kind == Kind::Foto { "Legenda" } else { "Nome" }, "", Field::OwnName, o.kind.title());
+        }
+        match o.kind {
+            Kind::Recado => self.field("Recado", "Enter para salvar", Field::OwnText, "Escreva aqui"),
+            Kind::Site => self.field("Endereço", "Ex.: mercadolivre.com.br", Field::OwnText, "Endereço do site"),
+            Kind::Contagem => self.field("Data", "Dia/mês ou dia/mês/ano", Field::OwnDate, "25/12/2027"),
+            Kind::Meta => self.field("Objetivo", "Até quanto somar", Field::OwnGoal, "20"),
+            Kind::Agua => self.field("Copos por dia", "De 1 a 24", Field::OwnGoal, "8"),
+            Kind::Foco => self.field("Minutos", "Quanto dura o foco", Field::OwnGoal, "25"),
+            Kind::Foto => self.button("Foto", "Do seu computador", "Escolher", Act::OwnPhoto(id)),
+            _ => {}
+        }
+        if o.kind == Kind::Meta {
+            self.button("Começar de novo", "Volta a conta para zero", "Zerar", Act::OwnBump(id, i64::MIN / 4));
+        }
+        self.button("Tirar da tela", "", "Tirar", Act::OwnDrop(id));
+        self.note("Na tela, arraste o widget para onde quiser. Botão direito nele muda ou tira.");
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -401,6 +503,10 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Voltar ao meu visual", "Traz de volta o fundo e as cores de antes da galeria", "Voltar", Act::Theme(None));
             }
         }
+        Page::Library => match st.tuning.and_then(|id| super::own::get(st, id)) {
+            Some(o) => l.tune(o),
+            None => l.library(),
+        },
         Page::Desk => {
             l.toggle("Mostrar na área de trabalho", "Widgets e pastas ficam atrás das janelas", cfg.desk.on, |c| c.desk.on ^= true);
             l.section("Pastas");
@@ -418,6 +524,7 @@ fn rows(l: &mut List, p: Page) {
             l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");
             l.toggle("Abrir pastas no Arquivos", "Usa a janela do Horizonte no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);
             l.section("Widgets");
+            l.button("Meus widgets", "Biblioteca para criar os seus: contagem, foto, meta, recado…", "Abrir", Act::OwnLibrary);
             l.pick("Lado da tela", "", picks!(cfg.desk.left, desk.left; "Direita" => false, "Esquerda" => true));
             for i in DeskItem::ALL.iter().copied() {
                 let (name, sub, _) = super::desk::name(i);
@@ -443,6 +550,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle("Vidro líquido", "Borda grossa que pega a luz, brilho em cima e um reflexo que segue o mouse", cfg.look.liquid, |c| c.look.liquid ^= true);
             l.toggle("Desfocar o fundo", "Ao abrir um menu ou uma pasta, o resto da tela sai de foco", cfg.look.veil, |c| c.look.veil ^= true);
+            l.pick("Virar poeira ao fechar", "Janelas, abas, painéis e o que você excluir", picks!(cfg.look.dust, look.dust; "Tudo" => Dust::Tudo, "Menos painéis" => Dust::Janelas, "Nada" => Dust::Nada));
             l.toggle("Mais animações", "O que é excluído vira poeira, janelas e pastas saem do ícone, ondas no clique e listas elásticas", cfg.look.lively, |c| c.look.lively ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);

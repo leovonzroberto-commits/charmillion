@@ -8,6 +8,8 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
+/// A picture for a widget.
+pub const PHOTO: &str = "foto:";
 
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
@@ -22,6 +24,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
+    }
+    if let Some(p) = key.strip_prefix(PHOTO) {
+        return image::load(p, 720).ok();
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();

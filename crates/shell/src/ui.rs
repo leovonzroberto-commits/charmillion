@@ -34,6 +34,9 @@ pub mod g {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const CLOSE: char = '\u{E711}';
+    pub const MIN: char = '\u{E921}';
+    pub const LARGER: char = '\u{E922}';
+    pub const SMALLER: char = '\u{E923}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
@@ -243,6 +246,15 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
         self.spot(r, label, r.h / 2.0, act)
+    }
+    /// Put away, large or small, close: always these three, in the upper right corner of `head`.
+    pub fn frame_keys(&mut self, head: &mut Rect, what: What) {
+        let r = head.cut_right(108.0);
+        let at = |n: f32| rect(r.x + n * 36.0, r.y, 36.0, r.h).center(34.0, 34.0);
+        let wide = self.st.wide;
+        self.icon_button(at(0.0), g::MIN, "Minimizar", Act::Park(what));
+        self.icon_button(at(1.0), if wide { g::SMALLER } else { g::LARGER }, if wide { "Diminuir" } else { "Aumentar" }, Act::Wide);
+        self.icon_button(at(2.0), g::CLOSE, "Fechar", Act::Close);
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
         let (bg, fg) = match kind {

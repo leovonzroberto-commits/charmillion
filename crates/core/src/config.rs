@@ -57,6 +57,8 @@ choice!(
     FileView { Grade, Lista, Compacta, Galeria, Tipos, Datas }
 );
 choice!(FileSort { Name, Date, Size, Kind });
+// What turns into dust when it is closed.
+choice!(Dust { Tudo, Janelas, Nada });
 choice!(
     /// How many icons a folder on the desktop shows without being opened: 3×3, 4×4 or 2×2.
     FolderSize { Big, Huge, Small }
@@ -253,6 +255,7 @@ pub struct Look {
     pub liquid: bool,
     /// What is behind a menu or an open folder is out of focus.
     pub veil: bool,
+    pub dust: Dust,
     pub marquee: bool,
     pub album_colour: bool,
     /// The edge of the glass in the accent colour.
@@ -445,6 +448,7 @@ impl Default for Look {
             lively: true,
             liquid: false,
             veil: true,
+            dust: Dust::Tudo,
             marquee: true,
             album_colour: true,
             rim: false,
@@ -513,11 +517,13 @@ pub struct Desk {
     pub fit: bool,
     pub items: Vec<DeskItem>,
     pub folders: Vec<Folder>,
+    /// Widgets made by the user.
+    pub own: Vec<crate::own::Own>,
 }
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, fit: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, fit: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![], own: vec![] }
     }
 }
 impl Desk {

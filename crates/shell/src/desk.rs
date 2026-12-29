@@ -31,7 +31,7 @@ struct Down {
     at: (What, Place),
     button: Button,
     from: (f32, f32),
-    grip: Option<(usize, f32, f32)>,
+    grip: Option<(What, f32, f32)>,
     /// On the bar at the side of its list.
     rail: bool,
 }
@@ -112,25 +112,31 @@ fn places(st: &State, w: f32, h: f32) -> Vec<(What, Rect)> {
     let (shift, w) = (if column == Some(true) { layout::COLUMN } else { 0.0 }, w - if column.is_some() { layout::COLUMN } else { 0.0 });
     let cards: Vec<_> = cfg.desk.items.iter().map(|i| (What::Desk(*i), views::desk::height(st, *i))).collect();
     let mut v = columns(&cards, w, top, bottom, cfg.desk.left);
-    let mut loose = vec![];
+    let (mut loose, mut fixed, mut put) = (vec![], vec![], vec![]);
     for (n, f) in cfg.desk.folders.iter().enumerate() {
         let s = folder::tile_size(st, n);
-        let at = st.carry.filter(|c| c.0 == n).map(|c| (c.1, c.2)).or(f.at);
+        fixed.push((What::Tile(n), s, f.at));
+    }
+    fixed.extend(cfg.desk.own.iter().map(|o| (What::Own(o.id, o.kind), o.size.units(), o.at)));
+    for (what, s, at) in fixed {
+        let at = st.carry.as_ref().filter(|c| c.0 == what).map(|c| (c.1, c.2)).or(at);
         match at {
-            Some((x, y)) => v.push((What::Tile(n), rect(x.clamp(0.0, (w - s.0).max(0.0)), y.clamp(0.0, (bottom - s.1).max(0.0)), s.0, s.1))),
-            None => loose.push((n, s)),
+            Some((x, y)) => {
+                put.push(what.clone());
+                v.push((what, rect(x.clamp(0.0, (w - s.0).max(0.0)), y.clamp(0.0, (bottom - s.1).max(0.0)), s.0, s.1)))
+            }
+            None => loose.push((what, s)),
         }
     }
-    for (n, s) in loose {
+    for (n, (what, s)) in loose.into_iter().enumerate() {
         // Without room they lie on top of each other: what is in them is nowhere else to be seen.
         let k = n as f32 % 8.0;
         let r = free(&v, s, w, top, bottom, EDGE + ICONS).unwrap_or(rect(EDGE + ICONS + k * 44.0, top + k * 36.0, s.0, s.1));
-        v.push((What::Tile(n), r));
+        v.push((what, r));
     }
     // A folder the user has put somewhere is there already.
     for (what, r) in v.iter_mut() {
-        let own = matches!(what, What::Tile(n) if st.carry.is_some_and(|c| c.0 == *n) || cfg.desk.folders.get(*n).is_some_and(|f| f.at.is_some()));
-        if !own {
+        if !put.contains(what) {
             r.x += shift;
         }
     }
@@ -193,7 +199,7 @@ impl Desk {
         order.sort_by(|a, b| (want[*a].1.y + want[*a].1.x * 0.3).total_cmp(&(want[*b].1.y + want[*b].1.x * 0.3)));
         for (n, (what, r)) in want.iter().enumerate() {
             // What hangs on the pointer goes with it, everything else glides.
-            let carried = matches!((what, cx.st.carry), (What::Tile(n), Some(c)) if *n == c.0);
+            let carried = cx.st.carry.as_ref().is_some_and(|c| c.0 == *what);
             match self.cards.iter_mut().find(|c| c.what == *what) {
                 Some(s) => s.update(cx, what, *r, dirty, cx.motion.feedback().filter(|_| !carried))?,
                 None => {
@@ -393,7 +399,7 @@ impl App {
             if down.rail {
                 return self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.rail_to(cx, y));
             }
-            let Some((f, gx, gy)) = down.grip else { return };
+            let Some((f, gx, gy)) = down.grip.clone() else { return };
             if self.st.carry.is_some() || (x - down.from.0).hypot(y - down.from.1) > DRAG {
                 self.st.carry = Some((f, x - gx, y - gy));
                 self.screens[n].rest(&self.st, self.motion, 0);
@@ -438,7 +444,7 @@ impl App {
             }
         }
         let grip = match what {
-            What::Tile(f) if button == Button::Left && !rail => Some((f, x - r.x, y - r.y)),
+            What::Tile(_) | What::Own(..) if button == Button::Left && !rail => Some((what.clone(), x - r.x, y - r.y)),
             _ => None,
         };
         d.down = Some(Down { at: (what, place), button, from: (x, y), grip, rail });
@@ -457,8 +463,11 @@ impl App {
             // On a grid, so that folders line up without trying.
             let on = |v: f32| (v / GAP).round() * GAP;
             self.set(|c| {
-                if let Some(f) = c.desk.folders.get_mut(f) {
-                    f.at = Some((on(x).max(0.0), on(y).max(0.0)));
+                let at = Some((on(x).max(0.0), on(y).max(0.0)));
+                match f {
+                    What::Tile(n) => c.desk.folders.get_mut(n).into_iter().for_each(|f| f.at = at),
+                    What::Own(id, _) => c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.at = at),
+                    _ => {}
                 }
             });
             self.dirty |= crate::views::topic::VIEW;

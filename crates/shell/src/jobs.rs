@@ -70,6 +70,9 @@ pub enum Msg {
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     FolderFile(usize, String),
+    OwnPhoto(u32, String),
+    /// A window or a tab was closed, and what it looked like.
+    Parted(os::parting::Parting),
     Snipped(Pixels, Option<Copied>),
     /// So many things on the desktop could not be hidden.
     Tucked(usize),
@@ -1016,6 +1019,14 @@ pub fn choose_file(link: &Link, folder: usize) {
     thread("folder file", move || {
         if let Some(p) = crate::pick::file(false) {
             link.send(Msg::FolderFile(folder, p));
+        }
+    });
+}
+pub fn choose_photo(link: &Link, id: u32) {
+    let link = link.clone();
+    thread("photo", move || {
+        if let Some(p) = crate::pick::file(true) {
+            link.send(Msg::OwnPhoto(id, p));
         }
     });
 }

@@ -178,6 +178,8 @@ pub struct Overlay {
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
     fading_drags: Vec<(ContainerVisual, Instant)>,
+    /// Rings, light and flowing glass, until they are over.
+    briefs: Vec<(smooth_compose::fx::Fx, Instant)>,
     /// What is being blown away.
     puffs: Vec<crate::puff::Puff>,
     /// Everything behind us out of focus, and which place is not.
@@ -263,6 +265,7 @@ impl Overlay {
             target: None,
             leaving: vec![],
             fading_drags: vec![],
+            briefs: vec![],
             puffs: vec![],
             veils,
             veil: None,
@@ -610,6 +613,18 @@ impl Overlay {
             }
             _ => None,
         };
+        // Panels fall to dust as well. A menu is only on the way to something else.
+        let (mut parting, m) = (vec![], self.m.clone());
+        let parked = st.parked.clone();
+        let falls = |s: &Surface| {
+            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_));
+            if light || !motion.rich() || st.cfg.look.dust != smooth_core::config::Dust::Tudo || parked.as_ref() == Some(&s.what) || crate::snip::busy() {
+                return None;
+            }
+            let r = px(s.rect, k).clip(rect(0.0, 0.0, m.w as f32, m.h as f32));
+            let r = rect((m.x as f32 + r.x).trunc(), (m.y as f32 + r.y).trunc(), r.w.trunc(), r.h.trunc());
+            smooth_platform::wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32).map(|p| (r, p))
+        };
         let slots = [(&mut self.pop, floating(&panel, false), pop_foot), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -650,6 +665,9 @@ impl Overlay {
                     if let Some((small, part)) = home(&s.what, s.rect) {
                         s.page.fold(&cx, part)?;
                         s.glass.sink(small, motion.retreat(), motion.popover() * 2)?;
+                    } else if let Some((r, px)) = falls(&s) {
+                        parting.push((r, px, views::radius(&s.what, s.rect.h) * k, if in_the_middle(&s.what) { 0.72 } else { 0.5 }));
+                        s.glass.hide()?;
                     } else {
                         s.glass.pop_out(motion.popover().mul_f32(0.8))?;
                     }
@@ -657,6 +675,9 @@ impl Overlay {
                 }
                 (None, None) => {}
             }
+        }
+        for (r, p, q, slow) in parting {
+            self.part(motion, r, p, q, slow);
         }
         self.rest(st, motion, dirty);
         // Without it everything still works.
@@ -1140,14 +1161,14 @@ impl Overlay {
         (self.m.w as f32, self.m.h as f32)
     }
     /// Something that is only there for `time`, above everything.
-    fn brief(&mut self, v: Result<ContainerVisual>, time: Duration) {
+    fn brief(&mut self, v: Result<smooth_compose::fx::Fx>, time: Duration) {
         // Nobody sees more than this at once, and nothing may pile up.
-        if self.fading_drags.len() > 40 {
+        if self.briefs.len() > 40 {
             return;
         }
         if let Ok(v) = v {
-            if self.panels.Children().and_then(|c| c.InsertAtTop(&v)).is_ok() {
-                self.fading_drags.push((v, Instant::now() + time));
+            if self.panels.Children().and_then(|c| c.InsertAtTop(&v.visual)).is_ok() {
+                self.briefs.push((v, Instant::now() + time));
             }
         }
     }
@@ -1183,7 +1204,20 @@ impl Overlay {
             return;
         }
         let Some(p) = smooth_platform::wins::grab(self.m.x + r.x as i32, self.m.y + r.y as i32, r.w as i32, r.h as i32) else { return };
-        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, p, 1, self.scale, motion.dust()));
+        let r = rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc()).offset(self.m.x as f32, self.m.y as f32);
+        self.part(motion, r, p, 12.0 * self.scale, 1.0);
+    }
+    /// A picture of what was closed falls to dust where it was. `r`: pixels of the desktop.
+    pub fn part(&mut self, motion: Motion, r: Rect, mut px: Vec<u8>, corner: f32, slow: f32) {
+        let (w, h) = (r.w as usize, r.h as usize);
+        if !motion.rich() || w < 4 || h < 4 || px.len() != w * h * 4 || self.puffs.len() > 4 {
+            return;
+        }
+        crate::puff::round(&mut px, w, h, corner);
+        let step = if w * h > 1_300_000 { 2 } else { 1 };
+        let px = if step == 2 { crate::puff::half(&px, w, h) } else { px };
+        let r = r.offset(-self.m.x as f32, -self.m.y as f32);
+        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, px, step, self.scale, motion.dust().mul_f32(slow)));
     }
     /// A window was here, in pixels of the desktop: a pane of glass in its place falls to dust.
     pub fn shatter(&mut self, motion: Motion, r: Rect, col: smooth_core::color::Color) {
@@ -1320,6 +1354,14 @@ impl Overlay {
             now < *t
         });
         soon(self.fading_drags.iter().map(|f| f.1).min());
+        let panels = &self.panels;
+        self.briefs.retain(|(v, t)| {
+            if now >= *t {
+                let _ = panels.Children().and_then(|c| c.Remove(&v.visual));
+            }
+            now < *t
+        });
+        soon(self.briefs.iter().map(|f| f.1).min());
         let veils = &self.veils;
         self.lifted.retain(|(v, t)| {
             if now >= *t {

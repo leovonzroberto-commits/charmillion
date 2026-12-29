@@ -229,6 +229,8 @@ pub struct App {
     /// Where every window was seen last, and whether it was maximised.
     frames: HashMap<isize, (Rect, bool)>,
     level_at: Option<Instant>,
+    /// The window whose picture fell to dust last.
+    parted: Option<(isize, Instant)>,
     /// Where on the desktop something was started from.
     pub origin: Option<(Rect, Instant)>,
     /// To be done when the menu it was chosen from is out of the way.
@@ -342,6 +344,7 @@ impl App {
             shots: Default::default(),
             frames: HashMap::new(),
             level_at: None,
+            parted: None,
             origin: None,
             doomed: vec![],
             sway: (0.0, 0.0),
@@ -368,6 +371,7 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
+        smooth_platform::parting::watch(a.link.post(Msg::Parted));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -671,6 +675,7 @@ impl App {
             Tick::Look => {
                 self.look_around();
                 self.resized();
+                self.mind_parting();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -1335,6 +1340,8 @@ impl App {
                 "Tudo de volta na tela",
                 &if n == 0 { "Nada estava escondido".to_string() } else { format!("{n} itens. As pastas continuam aqui também") },
             ),
+            Msg::OwnPhoto(id, path) => self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.text.clone_from(&path))),
+            Msg::Parted(p) => self.parted(p),
             Msg::FolderFile(n, path) => self.set(|c| c.desk.add(n, [path])),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -1834,6 +1841,9 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if self.st.parked.as_ref().is_some_and(|p| std::mem::discriminant(p) == std::mem::discriminant(&what)) {
+            self.st.parked = None;
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -2153,8 +2163,16 @@ impl App {
             match (way, icon) {
                 (Way::In, Some(q)) => s.flow(motion, (r, 10.0), (q, 12.0), face.as_deref(), col),
                 (Way::Out, Some(q)) => s.flow(motion, (q, 12.0), (r, 10.0), face.as_deref(), col),
-                (Way::Gone, _) => {
-                    s.shatter(motion, r, col);
+                (Way::Gone, icon) => {
+                    // With a picture of it that is done already.
+                    if self.parted.is_none_or(|p| p.0 != h || p.1.elapsed() > Duration::from_secs(3)) && self.st.cfg.look.dust != smooth_core::config::Dust::Nada {
+                        s.shatter(motion, r, col);
+                    }
+                    // Its icon leaves the bar with it.
+                    if let Some(q) = icon.filter(|_| self.st.cfg.look.dust != smooth_core::config::Dust::Nada && id.as_ref().is_some_and(|i| !self.st.tasks.iter().any(|t| t.id == *i))) {
+                        let k = s.scale;
+                        s.dust(motion, rect((q.x - s.m.x as f32) / k, (q.y - s.m.y as f32) / k, q.w / k, q.h / k));
+                    }
                 }
                 _ => {}
             }
@@ -2162,6 +2180,24 @@ impl App {
                 self.poke(&i, if away { Poke::Dip } else { Poke::Hop(STEP) });
             }
         }
+    }
+    /// Something was closed that there is a picture of.
+    fn parted(&mut self, p: smooth_platform::parting::Parting) {
+        let Some(s) = self.screens.iter_mut().find(|s| p.r.cx() >= s.m.x as f32 && p.r.cx() < (s.m.x + s.m.w) as f32 && p.r.cy() >= s.m.y as f32 && p.r.cy() < (s.m.y + s.m.h) as f32) else { return };
+        if self.game || s.side == Side::Gone || crate::snip::busy() {
+            return;
+        }
+        if let Some(h) = p.window {
+            self.parted = Some((h, Instant::now()));
+        }
+        let (corner, slow) = if p.window.is_some() { (8.0, 0.85) } else { (7.0, 0.7) };
+        s.part(self.motion, p.r, p.px, corner * s.scale, slow);
+    }
+    /// Pictures of what may be closed are only taken when somebody will see them.
+    fn mind_parting(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let on = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
+        smooth_platform::parting::ON.store(on, Relaxed);
     }
     /// A window that was made larger or smaller at one go leaves a trace of glass.
     fn resized(&mut self) {

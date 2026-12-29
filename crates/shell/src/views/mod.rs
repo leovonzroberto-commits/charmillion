@@ -6,6 +6,7 @@ pub mod files;
 pub mod folder;
 pub mod home;
 pub mod map;
+pub mod own;
 pub mod menu;
 pub mod quick;
 pub mod settings;
@@ -64,6 +65,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather => tr("Weather").into(),
         What::Desk(i) => desk::name(*i).0.into(),
         What::Tile(n) | What::Folder(n) => folder::name(st, *n).into(),
+        What::Own(_, k) => k.title().into(),
         What::Files => "Arquivos".into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
@@ -120,6 +122,16 @@ pub fn topics(w: &What) -> u32 {
                 Quick => 0,
             }
         }
+        What::Own(_, k) => {
+            use smooth_core::own::Kind::*;
+            VIEW | match k {
+                Ponteiros | Calendario | Contagem | Agua | Frase | Progresso => CLOCK,
+                Foto => ICONS,
+                Foco => TIMER,
+                Bateria => POWER,
+                Recado | Meta | Site => 0,
+            }
+        }
         What::Tile(_) => ICONS | APPS | VIEW,
         What::Folder(_) | What::Files => ICONS | APPS | VIEW | EDIT,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
@@ -127,6 +139,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(crate::state::Page::Voice) => VIEW | VOICE,
+        What::Settings(crate::state::Page::Library) => VIEW | EDIT | ICONS | CLOCK | POWER,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -177,7 +190,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}{}", st.draft(Field::Search).is_empty(), st.cfg.search.wide), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Settings(p) => ("settings".into(), format!("{p:?}{:?}", st.tuning.filter(|_| *p == crate::state::Page::Library))),
         What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, if st.sorting { format!("sort{}", st.staying.len()) } else { st.draft(Field::Find).to_string() })),
         What::Files => ("files".into(), format!("{}{}|{}|{}|{:?}{:?}", st.files.renaming.is_some(), st.files.dir, st.draft(Field::Find), st.files.list.len(), st.cfg.desk.view, st.cfg.desk.sort)),
         w => (format!("{w:?}"), String::new()),
@@ -187,6 +200,9 @@ pub fn key(st: &State, w: &What) -> Key {
 
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
+    if st.wide && matches!(w, What::Files | What::Settings(_) | What::Map | What::Folder(_)) {
+        return (ctx.w - 28.0, ctx.h - 104.0);
+    }
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
@@ -201,6 +217,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Desk(i) => (desk::W, desk::height(st, *i)),
+        What::Own(id, _) => own::get(st, *id).map_or((144.0, 144.0), |o| o.size.units()),
         What::Tile(n) => folder::tile_size(st, *n),
         What::Folder(_) => folder::size(ctx),
         What::Files => files::size(ctx),
@@ -228,7 +245,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) | What::Tile(_) => 24.0,
-        What::Desk(_) => 22.0,
+        What::Desk(_) | What::Own(..) => 22.0,
         _ => 28.0,
     }
 }
@@ -247,6 +264,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Desk(i) => desk::draw(ui, *i),
+        What::Own(id, _) => own::draw(ui, *id),
         What::Tile(n) => folder::tile(ui, *n),
         What::Folder(n) => folder::draw(ui, *n),
         What::Files => files::draw(ui),

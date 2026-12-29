@@ -29,11 +29,24 @@ fn run(o: &impl Interface, name: &HSTRING, keys: &[Key], on: Curve, time: Durati
     o.StartAnimation(name, &a)
 }
 
+/// Something on the screen, with all that moves it. A property set stops for good as soon as nobody holds it any
+/// more, and what follows it stays where it was made, in the corner: keep this until it is over.
+pub struct Fx {
+    pub visual: ContainerVisual,
+    _keep: Vec<CompositionObject>,
+}
+impl Blob {
+    fn done(self) -> Result<Fx> {
+        Ok(Fx { _keep: vec![self.props.cast()?, self.geo.cast()?, self.shape.cast()?], visual: self.host })
+    }
+}
+
 /// A rounded box whose middle, size and corners are numbers of a property set.
 struct Blob {
     host: ContainerVisual,
     props: CompositionPropertySet,
     shape: CompositionSpriteShape,
+    geo: CompositionRoundedRectangleGeometry,
 }
 fn blob(gfx: &Gfx, area: (f32, f32)) -> Result<Blob> {
     let c = &gfx.compositor;
@@ -56,7 +69,7 @@ fn blob(gfx: &Gfx, area: (f32, f32)) -> Result<Blob> {
     let host = c.CreateContainerVisual()?;
     host.SetOpacity(0.0)?;
     host.Children()?.InsertAtTop(&v)?;
-    Ok(Blob { host, props, shape })
+    Ok(Blob { host, props, shape, geo })
 }
 fn slope(c: &Compositor, stops: &[(f32, Color)]) -> Result<CompositionLinearGradientBrush> {
     let b = c.CreateLinearGradientBrush()?;
@@ -68,7 +81,7 @@ fn slope(c: &Compositor, stops: &[(f32, Color)]) -> Result<CompositionLinearGrad
 
 /// A ring that leaves `r` and is `far` away from it when it is gone.
 #[allow(clippy::too_many_arguments)]
-pub fn ring(gfx: &Gfx, area: (f32, f32), r: Rect, radius: f32, far: f32, line: f32, col: Color, time: Duration, after: Duration) -> Result<ContainerVisual> {
+pub fn ring(gfx: &Gfx, area: (f32, f32), r: Rect, radius: f32, far: f32, line: f32, col: Color, time: Duration, after: Duration) -> Result<Fx> {
     let b = blob(gfx, area)?;
     b.shape.SetStrokeBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)?;
     b.shape.SetStrokeThickness(line)?;
@@ -80,13 +93,13 @@ pub fn ring(gfx: &Gfx, area: (f32, f32), r: Rect, radius: f32, far: f32, line: f
     // It gets thinner like a wave on water.
     let _ = run(&b.shape, h!("StrokeThickness"), &[(0.0, line), (1.0, (line * 0.2).max(0.5))], SOFT, time, after);
     run(&b.host, h!("Opacity"), &[(0.0, 0.0), (0.06, 1.0), (0.45, 0.55), (1.0, 0.0)], (0.3, 0.3, 0.7, 0.7), time, after)?;
-    Ok(b.host)
+    b.done()
 }
 
 /// Glass that flows from one place to another: its sides set out first, the rest follows. `icon` is what it comes
 /// out of or goes into, and is seen in the middle of it.
 #[allow(clippy::too_many_arguments)]
-pub fn flow(gfx: &Rc<Gfx>, area: (f32, f32), from: (Rect, f32), to: (Rect, f32), icon: Option<&Bitmap>, col: Color, line: f32, time: Duration) -> Result<ContainerVisual> {
+pub fn flow(gfx: &Rc<Gfx>, area: (f32, f32), from: (Rect, f32), to: (Rect, f32), icon: Option<&Bitmap>, col: Color, line: f32, time: Duration) -> Result<Fx> {
     let c = &gfx.compositor;
     let b = blob(gfx, area)?;
     let w = Color::WHITE;
@@ -117,7 +130,7 @@ pub fn flow(gfx: &Rc<Gfx>, area: (f32, f32), from: (Rect, f32), to: (Rect, f32),
     }
     let light: &[Key] = if shrinks { &[(0.0, 0.0), (0.12, 0.8), (0.8, 1.0), (1.0, 0.0)] } else { &[(0.0, 0.0), (0.1, 1.0), (0.55, 0.7), (1.0, 0.0)] };
     run(&b.host, h!("Opacity"), light, (0.3, 0.3, 0.7, 0.7), time, Duration::ZERO)?;
-    Ok(b.host)
+    b.done()
 }
 
 fn round(c: &Compositor, stops: &[(f32, Color)]) -> Result<CompositionRadialGradientBrush> {
@@ -147,7 +160,7 @@ pub fn veil(gfx: &Gfx, (w, h): (f32, f32), hole: Option<Rect>, dim: f32) -> Resu
 }
 
 /// Light that comes up around a point and goes out. `k` is how bright, 0 to 1.
-pub fn glow(gfx: &Gfx, at: (f32, f32), reach: (f32, f32), col: Color, k: f32, time: Duration) -> Result<ContainerVisual> {
+pub fn glow(gfx: &Gfx, at: (f32, f32), reach: (f32, f32), col: Color, k: f32, time: Duration) -> Result<Fx> {
     let c = &gfx.compositor;
     let v = c.CreateSpriteVisual()?;
     v.SetSize(Vector2 { X: reach.0 * 2.0, Y: reach.1 * 2.0 })?;
@@ -156,5 +169,5 @@ pub fn glow(gfx: &Gfx, at: (f32, f32), reach: (f32, f32), col: Color, k: f32, ti
     let host = c.CreateContainerVisual()?;
     host.Children()?.InsertAtTop(&v)?;
     run(&host, h!("Opacity"), &[(0.0, 0.0), (0.2, k), (0.45, k), (1.0, 0.0)], (0.3, 0.3, 0.7, 0.7), time, Duration::ZERO)?;
-    Ok(host)
+    Ok(Fx { visual: host, _keep: vec![v.cast()?] })
 }

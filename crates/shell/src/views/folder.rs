@@ -163,7 +163,7 @@ pub fn draw(ui: &mut Ui, n: usize) {
     let Some(f) = get(st, n) else { return };
     let mut a = ui.p.area().inset(20.0, 18.0);
     let mut head = a.cut_top(40.0);
-    ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::CLOSE, "Fechar", Act::Close);
+    ui.frame_keys(&mut head, What::Folder(n));
     ui.icon_button(head.cut_right(38.0).center(34.0, 34.0), g::DELETE, "Desfazer pasta", undo(n)).tip = Some("Desfaz a pasta. Os apps e arquivos continuam no PC".into());
     head.cut_right(10.0);
     ui.field(rect(head.x, head.y + 1.0, head.w * 0.46, 38.0), Field::Folder, "Nome da pasta", None, 15.0);

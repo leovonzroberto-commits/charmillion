@@ -34,7 +34,7 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         let all = matches!(a, Act::NotesClear | Act::StashClear);
-        let thrown = all || matches!(a, Act::NoteDismiss(_) | Act::StashDelete(_) | Act::TodoDelete(_) | Act::EventDelete(_) | Act::Recycle(_) | Act::FolderUndo(_) | Act::SubjectEnd(_) | Act::Unpin(_));
+        let thrown = all || matches!(a, Act::NoteDismiss(_) | Act::StashDelete(_) | Act::TodoDelete(_) | Act::EventDelete(_) | Act::Recycle(_) | Act::FolderUndo(_) | Act::SubjectEnd(_) | Act::Unpin(_) | Act::OwnDrop(_)) && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         if thrown && self.motion.rich() {
             let menu = self.shown.menu.clone().filter(|_| at.slot == Slot::Menu);
             // It is about what the menu was opened on, or what the button belongs to.
@@ -44,6 +44,7 @@ impl App {
                 // From the menu of the bar nothing of it is to be seen.
                 _ if matches!(menu.as_ref().map(|m| &m.what), Some(What::Menu(Menu::Bar))) => None,
                 _ if all => s.lot(x, y),
+                Act::OwnDrop(id) => s.desk.as_ref().filter(|_| menu.is_some()).and_then(|d| self.st.cfg.desk.own.iter().find(|o| o.id == *id).and_then(|o| d.card(&What::Own(o.id, o.kind)))),
                 Act::FolderUndo(n) => s.desk.as_ref().and_then(|d| d.card(&What::Tile(*n))),
                 _ => s.whole(x, y, small),
             });
@@ -73,7 +74,7 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
-            Act::App(id) | Act::Launch(id) if self.st.cfg.desk.files && id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.windows_of(&id, at.monitor).is_empty() => self.files_at(None, false),
+            Act::App(id) | Act::Launch(id) if self.st.cfg.desk.files && id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && (self.st.parked == Some(What::Files) || self.windows_of(&id, at.monitor).is_empty()) => self.files_at(None, false),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -142,6 +143,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
+                    self.keep_picture(h);
                     wins::close(h);
                 }
             }
@@ -165,6 +167,7 @@ impl App {
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
+                self.keep_picture(h);
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
@@ -389,6 +392,93 @@ impl App {
                 self.st.here = self.st.here.filter(|x| *x != n).map(after);
                 self.st.naming = None;
                 self.dirty |= topic::VIEW;
+            }
+            Act::OwnLibrary => {
+                self.set_field(None);
+                self.st.tuning = None;
+                self.dirty |= topic::VIEW;
+                self.open(What::Settings(Page::Library), Some(at.monitor), None);
+            }
+            Act::OwnAdd(k) => {
+                let id = self.st.cfg.desk.own.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+                let o = smooth_core::own::Own::new(id, k, self.st.today());
+                self.set(|c| {
+                    c.desk.on = true;
+                    c.desk.own.push(o);
+                });
+                self.tune(id, at.monitor);
+            }
+            Act::OwnEdit(id) => self.tune(id, at.monitor),
+            Act::OwnCopy(id) => {
+                let new = self.st.cfg.desk.own.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+                self.set_field(None);
+                self.set(|c| {
+                    if let Some(o) = c.desk.own.iter().find(|o| o.id == id).cloned() {
+                        c.desk.own.push(smooth_core::own::Own { id: new, at: None, ..o });
+                    }
+                });
+                if self.st.tuning.is_some() {
+                    self.tune(new, at.monitor);
+                }
+            }
+            Act::OwnDrop(id) => {
+                if self.st.tuning == Some(id) {
+                    self.st.field = None;
+                    self.st.tuning = None;
+                }
+                self.set(|c| c.desk.own.retain(|o| o.id != id));
+                self.dirty |= topic::VIEW;
+            }
+            Act::OwnBump(id, by) => {
+                let today = self.st.today();
+                self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.bump(by, today)));
+                self.dirty |= topic::VIEW;
+            }
+            Act::OwnPhoto(id) => {
+                self.close(false);
+                jobs::choose_photo(&self.link, id);
+            }
+            Act::OwnFocus(minutes) => self.timer(minutes.clamp(1, 600) * 60, true),
+            Act::Park(w) => {
+                self.set_field(None);
+                let name = crate::views::title(&self.st, &w);
+                // A folder has its place on the desktop, the map its keys.
+                let back = !matches!(w, What::Folder(_) | What::Map);
+                self.st.parked = Some(w.clone()).filter(|_| back);
+                self.put_away(&w, at.monitor);
+                self.close(false);
+                if back {
+                    self.say(&format!("{name} minimizado"), "Botão direito na barra traz de volta");
+                }
+            }
+            Act::Wide => {
+                self.st.wide ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::MinWindow(h) => {
+                self.close(false);
+                wins::minimize(h);
+            }
+            Act::WideWindow(h) => {
+                self.close(false);
+                wins::swell(h);
+                wins::activate(h);
+            }
+            Act::MinApp(id) => self.windows_of(&id, at.monitor).into_iter().for_each(wins::minimize),
+            Act::WideApp(id) => {
+                if let Some(h) = self.windows_of(&id, at.monitor).first().copied() {
+                    wins::swell(h);
+                    wins::activate(h);
+                }
+            }
+            Act::Top(h) => {
+                let on = !wins::on_top(h);
+                let ok = wins::set_on_top(h, on) && wins::on_top(h) == on;
+                match (ok, on) {
+                    (true, true) => self.say("Janela fixada", "Ela fica por cima das outras"),
+                    (true, false) => self.say("Janela solta", ""),
+                    _ => self.say("O Windows não deixou", "Esse programa roda como administrador"),
+                }
             }
             Act::ShowAll => {
                 let files = self.st.cfg.desk.folders.iter().flat_map(|f| f.items.clone()).filter(|i| crate::views::folder::is_file(i)).collect();
@@ -744,6 +834,39 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Change a widget of the user's own.
+    fn tune(&mut self, id: u32, monitor: isize) {
+        self.set_field(None);
+        let Some(o) = self.st.cfg.desk.own.iter().find(|o| o.id == id).cloned() else { return };
+        for (f, s) in [(Field::OwnName, o.name), (Field::OwnText, o.text), (Field::OwnDate, o.date), (Field::OwnGoal, o.goal.to_string())] {
+            self.st.drafts.insert(f, TextBox::new(&s));
+        }
+        self.st.tuning = Some(id);
+        self.dirty |= topic::VIEW | topic::EDIT;
+        self.open(What::Settings(Page::Library), Some(monitor), None);
+    }
+    /// A window that is about to be closed by us is still to be seen, if it is the one in front.
+    fn keep_picture(&mut self, h: isize) {
+        let on = self.motion.rich() && !self.game && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
+        if on && self.st.active == h {
+            if let Some((r, _)) = wins::frame(h) {
+                smooth_platform::parting::expect(h, r);
+            }
+        }
+    }
+    /// Our own window flows into the bar.
+    fn put_away(&mut self, w: &What, monitor: isize) {
+        let (motion, col) = (self.motion, self.st.pal.accent);
+        let Some(s) = self.screens.iter_mut().find(|s| s.m.id == monitor) else { return };
+        let (k, x, y) = (s.scale, s.m.x as f32, s.m.y as f32);
+        let out = |r: Rect| smooth_core::rect(r.x * k + x, r.y * k + y, r.w * k, r.h * k);
+        let Some(from) = s.surface(Slot::Sheet).map(|s| out(s.rect)) else { return };
+        let icon = s.icon(smooth_core::tasks::EXPLORER).filter(|_| *w == What::Files).map(|r| r.offset(x, y));
+        let to = icon.or_else(|| s.surface(Slot::Bar(smooth_core::config::Island::Pill)).map(|s| out(s.rect)));
+        if let Some(to) = to {
+            s.flow(motion, (from, 28.0), (to, 14.0), None, col);
+        }
     }
     /// Work on a subject. Its windows come back, those of the others get out of the way, and what has none stays.
     pub fn enter(&mut self, n: usize, to: Option<isize>) {
@@ -1257,7 +1380,7 @@ impl App {
                 }
             }
             Field::File => self.rename_done(true),
-            Field::Subject => self.set_field(None),
+            Field::Subject | Field::OwnName | Field::OwnText | Field::OwnDate | Field::OwnGoal => self.set_field(None),
             Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }
     }
@@ -1273,6 +1396,23 @@ impl App {
                 if let Some(n) = n.filter(|_| !t.is_empty()) {
                     self.set(|c| c.map.get_mut(n).into_iter().for_each(|s| s.name.clone_from(&t)));
                 }
+            }
+            Field::OwnName | Field::OwnText | Field::OwnDate | Field::OwnGoal => {
+                let Some(id) = self.st.tuning else { return };
+                let today = self.st.today();
+                if f == Field::OwnDate && !t.is_empty() && smooth_core::own::read(&t, today).is_none() {
+                    return self.say("Não entendi essa data", "Escreva como 25/12/2027");
+                }
+                self.set(|c| {
+                    c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| match f {
+                        Field::OwnName => o.name.clone_from(&t),
+                        Field::OwnText => o.text.clone_from(&t),
+                        // With its year, or next year it would mean another day.
+                        Field::OwnDate => o.date = smooth_core::own::read(&t, today).map(smooth_core::own::show).unwrap_or_default(),
+                        _ => o.goal = t.parse::<i64>().unwrap_or(o.goal).clamp(1, if o.kind == smooth_core::own::Kind::Agua { 24 } else { 1_000_000 }),
+                    })
+                });
+                self.dirty |= topic::VIEW;
             }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Folder => {

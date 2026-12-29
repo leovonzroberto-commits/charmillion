@@ -25,7 +25,12 @@ impl Puff {
     /// `r`: where the picture was, in pixels of the host. `px`: premultiplied BGRA of `r` divided by `step`.
     pub fn new(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration) -> Result<Puff> {
         let (w, h) = ((r.w as usize / step).max(1), (r.h as usize / step).max(1));
-        let cell = if step > 1 { 1 } else { (1.6 * k).round().max(1.0) as usize };
+        // What is large may have coarser dust, or nobody could draw it in time.
+        let cell = match w * h {
+            0..700_000 if step > 2 => 1,
+            0..700_000 => (1.6 * k).round().max(1.0) as usize,
+            _ => 3,
+        };
         // What is wide goes from its right side, what is tall from below on the left.
         let from = if r.w > r.h * 1.6 { (1.0, 1.0) } else { (0.0, 1.0) };
         let dust = Dust::new(w, h, px, cell, k / step as f32, from, (r.x + r.y * 3.0) as u32);
@@ -76,4 +81,44 @@ pub fn pane(w: usize, h: usize, col: smooth_core::color::Color) -> Vec<u8> {
         }
     }
     v
+}
+/// Every second pixel of every second line: what is large need not be sharp while it falls apart.
+pub fn half(px: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut v = Vec::with_capacity((w / 2) * (h / 2) * 4);
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            let at = |dx: usize, dy: usize, c: usize| px[((y * 2 + dy) * w + x * 2 + dx) * 4 + c] as u16;
+            (0..4).for_each(|c| v.push(((at(0, 0, c) + at(1, 0, c) + at(0, 1, c) + at(1, 1, c)) / 4) as u8));
+        }
+    }
+    v
+}
+/// Nothing in the corners, where something else was to be seen.
+pub fn round(px: &mut [u8], w: usize, h: usize, q: f32) {
+    let q = q.min(w as f32 / 2.0).min(h as f32 / 2.0);
+    let n = q.ceil() as usize;
+    for y in (0..n).chain(h.saturating_sub(n)..h) {
+        for x in (0..n).chain(w.saturating_sub(n)..w) {
+            let far = |v: usize, all: usize| (q - v as f32 - 0.5).max(v as f32 + 0.5 - (all as f32 - q)).max(0.0);
+            let a = (q + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0);
+            if a < 1.0 {
+                if let Some(p) = px.get_mut((y * w + x) * 4..(y * w + x) * 4 + 4) {
+                    p.iter_mut().for_each(|c| *c = (*c as f32 * a) as u8);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn corners_are_cut_and_halves_fit() {
+        let mut v = vec![255u8; 41 * 21 * 4];
+        round(&mut v, 41, 21, 8.0);
+        assert_eq!((v[3], v[(10 * 41 + 20) * 4 + 3], v[(20 * 41 + 40) * 4 + 3], v[20 * 4 + 3]), (0, 255, 0, 255));
+        assert_eq!(half(&v, 41, 21).len(), 20 * 10 * 4);
+        round(&mut [], 0, 0, 8.0);
+    }
 }

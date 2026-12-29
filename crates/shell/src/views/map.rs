@@ -24,7 +24,7 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(38.0);
-    ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::CLOSE, "Fechar", Act::Close);
+    ui.frame_keys(&mut head, What::Map);
     ui.text("Mapa", head.cut_left(88.0), 22.0, 600, c.text);
     let all = &st.cfg.map;
     let hint = if all.is_empty() { "Junte as janelas de um mesmo trabalho e troque de um para outro com uma tecla" } else { "Aperte o número para entrar. Botão direito numa janela muda ela de assunto" };

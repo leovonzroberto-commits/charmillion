@@ -34,7 +34,15 @@ pub fn question(st: &State, id: &str) -> String {
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let top = |h: isize| i(if smooth_platform::wins::on_top(h) { g::UNPIN } else { g::PIN }, if smooth_platform::wins::on_top(h) { "Soltar a janela" } else { "Manter por cima das outras" }, Act::Top(h));
     match m {
+        Menu::Own(id) => vec![
+            i(g::EDIT, "Personalizar", Act::OwnEdit(*id)),
+            i(g::COPY, "Duplicar", Act::OwnCopy(*id)),
+            i(g::ADD, "Outro widget", Act::OwnLibrary),
+            None,
+            bad(g::DELETE, "Tirar da tela", Act::OwnDrop(*id)),
+        ],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -60,6 +68,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
+                if let Some(h) = st.windows_on(id, monitor).first().map(|w| w.hwnd) {
+                    let wide = smooth_platform::wins::swollen(h);
+                    v.push(top(h));
+                    v.push(i(g::MIN, "Minimizar", Act::MinApp(id.clone())));
+                    v.push(i(if wide { g::SMALLER } else { g::LARGER }, if wide { "Diminuir" } else { "Aumentar" }, Act::WideApp(id.clone())));
+                }
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
@@ -102,6 +116,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Horizonte"), Act::Open(What::Update)), None];
             }
+            if let Some(p) = &st.parked {
+                v.push(i(g::BACK, &format!("Voltar para {}", super::title(st, p)), Act::Open(p.clone())));
+                v.push(None);
+            }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::FOLDER, "Arquivos", Act::Files(String::new())),
@@ -110,6 +128,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::MIC, "Falar", Act::Voice),
                 i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
                 i(g::APPS, "Organizar arquivos da tela", Act::ReadyFiles),
+                i(g::ADD, "Meus widgets", Act::OwnLibrary),
                 i(g::SCREEN, "Widgets e pastas", Act::Open(What::Settings(Page::Desk))),
                 i(g::PICTURE, "Temas", Act::Open(What::Settings(Page::Themes))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
@@ -166,6 +185,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if v.len() < 12 {
                 v.push(i(g::ADD, "Novo assunto com esta janela", Act::SubjectNew(Some(*h))));
             }
+            let wide = smooth_platform::wins::swollen(*h);
+            v.push(top(*h));
+            v.push(i(g::MIN, "Minimizar", Act::MinWindow(*h)));
+            v.push(i(if wide { g::SMALLER } else { g::LARGER }, if wide { "Diminuir" } else { "Aumentar" }, Act::WideWindow(*h)));
             v.push(bad(g::CLOSE, "Fechar janela", Act::CloseWindow(*h)));
             v
         }

@@ -491,6 +491,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
     let x = h.cut_right(26.0);
     if closes {
+        let wide = smooth_platform::wins::swollen(w.hwnd);
+        ui.icon_button(h.cut_right(24.0).center(24.0, 24.0), if wide { g::SMALLER } else { g::LARGER }, if wide { "Diminuir" } else { "Aumentar" }, Act::WideWindow(w.hwnd));
+        ui.icon_button(h.cut_right(24.0).center(24.0, 24.0), g::MIN, "Minimizar", Act::MinWindow(w.hwnd));
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);

@@ -127,7 +127,7 @@ pub fn draw(ui: &mut Ui) {
 
     let mut a = a.inset(20.0, 16.0);
     let mut head = a.cut_top(38.0);
-    ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::CLOSE, "Fechar", Act::Close);
+    ui.frame_keys(&mut head, What::Files);
     head.cut_right(6.0);
     ui.field(head.cut_right(230.0), Field::Find, "Buscar aqui", Some(g::SEARCH), 13.0);
     head.cut_right(10.0);

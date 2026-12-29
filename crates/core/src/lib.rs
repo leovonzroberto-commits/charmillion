@@ -14,6 +14,7 @@ pub mod ics;
 pub mod layout;
 pub mod looks;
 pub mod map;
+pub mod own;
 pub mod quickadd;
 pub mod release;
 pub mod removal;

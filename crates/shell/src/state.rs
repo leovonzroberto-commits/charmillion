@@ -41,6 +41,8 @@ pub enum What {
     Weather,
     /// A widget on the desktop, and a folder there.
     Desk(DeskItem),
+    /// A widget of the user's own.
+    Own(u32, smooth_core::own::Kind),
     Tile(usize),
     /// A folder that was opened.
     Folder(usize),
@@ -85,6 +87,7 @@ pub enum Menu {
     /// A subject of the map, and a window in it.
     Subject(usize),
     Thumb(isize),
+    Own(u32),
     Bar,
     Power,
     /// The languages to choose from.
@@ -99,6 +102,7 @@ pub enum Page {
     General,
     Themes,
     Desk,
+    Library,
     Look,
     Bar,
     Home,
@@ -112,7 +116,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] = [Page::General, Page::Themes, Page::Desk, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,6 +154,11 @@ pub enum Field {
     Layout,
     /// The name of a subject of the map.
     Subject,
+    /// What a widget of the user's own says.
+    OwnName,
+    OwnText,
+    OwnDate,
+    OwnGoal,
 }
 
 /// What a combination of keys of the user's own does.
@@ -285,6 +294,24 @@ pub enum Act {
     MicTry,
     /// Nothing on the desktop stays hidden.
     ShowAll,
+    /// Widgets of the user's own: a new one, its settings, away with it, one more or less.
+    OwnAdd(smooth_core::own::Kind),
+    OwnEdit(u32),
+    OwnLibrary,
+    OwnDrop(u32),
+    OwnCopy(u32),
+    OwnBump(u32, i64),
+    OwnPhoto(u32),
+    OwnFocus(i64),
+    /// Put our own window away, or make it larger and small again.
+    Park(What),
+    Wide,
+    /// The same for those of programs.
+    MinWindow(isize),
+    WideWindow(isize),
+    MinApp(String),
+    WideApp(String),
+    Top(isize),
     /// Work on this subject: its windows come, those of the others go.
     Subject(usize),
     /// All windows again.
@@ -572,7 +599,12 @@ pub struct State {
     /// What was heard last.
     pub heard: String,
     /// A folder on the pointer: which, and where its corner is.
-    pub carry: Option<(usize, f32, f32)>,
+    pub carry: Option<(What, f32, f32)>,
+    /// The widget that is being changed in the library.
+    pub tuning: Option<u32>,
+    /// Our own window that was put away, and whether ours are large.
+    pub parked: Option<What>,
+    pub wide: bool,
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
@@ -678,6 +710,9 @@ impl State {
             listening: false,
             heard: String::new(),
             carry: None,
+            tuning: None,
+            parked: None,
+            wide: false,
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],
