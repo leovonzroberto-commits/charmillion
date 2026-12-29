@@ -32,6 +32,8 @@ struct Down {
     button: Button,
     from: (f32, f32),
     grip: Option<(usize, f32, f32)>,
+    /// On the bar at the side of its list.
+    rail: bool,
 }
 
 pub struct Desk {
@@ -207,6 +209,20 @@ impl Desk {
         }
         self.hot = at;
     }
+    /// The wheel over a card with more in it than there is room for.
+    pub fn scroll(&mut self, cx: &Cx, x: f32, y: f32, by: f32) {
+        if let Some(s) = self.cards.iter_mut().rev().find(|s| s.rect.contains(x, y)) {
+            let what = s.what.clone();
+            let _ = s.page.scroll(cx, &what, by);
+        }
+    }
+    pub fn rail_to(&mut self, cx: &Cx, y: f32) {
+        let Some(what) = self.down.as_ref().filter(|d| d.rail).map(|d| d.at.0.clone()) else { return };
+        if let Some(s) = self.cards.iter_mut().find(|s| s.what == what) {
+            let y = y - s.rect.y;
+            let _ = s.page.rail_to(cx, &what, y);
+        }
+    }
     /// With "show desktop" the desktop itself comes before all windows, and what rests on it with it.
     /// Says whether that changed anything.
     pub fn come_forward(&mut self, on: bool) -> bool {
@@ -256,6 +272,11 @@ impl App {
             Ev::Leave(_) => self.desk_point(n, None),
             Ev::Press(_, b, x, y) => self.desk_pressed(n, b, x, y),
             Ev::Release(_, b, x, y) => self.desk_released(n, b, x, y),
+            Ev::Wheel(_, d, sx, sy) => {
+                let (x, y) = self.screens[n].desktop_point(sx, sy);
+                self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.scroll(cx, x, y, -d as f32 / 120.0 * 78.0));
+                self.desk_point(n, None);
+            }
             _ => {}
         }
         None
@@ -264,6 +285,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some(d) = &self.screens[n].desk else { return };
         if let Some(down) = &d.down {
+            if down.rail {
+                return self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.rail_to(cx, y));
+            }
             let Some((f, gx, gy)) = down.grip else { return };
             if self.st.carry.is_some() || (x - down.from.0).hypot(y - down.from.1) > DRAG {
                 self.st.carry = Some((f, x - gx, y - gy));
@@ -298,7 +322,7 @@ impl App {
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some(d) = &mut self.screens[n].desk else { return };
-        let Some((what, Some(place), r)) = d.hit(x, y).map(|(s, p)| (s.what.clone(), p, s.rect)) else { return };
+        let Some((what, Some(place), r, rail)) = d.hit(x, y).map(|(s, p)| (s.what.clone(), p, s.rect, button == Button::Left && s.page.rail(x - s.rect.x, y - s.rect.y))) else { return };
         // A second click on the folder that is open only closes it.
         if let (What::Tile(a), Some(What::Folder(b))) = (&what, &open) {
             if a == b && button == Button::Left {
@@ -306,11 +330,14 @@ impl App {
             }
         }
         let grip = match what {
-            What::Tile(f) if button == Button::Left => Some((f, x - r.x, y - r.y)),
+            What::Tile(f) if button == Button::Left && !rail => Some((f, x - r.x, y - r.y)),
             _ => None,
         };
-        d.down = Some(Down { at: (what, place), button, from: (x, y), grip });
+        d.down = Some(Down { at: (what, place), button, from: (x, y), grip, rail });
         win::capture(Some(d.input));
+        if rail {
+            self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.rail_to(cx, y));
+        }
     }
     fn desk_released(&mut self, n: usize, button: Button, sx: i32, sy: i32) {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -329,7 +356,7 @@ impl App {
             self.dirty |= crate::views::topic::VIEW;
             return;
         }
-        let Some(down) = down.filter(|d| d.button == button) else { return };
+        let Some(down) = down.filter(|d| d.button == button && !d.rail) else { return };
         let Some(d) = &self.screens[n].desk else { return };
         // Letting go elsewhere does nothing.
         if d.hit(x, y).is_none_or(|(s, p)| s.what != down.at.0 || p != Some(down.at.1)) {

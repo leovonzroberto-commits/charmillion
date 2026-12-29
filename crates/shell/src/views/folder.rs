@@ -98,39 +98,38 @@ pub fn tile(ui: &mut Ui, n: usize) {
         ui.center("ou clique", rect(q.x, q.y + 55.0, q.w, 18.0), 12.0, 400, c.faint);
         return;
     }
-    let k = side(f.size);
-    let more = f.items.len() > k * k;
-    let (w, h) = cell(f);
+    // All of it is in there; what does not fit is a turn of the wheel away.
+    let lines = f.items.len().div_ceil(side(f.size)) as f32;
+    ui.out.body = Some((rect(a.x, a.y, a.w + PAD - 3.0, a.h), lines * cell(f).1));
+}
+pub fn tile_body(ui: &mut Ui, n: usize) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(f) = get(st, n) else { return };
+    let a = ui.p.area();
+    let (k, (w, h)) = (side(f.size), cell(f));
     let named = (w, h) == NAMED;
-    let cell = |i: usize| rect(a.x + (i % k) as f32 * w, a.y + (i / k) as f32 * h, w, h);
-    // Above the name, or in the middle.
-    let face = |r: Rect, s: f32| if named { rect(r.cx() - s / 2.0, r.y + 7.0 + (42.0 - s) / 2.0, s, s) } else { r.center(s, s) };
-    for (i, id) in f.items.iter().take(k * k - more as usize).enumerate() {
-        let r = cell(i);
-        let direct = st.cfg.desk.direct;
-        let s = ui.spot(r.inset(3.0, 3.0), &st.app_name(id), 15.0, if direct { go(id) } else { open.clone() });
+    let direct = st.cfg.desk.direct;
+    // Between and below the icons it is still the folder.
+    let s = ui.spot(rect(a.x, a.y, a.w, a.h.max(2000.0)), &f.name, 0.0, Act::Open(What::Folder(n)));
+    s.alt = Act::Open(What::Menu(Menu::Folder(n)));
+    s.glow = None;
+    for (i, id) in f.items.iter().enumerate() {
+        let r = rect(a.x + (i % k) as f32 * w, a.y + (i / k) as f32 * h, w, h);
+        let name = st.app_name(id);
+        let s = ui.spot(r.inset(3.0, 3.0), &name, 15.0, if direct { go(id) } else { Act::Open(What::Folder(n)) });
         if !direct {
             s.glow = None;
         }
         s.alt = Act::Open(What::Menu(Menu::InFolder(n, i)));
-        s.tip = Some(st.app_name(id));
-        icon(ui, id, face(r, 40.0));
+        s.tip = Some(name.clone());
+        if !ui.p.sees(r) {
+            continue;
+        }
+        // Above the name, or in the middle.
+        icon(ui, id, if named { rect(r.cx() - 20.0, r.y + 8.0, 40.0, 40.0) } else { r.center(40.0, 40.0) });
         if named {
-            ui.center(&st.app_name(id), rect(r.x + 5.0, r.y + 53.0, r.w - 10.0, 17.0), 11.0, 400, c.text);
+            ui.center(&name, rect(r.x + 5.0, r.y + 53.0, r.w - 10.0, 17.0), 11.0, 400, c.text);
         }
-    }
-    if more {
-        // The last place shows the next four, small.
-        let r = cell(k * k - 1);
-        let q = face(r, 44.0);
-        if named {
-            ui.center(&format!("mais {}", f.items.len() - (k * k - 1)), rect(r.x + 5.0, r.y + 53.0, r.w - 10.0, 17.0), 11.0, 400, c.dim);
-        }
-        ui.p.fill(q, 12.0, c.card);
-        for (i, id) in f.items[k * k - 1..].iter().take(4).enumerate() {
-            icon(ui, id, rect(q.x + 5.0 + (i % 2) as f32 * 18.0, q.y + 5.0 + (i / 2) as f32 * 18.0, 16.0, 16.0));
-        }
-        ui.spot(r.inset(3.0, 3.0), "Ver tudo", 15.0, open);
     }
 }
 

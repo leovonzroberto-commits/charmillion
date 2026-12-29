@@ -350,6 +350,12 @@ impl Overlay {
             }
         }
     }
+    pub fn desk_do(&mut self, st: &State, motion: Motion, f: impl FnOnce(&Cx, &mut crate::desk::Desk)) {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        if let Some(d) = &mut self.desk {
+            f(&cx, d);
+        }
+    }
     pub fn desk_hover(&mut self, st: &State, motion: Motion, at: Option<(What, Place)>) {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         if let Some(d) = &mut self.desk {

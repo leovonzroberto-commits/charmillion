@@ -41,6 +41,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The bar at the side of a list.
+    Rail(Slot),
     /// An app or a file on its way into a folder of the desktop, out of one, or both.
     Thing(Thing),
 }
@@ -194,10 +196,20 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Rail(slot) => {
+                let slot = *slot;
+                self.rail(n, slot, y);
+            }
             Grab::Window | Grab::Thing(_) => {}
         }
     }
 
+    fn rail(&mut self, n: usize, slot: Slot, y: f32) {
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+            let (what, y) = (s.what.clone(), y - s.rect.y);
+            s.page.rail_to(cx, &what, y)
+        });
+    }
     /// Begins to drag what the button went down on, if it can go into a folder.
     fn pick_up(&mut self, n: usize, x: f32, y: f32) -> bool {
         let Grab::Press { slot: slot @ (Slot::Sheet | Slot::Pop), place, button: Button::Left, x: px, y: py, .. } = &self.grab else { return false };
@@ -462,6 +474,11 @@ impl App {
         if matches!(self.panel(), Some(What::Folder(_))) && !matches!(slot, Slot::Sheet | Slot::Menu) {
             self.close(false);
         }
+        if button == Button::Left && self.screens[n].surface(slot).is_some_and(|s| s.page.rail(x - s.rect.x, y - s.rect.y)) {
+            win::capture(Some(h));
+            self.grab = Grab::Rail(slot);
+            return self.rail(n, slot, y);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -629,7 +646,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Rail(_) => {}
         }
     }
 

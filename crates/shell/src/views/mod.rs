@@ -264,6 +264,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Folder(n) => folder::body(ui, *n),
+        What::Tile(n) => folder::tile_body(ui, *n),
         What::Files => files::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),

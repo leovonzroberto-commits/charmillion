@@ -29,6 +29,9 @@ pub struct Cx<'a> {
 }
 
 const TILE: f32 = 480.0;
+/// How bright the bar at the side is while nobody scrolls, and how wide the place to grab it by.
+const REST: f32 = 0.6;
+const RAIL: f32 = 13.0;
 /// Where strip `i` begins and how high it is. It ends on a whole pixel, or two strips would share one,
 /// and what is translucent would show a line there.
 fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {
@@ -85,11 +88,13 @@ impl Body {
         let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.st.pal.glow)?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
-        thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
-        thumb.SetOpacity(0.0)?;
+        thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.dim))?)?;
+        thumb.SetOpacity(if total > area.h + 0.5 { REST } else { 0.0 })?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        let b = Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() };
+        b.mark(k, None)?;
+        Ok(b)
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -185,8 +190,8 @@ impl Body {
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
         let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
         let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
-        self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
+        self.thumb.SetSize(Vector2 { X: (5.0 * k).round(), Y: h * k })?;
+        glide(&self.thumb, ((self.area.w - 6.0) * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -196,14 +201,20 @@ impl Body {
         self.scroll = to;
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
-        // Show for a moment where we are.
+        // Brighter for a moment, then back to how it rests.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
-        for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
+        for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, REST)] {
             a.InsertKeyFrame(t, v)?;
         }
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
+    }
+    /// Put the middle of the mark at this height of the window onto the list.
+    fn drag(&mut self, cx: &Cx, w: &What, y: f32) -> Result<()> {
+        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
+        let way = (self.area.h - h).max(1.0);
+        self.go(cx, w, (y - h / 2.0) / way * self.limit(), None)
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
@@ -749,6 +760,17 @@ impl Page {
         }
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
+    /// Whether a point of the page is on the bar at the side of the list.
+    pub fn rail(&self, x: f32, y: f32) -> bool {
+        self.body.as_ref().is_some_and(|b| b.limit() > 0.5 && b.area.contains(x, y) && x > b.area.right() - RAIL)
+    }
+    /// The pointer drags that bar to this height of the page.
+    pub fn rail_to(&mut self, cx: &Cx, w: &What, y: f32) -> Result<()> {
+        match &mut self.body {
+            Some(b) => b.drag(cx, w, y - b.area.y),
+            None => Ok(()),
+        }
+    }
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
