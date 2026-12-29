@@ -194,8 +194,19 @@ impl Body {
         glide(&self.thumb, ((self.area.w - 6.0) * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
+        let wish = to;
         let to = to.clamp(0.0, self.limit());
         if to == self.scroll {
+            // At its end it gives a little, and comes back.
+            let more = (wish - to).clamp(-160.0, 160.0);
+            if let Some(s) = cx.motion.arrive().filter(|_| more.abs() > 1.0 && spring.is_some() && cx.motion.rich() && self.limit() > 0.5) {
+                let a = cx.gfx.compositor.CreateSpringScalarAnimation()?;
+                a.SetDampingRatio(0.85)?;
+                a.SetPeriod(smooth_compose::glass::span(s.period()))?;
+                a.SetFinalValue(&smooth_compose::glass::single(-(to * cx.scale).round())?)?;
+                a.SetInitialVelocity(-more * cx.scale * 9.0)?;
+                self.scroller.StartAnimation(h!("Offset.Y"), &a)?;
+            }
             return Ok(());
         }
         self.scroll = to;
@@ -677,6 +688,32 @@ impl Page {
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
+    }
+    /// Everything that can be clicked at a point of the page, whatever lies on top.
+    pub fn around(&self, x: f32, y: f32) -> Vec<Rect> {
+        let n = |o: &Out| o.spots.len();
+        let all = (0..n(&self.out)).map(Place::Chrome).chain((0..self.body.as_ref().map_or(0, |b| n(&b.out))).map(Place::Body));
+        all.filter_map(|p| self.place(p)).filter(|r| r.contains(x, y)).collect()
+    }
+    /// Where the list is on the page.
+    pub fn list(&self) -> Option<Rect> {
+        self.body.as_ref().map(|b| rect(b.area.x, b.area.y, b.area.w, b.area.h.min(b.total)))
+    }
+    /// The content opens up together with glass that comes from `small` of its size.
+    pub fn unfold(&self, cx: &Cx, small: f32) -> Result<()> {
+        for v in [&self.root, &self.above] {
+            v.SetCenterPoint(Vector3 { X: self.size.w / 2.0, Y: self.size.h / 2.0, Z: 0.0 })?;
+            fade(v, Some(0.0), 1.0, cx.motion.content_in() * 2, Duration::ZERO)?;
+            scale(v, Some(small.clamp(0.3, 1.0)), 1.0, cx.motion.panel(), Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    pub fn fold(&self, cx: &Cx, small: f32) -> Result<()> {
+        for v in [&self.root, &self.above] {
+            scale(v, None, small.clamp(0.3, 1.0), cx.motion.retreat(), Duration::ZERO)?;
+            fade(v, None, 0.0, cx.motion.content_in() * 2, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// All places in reading order: what is above the scrolled part, the part itself, the rest.
     pub fn order(&self) -> Vec<Place> {

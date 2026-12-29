@@ -66,6 +66,7 @@ pub enum Tick {
     Switcher,
     /// What is carried hangs straight again.
     Sway,
+    Doom,
     Apps,
     Files,
     Towns,
@@ -228,6 +229,10 @@ pub struct App {
     /// Where every window was seen last, and whether it was maximised.
     frames: HashMap<isize, (Rect, bool)>,
     level_at: Option<Instant>,
+    /// Where on the desktop something was started from.
+    pub origin: Option<(Rect, Instant)>,
+    /// To be done when the menu it was chosen from is out of the way.
+    pub doomed: Vec<(Act, crate::acts::At)>,
     /// Where an app that is carried along the bar was last, and how fast it goes.
     pub sway: (f32, f32),
     bubble: (isize, smooth_core::bubble::Bubble),
@@ -337,6 +342,8 @@ impl App {
             shots: Default::default(),
             frames: HashMap::new(),
             level_at: None,
+            origin: None,
+            doomed: vec![],
             sway: (0.0, 0.0),
             bubble: Default::default(),
             sketch: None,
@@ -681,6 +688,12 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Doom => {
+                for (a, at) in std::mem::take(&mut self.doomed) {
+                    self.dust(at.monitor, at.from);
+                    self.carry_out(a, at);
+                }
+            }
             Tick::Sway => {
                 if let crate::input::Grab::App(id, _) = &self.grab {
                     let id = id.clone();
@@ -2127,19 +2140,21 @@ impl App {
         for w in self.st.wins.iter().filter(|w| !w.minimized && !was.contains_key(&w.hwnd) && !before.iter().any(|o| o.hwnd == w.hwnd)) {
             ways.push((w.hwnd, self.st.owner.get(&w.hwnd).cloned(), Way::Out));
         }
+        let mut origin = if ways.iter().any(|w| matches!(w.2, Way::Out)) { self.origin.take().filter(|o| o.1.elapsed() < Duration::from_secs(8)).map(|o| o.0) } else { None };
         let (motion, col) = (self.motion, self.st.pal.accent);
         for (h, id, way) in ways.into_iter().take(6) {
             let Some((r, _)) = self.frames.get(&h).or(was.get(&h)).copied() else { continue };
             let Some(s) = self.screens.iter_mut().find(|s| r.cx() >= s.m.x as f32 && r.cx() < (s.m.x + s.m.w) as f32 && r.cy() >= s.m.y as f32 && r.cy() < (s.m.y + s.m.h) as f32) else { continue };
             let icon = id.as_ref().and_then(|i| s.icon(i)).map(|q| q.offset(s.m.x as f32, s.m.y as f32));
+            // Opened from a folder or from Start, it comes out of there.
+            let icon = if matches!(way, Way::Out) { origin.take().or(icon) } else { icon };
+            let face = id.as_ref().and_then(|i| self.st.icons.borrow().get(i).cloned().flatten().or_else(|| s.icon_picture(i)));
             let away = !matches!(way, Way::Out);
             match (way, icon) {
-                (Way::In, Some(q)) => s.flow(motion, (r, 10.0), (q, 12.0), col),
-                (Way::Out, Some(q)) => s.flow(motion, (q, 12.0), (r, 10.0), col),
+                (Way::In, Some(q)) => s.flow(motion, (r, 10.0), (q, 12.0), face.as_deref(), col),
+                (Way::Out, Some(q)) => s.flow(motion, (q, 12.0), (r, 10.0), face.as_deref(), col),
                 (Way::Gone, _) => {
-                    s.flow(motion, (r, 10.0), (r.inset(r.w * 0.40, r.h * 0.40), 60.0), col);
-                    let at = s.desktop_point(r.cx() as i32, r.cy() as i32);
-                    s.splash(motion, at, 1.5, col);
+                    s.shatter(motion, r, col);
                 }
                 _ => {}
             }
@@ -2156,15 +2171,15 @@ impl App {
             let Some(old) = self.frames.insert(h, now).filter(|o| o.1 != now.1 && !self.game) else { continue };
             let (x, y) = (now.0.cx(), now.0.cy());
             if let Some(s) = self.screens.iter_mut().find(|s| x >= s.m.x as f32 && x < (s.m.x + s.m.w) as f32 && y >= s.m.y as f32 && y < (s.m.y + s.m.h) as f32) {
-                s.flow(motion, (old.0, 10.0), (now.0, 10.0), col);
+                s.flow(motion, (old.0, 10.0), (now.0, 10.0), None, col);
             }
         }
     }
-    /// Something at this place of a screen is gone for good.
-    pub fn burst(&mut self, monitor: isize, r: smooth_core::Rect) {
-        let (motion, col) = (self.motion, self.st.pal.accent);
-        if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
-            s.splash(motion, (r.cx(), r.cy()), 1.0, col);
+    /// What is on this place of a screen is gone for good and turns into dust. Call it while it is still to be seen.
+    pub fn dust(&mut self, monitor: isize, r: Rect) {
+        let motion = self.motion;
+        if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == monitor).filter(|_| !self.run.hands_off) {
+            s.dust(motion, r);
         }
     }
     /// The volume or the brightness was changed: shown at the pill, but not more often than can be seen.

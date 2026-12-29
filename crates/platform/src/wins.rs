@@ -321,6 +321,35 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+/// What is on the screen there, as opaque BGRA from the top.
+pub fn grab(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::*;
+    if w < 1 || h < 1 {
+        return None;
+    }
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut data = std::ptr::null_mut();
+        let out = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut data, None, 0).ok().and_then(|b| {
+            let was = SelectObject(dc, b.into());
+            let ok = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY | CAPTUREBLT).is_ok();
+            let _ = GdiFlush();
+            let v = (ok && !data.is_null()).then(|| {
+                let mut v = std::slice::from_raw_parts(data as *const u8, w as usize * h as usize * 4).to_vec();
+                v.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                v
+            });
+            SelectObject(dc, was);
+            let _ = DeleteObject(b.into());
+            v
+        });
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        out
+    }
+}
 /// Where a window is seen on the desktop, and whether it is maximised. `None` while it is minimised.
 pub fn frame(h: isize) -> Option<(Rect, bool)> {
     unsafe {

@@ -33,18 +33,43 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        let all = matches!(a, Act::NotesClear | Act::StashClear);
+        let thrown = all || matches!(a, Act::NoteDismiss(_) | Act::StashDelete(_) | Act::TodoDelete(_) | Act::EventDelete(_) | Act::Recycle(_) | Act::FolderUndo(_) | Act::SubjectEnd(_) | Act::Unpin(_));
+        if thrown && self.motion.rich() {
+            let menu = self.shown.menu.clone().filter(|_| at.slot == Slot::Menu);
+            // It is about what the menu was opened on, or what the button belongs to.
+            let (x, y, small) = menu.as_ref().map_or((at.from.cx(), at.from.cy(), at.from), |m| (m.from.x, m.from.y, Rect::default()));
+            let place = self.screen(at.monitor).and_then(|s| match &a {
+                Act::Unpin(id) => s.icon(id).map(|r| smooth_core::rect(r.x / s.scale, r.y / s.scale, r.w / s.scale, r.h / s.scale)),
+                // From the menu of the bar nothing of it is to be seen.
+                _ if matches!(menu.as_ref().map(|m| &m.what), Some(What::Menu(Menu::Bar))) => None,
+                _ if all => s.lot(x, y),
+                Act::FolderUndo(n) => s.desk.as_ref().and_then(|d| d.card(&What::Tile(*n))),
+                _ => s.whole(x, y, small),
+            });
+            if let Some(r) = place {
+                if menu.is_some() {
+                    self.close_menu();
+                    self.doomed.push((a, At { slot: Slot::Pop, from: r, ..at }));
+                    return self.after(Tick::Doom, (self.motion.popover().as_millis() as u64) * 3 / 2 + 30);
+                }
+                self.dust(at.monitor, r);
+            }
+        }
+        self.carry_out(a, at)
+    }
+    pub fn carry_out(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();
         }
-        // What is thrown away bursts where it was.
-        match &a {
-            Act::NoteDismiss(_) | Act::NotesClear | Act::StashDelete(_) | Act::StashClear | Act::TodoDelete(_) | Act::EventDelete(_) | Act::Recycle(_) | Act::FolderUndo(_) | Act::SubjectEnd(_) => self.burst(at.monitor, at.from),
-            Act::Unpin(id) => {
-                let place = self.screen(at.monitor).and_then(|s| s.icon(id).map(|r| smooth_core::rect(r.x / s.scale, r.y / s.scale, r.w / s.scale, r.h / s.scale)));
-                self.burst(at.monitor, place.unwrap_or(at.from));
-            }
-            _ => {}
+        if matches!(a, Act::Launch(_) | Act::App(_) | Act::Url(_)) && at.slot != Slot::Menu {
+            self.origin = self.screen(at.monitor).map(|s| {
+                let (r, k) = (at.from, s.scale);
+                // The picture is in the upper part of what was clicked.
+                let q = r.w.min(r.h).min(56.0);
+                (smooth_core::rect(s.m.x as f32 + (r.cx() - q / 2.0) * k, s.m.y as f32 + (r.y + (r.h - q).min(r.h * 0.15)) * k, q * k, q * k), Instant::now())
+            });
         }
         match a {
             Act::None | Act::Slide(_) => {}

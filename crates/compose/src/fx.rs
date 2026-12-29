@@ -1,9 +1,10 @@
-//! What is there for a moment only: rings, drops, light, and glass that flows from one place to
+//! What is there for a moment only: rings, light, and glass that flows from one place to
 //! another. The compositor runs all of it. Sizes are physical pixels.
-use crate::glass::{ease, span, ui_color};
-use crate::Gfx;
+use crate::glass::{span, ui_color};
+use crate::{Bitmap, Gfx};
 use smooth_shapes::color::Color;
 use smooth_shapes::Rect;
+use std::rc::Rc;
 use std::time::Duration;
 use windows::core::*;
 use windows::UI::Composition::*;
@@ -12,7 +13,6 @@ use windows_numerics::{Vector2, Vector3};
 type Key = (f32, f32);
 type Curve = (f32, f32, f32, f32);
 const SOFT: Curve = (0.16, 1.0, 0.3, 1.0);
-const FALL: Curve = (0.45, 0.0, 0.8, 0.4);
 
 /// Lead one number through these values; every step has the same curve.
 fn run(o: &impl Interface, name: &HSTRING, keys: &[Key], on: Curve, time: Duration, after: Duration) -> Result<()> {
@@ -83,12 +83,14 @@ pub fn ring(gfx: &Gfx, area: (f32, f32), r: Rect, radius: f32, far: f32, line: f
     Ok(b.host)
 }
 
-/// Glass that flows from one place to another: its sides set out first, the rest follows.
-pub fn flow(gfx: &Gfx, area: (f32, f32), from: (Rect, f32), to: (Rect, f32), col: Color, line: f32, time: Duration) -> Result<ContainerVisual> {
+/// Glass that flows from one place to another: its sides set out first, the rest follows. `icon` is what it comes
+/// out of or goes into, and is seen in the middle of it.
+#[allow(clippy::too_many_arguments)]
+pub fn flow(gfx: &Rc<Gfx>, area: (f32, f32), from: (Rect, f32), to: (Rect, f32), icon: Option<&Bitmap>, col: Color, line: f32, time: Duration) -> Result<ContainerVisual> {
     let c = &gfx.compositor;
     let b = blob(gfx, area)?;
     let w = Color::WHITE;
-    b.shape.SetFillBrush(&slope(c, &[(0.0, w.alpha(0.34)), (0.35, col.alpha(0.20)), (1.0, col.alpha(0.34))])?)?;
+    b.shape.SetFillBrush(&slope(c, &[(0.0, w.alpha(0.34)), (0.35, col.alpha(0.42)), (1.0, col.alpha(0.58))])?)?;
     b.shape.SetStrokeBrush(&slope(c, &[(0.0, w.alpha(0.95)), (0.5, w.alpha(0.15)), (1.0, w.alpha(0.70))])?)?;
     b.shape.SetStrokeThickness(line)?;
     let ((a, ra), (z, rz)) = (from, to);
@@ -99,6 +101,20 @@ pub fn flow(gfx: &Gfx, area: (f32, f32), from: (Rect, f32), to: (Rect, f32), col
     let all: [(&HSTRING, f32, f32, Curve); 5] =
         [(h!("x"), a.cx(), z.cx(), fast), (h!("y"), a.cy(), z.cy(), there), (h!("w"), a.w, z.w, wide), (h!("h"), a.h, z.h, tall), (h!("r"), ra, rz, slow)];
     all.into_iter().try_for_each(|(n, a, z, e)| run(&b.props, n, &[(0.0, a), (1.0, z)], e, time, Duration::ZERO))?;
+    if let Some(i) = icon {
+        let l = gfx.layer()?;
+        // Sharp until it is large, and then it is on its way out.
+        l.paint(128.0, 128.0, 1.0, |p| p.image(i, p.area(), 0.0, 1.0))?;
+        l.stretch()?;
+        for (n, e) in [(h!("Offset"), h!("Vector3(p.x - Min(p.w, p.h) * 0.31, p.y - Min(p.w, p.h) * 0.31, 0)")), (h!("Size"), h!("Vector2(Min(p.w, p.h) * 0.62, Min(p.w, p.h) * 0.62)"))] {
+            let x = c.CreateExpressionAnimationWithExpression(e)?;
+            x.SetReferenceParameter(h!("p"), &b.props)?;
+            l.visual.StartAnimation(n, &x)?;
+        }
+        let seen: &[Key] = if shrinks { &[(0.0, 0.0), (0.35, 0.0), (0.75, 1.0), (1.0, 1.0)] } else { &[(0.0, 1.0), (0.25, 0.9), (0.6, 0.0), (1.0, 0.0)] };
+        run(&l.visual, h!("Opacity"), seen, (0.3, 0.3, 0.7, 0.7), time, Duration::ZERO)?;
+        b.host.Children()?.InsertAtTop(&l.visual)?;
+    }
     let light: &[Key] = if shrinks { &[(0.0, 0.0), (0.12, 0.8), (0.8, 1.0), (1.0, 0.0)] } else { &[(0.0, 0.0), (0.1, 1.0), (0.55, 0.7), (1.0, 0.0)] };
     run(&b.host, h!("Opacity"), light, (0.3, 0.3, 0.7, 0.7), time, Duration::ZERO)?;
     Ok(b.host)
@@ -110,39 +126,21 @@ fn round(c: &Compositor, stops: &[(f32, Color)]) -> Result<CompositionRadialGrad
     Ok(b)
 }
 
-/// Where drop `i` of `n` goes: to all sides, some further than others. Up is more likely than down.
-pub fn throw(i: usize, n: usize, far: f32) -> (f32, f32) {
-    let turn = (i as f32 + 0.5) / n.max(1) as f32 * std::f32::consts::TAU;
-    let k = far * (0.55 + 0.45 * ((i * 7 + 3) % 5) as f32 / 4.0);
-    (turn.cos() * k, turn.sin() * k * 0.85 - far * 0.22)
-}
-/// Something bursts into drops, which fly off, fall and dry up.
-pub fn drops(gfx: &Gfx, at: (f32, f32), far: f32, size: f32, n: usize, col: Color, time: Duration) -> Result<ContainerVisual> {
+/// All that is behind our window, out of focus and a little darker, except for one place.
+pub fn veil(gfx: &Gfx, (w, h): (f32, f32), hole: Option<Rect>, dim: f32) -> Result<ContainerVisual> {
     let c = &gfx.compositor;
     let host = c.CreateContainerVisual()?;
-    host.SetOffset(Vector3 { X: at.0, Y: at.1, Z: 0.0 })?;
-    let w = Color::WHITE;
-    // Lit from the upper left, with a rim.
-    let brush = round(c, &[(0.0, w.alpha(0.95)), (0.30, col.alpha(0.70)), (0.78, col.alpha(0.55)), (0.90, w.alpha(0.75)), (0.97, w.alpha(0.0)), (1.0, w.alpha(0.0))])?;
-    brush.SetGradientOriginOffset(Vector2 { X: -0.18, Y: -0.2 })?;
-    for i in 0..n {
-        let s = size * (0.45 + 0.55 * ((i * 5 + 2) % 7) as f32 / 6.0);
-        let v = c.CreateSpriteVisual()?;
-        v.SetSize(Vector2 { X: s, Y: s })?;
-        v.SetCenterPoint(Vector3 { X: s / 2.0, Y: s / 2.0, Z: 0.0 })?;
-        v.SetBrush(&brush)?;
-        host.Children()?.InsertAtTop(&v)?;
-        let (x, y) = throw(i, n, far);
-        run(&v, h!("Offset.X"), &[(0.0, -s / 2.0), (1.0, x - s / 2.0)], SOFT, time, Duration::ZERO)?;
-        // Up to its height softly, then down faster and faster.
-        let a = c.CreateScalarKeyFrameAnimation()?;
-        a.InsertKeyFrame(0.0, -s / 2.0)?;
-        a.InsertKeyFrameWithEasingFunction(0.45, y - s / 2.0, &ease(c)?)?;
-        a.InsertKeyFrameWithEasingFunction(1.0, y + far * 0.55 - s / 2.0, &c.CreateCubicBezierEasingFunction(Vector2 { X: FALL.0, Y: FALL.1 }, Vector2 { X: FALL.2, Y: FALL.3 })?)?;
-        a.SetDuration(span(time))?;
-        v.StartAnimation(h!("Offset.Y"), &a)?;
-        for n in [h!("Scale.X"), h!("Scale.Y")] {
-            run(&v, n, &[(0.0, 0.3), (0.2, 1.0), (0.6, 0.9), (1.0, 0.0)], (0.3, 0.3, 0.7, 0.7), time, Duration::ZERO)?;
+    let (blur, shade) = (c.CreateHostBackdropBrush()?, c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(dim)))?);
+    let q = hole.unwrap_or_default();
+    let (l, t, r, b) = (q.x.clamp(0.0, w), q.y.clamp(0.0, h), q.right().clamp(0.0, w), q.bottom().clamp(0.0, h));
+    let all = if hole.is_some() { vec![(0.0, 0.0, w, t), (0.0, t, l, b - t), (r, t, w - r, b - t), (0.0, b, w, h - b)] } else { vec![(0.0, 0.0, w, h)] };
+    for (x, y, w, h) in all.into_iter().filter(|a| a.2 > 0.5 && a.3 > 0.5) {
+        for brush in [blur.cast::<CompositionBrush>()?, shade.cast()?] {
+            let v = c.CreateSpriteVisual()?;
+            v.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
+            v.SetSize(Vector2 { X: w, Y: h })?;
+            v.SetBrush(&brush)?;
+            host.Children()?.InsertAtTop(&v)?;
         }
     }
     Ok(host)
@@ -159,14 +157,4 @@ pub fn glow(gfx: &Gfx, at: (f32, f32), reach: (f32, f32), col: Color, k: f32, ti
     host.Children()?.InsertAtTop(&v)?;
     run(&host, h!("Opacity"), &[(0.0, 0.0), (0.2, k), (0.45, k), (1.0, 0.0)], (0.3, 0.3, 0.7, 0.7), time, Duration::ZERO)?;
     Ok(host)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn drops_go_to_all_sides() {
-        let v: Vec<_> = (0..12).map(|i| super::throw(i, 12, 50.0)).collect();
-        assert!(v.iter().any(|p| p.0 > 20.0) && v.iter().any(|p| p.0 < -20.0) && v.iter().any(|p| p.1 < -20.0));
-        assert!(v.iter().all(|p| p.0.hypot(p.1) < 65.0));
-    }
 }

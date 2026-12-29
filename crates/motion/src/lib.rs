@@ -255,12 +255,13 @@ impl Motion {
     pub fn flow(&self) -> Duration {
         self.time(400.0)
     }
-    /// A ring on the way out, and drops until they are dry.
+    /// A ring on the way out,.
     pub fn ripple(&self) -> Duration {
         self.time(560.0)
     }
-    pub fn splash(&self) -> Duration {
-        self.time(700.0)
+    /// Something turns into dust.
+    pub fn dust(&self) -> Duration {
+        self.time(1250.0)
     }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {

@@ -251,6 +251,8 @@ pub struct Look {
     pub lively: bool,
     /// Glass that looks thick and wet.
     pub liquid: bool,
+    /// What is behind a menu or an open folder is out of focus.
+    pub veil: bool,
     pub marquee: bool,
     pub album_colour: bool,
     /// The edge of the glass in the accent colour.
@@ -441,7 +443,8 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             lively: true,
-            liquid: true,
+            liquid: false,
+            veil: true,
             marquee: true,
             album_colour: true,
             rim: false,

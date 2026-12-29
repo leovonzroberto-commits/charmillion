@@ -14,6 +14,7 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+mod puff;
 mod render;
 mod search;
 mod snip;

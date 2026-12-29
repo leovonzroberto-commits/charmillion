@@ -45,6 +45,7 @@ pub struct Desk {
     cards: Vec<Surface>,
     /// Taken away, but still to be seen.
     leaving: Vec<Surface>,
+    puffs: Vec<crate::puff::Puff>,
     /// How many things each folder had when it was drawn last.
     held: Vec<usize>,
     region: Vec<(i32, i32, i32, i32, i32)>,
@@ -144,7 +145,7 @@ impl Desk {
             let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
             let root = c.CreateContainerVisual()?;
             target.SetRoot(&root)?;
-            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], leaving: vec![], held: vec![], region: vec![], hot: None, down: None, front: false })
+            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], leaving: vec![], puffs: vec![], held: vec![], region: vec![], hot: None, down: None, front: false })
         };
         let d = inside().inspect_err(|_| {
             win::destroy(input);
@@ -169,7 +170,13 @@ impl Desk {
                 continue;
             }
             let s = self.cards.remove(k);
-            if rich {
+            let r = px(s.rect, cx.scale);
+            let gone = if rich && matches!(s.what, What::Desk(_)) && !crate::snip::busy() { smooth_platform::wins::grab(self.m.x + r.x as i32, self.m.y + r.y as i32, r.w as i32, r.h as i32) } else { None };
+            if let Some(p) = gone {
+                // A widget that is taken off turns into dust.
+                self.puffs.push(crate::puff::Puff::new(cx.gfx, &self.root, r, p, 1, cx.scale, cx.motion.dust())?);
+                root.Remove(&s.glass.root)?;
+            } else if rich {
                 s.glass.pop_out(cx.motion.popover())?;
                 self.leaving.push(s);
             } else {
@@ -247,6 +254,14 @@ impl Desk {
     pub fn covers(&self, x: f32, y: f32) -> bool {
         self.hit(x, y).is_some()
     }
+    /// The card at a point, and all that can be clicked there.
+    pub fn around(&self, x: f32, y: f32) -> Option<(Rect, Vec<Rect>)> {
+        let (s, _) = self.hit(x, y)?;
+        Some((s.rect, s.page.around(x - s.rect.x, y - s.rect.y).into_iter().map(|r| r.offset(s.rect.x, s.rect.y)).collect()))
+    }
+    pub fn card(&self, w: &What) -> Option<Rect> {
+        self.cards.iter().find(|c| c.what == *w).map(|c| c.rect)
+    }
     /// The folder under a point.
     pub fn folder_at(&self, x: f32, y: f32) -> Option<usize> {
         match self.hit(x, y)?.0.what {
@@ -315,7 +330,13 @@ impl Desk {
             });
         }
         let gone = self.leaving.iter_mut().filter_map(|c| c.tick(now)).min();
-        self.cards.iter_mut().filter_map(|c| c.tick(now)).chain(gone).min()
+        let mut soon = None;
+        self.puffs.retain_mut(|p| {
+            let t = p.tick(now);
+            soon = soon.max(t);
+            t.is_some()
+        });
+        self.cards.iter_mut().filter_map(|c| c.tick(now)).chain(gone).chain(soon).min()
     }
     pub fn vanish(&self, on: bool) {
         win::visible(self.show, !on);

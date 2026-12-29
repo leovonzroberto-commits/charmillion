@@ -539,6 +539,16 @@ impl Glass {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// Go back into where it came from, and be gone when it is there.
+    pub fn sink(&self, to: Shape, on: Option<Spring>, time: Duration) -> Result<()> {
+        if on.is_none() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        self.move_to(to, on)?;
+        fade(&self.root, None, 0.0, time.mul_f32(0.45), time.mul_f32(0.5))
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()

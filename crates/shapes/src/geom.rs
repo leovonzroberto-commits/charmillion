@@ -35,6 +35,11 @@ impl Rect {
     pub fn offset(&self, dx: f32, dy: f32) -> Rect {
         rect(self.x + dx, self.y + dy, self.w, self.h)
     }
+    /// The part of it that is in `o`.
+    pub fn clip(&self, o: Rect) -> Rect {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        rect(x, y, (self.right().min(o.right()) - x).max(0.0), (self.bottom().min(o.bottom()) - y).max(0.0))
+    }
     pub fn scale(&self, k: f32) -> Rect {
         rect(self.x * k, self.y * k, self.w * k, self.h * k)
     }

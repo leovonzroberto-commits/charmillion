@@ -178,6 +178,12 @@ pub struct Overlay {
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
     fading_drags: Vec<(ContainerVisual, Instant)>,
+    /// What is being blown away.
+    puffs: Vec<crate::puff::Puff>,
+    /// Everything behind us out of focus, and which place is not.
+    veils: ContainerVisual,
+    veil: Option<(ContainerVisual, Option<Rect>)>,
+    lifted: Vec<(ContainerVisual, Instant)>,
     /// Only one screenshot can own the pill. Fading clipboard drags are independent.
     shot_flight: Option<ContainerVisual>,
     /// What is being dragged out of the stash.
@@ -218,6 +224,8 @@ impl Overlay {
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         let horizon = Horizon::new(gfx, (m.w as f32, m.h as f32), scale)?;
         horizon.style(&st.pal, st.cfg.bar.edge == Edge::Bottom)?;
+        let veils = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&veils)?;
         root.Children()?.InsertAtTop(&horizon.visual)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
@@ -255,6 +263,10 @@ impl Overlay {
             target: None,
             leaving: vec![],
             fading_drags: vec![],
+            puffs: vec![],
+            veils,
+            veil: None,
+            lifted: vec![],
             shot_flight: None,
             held: None,
             region: vec![],
@@ -589,6 +601,15 @@ impl Overlay {
         let middle = self.ctx.h / 2.0;
         let foot = |p: &Option<Panel>| if p.as_ref().is_none_or(|p| p.from.cy() > middle) { (0.5, 1.0) } else { (0.5, 0.0) };
         let (pop_foot, tip_foot) = (foot(&panel), foot(&tip));
+        // A folder comes out of its place on the desktop and goes back there.
+        let (desk, k) = (&self.desk, self.scale);
+        let home = |w: &What, r: Rect| match w {
+            What::Folder(n) if motion.rich() => {
+                let t = desk.as_ref()?.card(&What::Tile(*n))?;
+                Some((smooth_compose::Shape { rect: px(t, k), radius: 24.0 * k }, (t.w / r.w.max(1.0)).max(t.h / r.h.max(1.0))))
+            }
+            _ => None,
+        };
         let slots = [(&mut self.pop, floating(&panel, false), pop_foot), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -611,7 +632,13 @@ impl Overlay {
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     let at = (at.0 * self.scale, at.1 * self.scale);
                     // What is only there for a moment comes without ado.
-                    if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
+                    if let Some((small, part)) = home(&p.what, r) {
+                        let full = s.glass.target();
+                        s.glass.move_to(small, None)?;
+                        s.glass.show()?;
+                        s.glass.move_to(full, motion.panel())?;
+                        s.page.unfold(&cx, part)?;
+                    } else if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
                         s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
                     } else {
                         s.glass.pop_in(at, time)?;
@@ -620,13 +647,20 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    if let Some((small, part)) = home(&s.what, s.rect) {
+                        s.page.fold(&cx, part)?;
+                        s.glass.sink(small, motion.retreat(), motion.popover() * 2)?;
+                    } else {
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
             }
         }
         self.rest(st, motion, dirty);
+        // Without it everything still works.
+        let _ = self.blur(st, motion, shown);
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -635,6 +669,30 @@ impl Overlay {
         Ok(())
     }
 
+    /// Put what is behind out of focus while a menu or a folder is open.
+    fn blur(&mut self, st: &State, motion: Motion, shown: &Shown) -> Result<()> {
+        let menu = shown.menu.as_ref().filter(|p| p.monitor == self.m.id && matches!(p.what, What::Menu(_)));
+        let folder = matches!(self.sheet.as_ref().map(|s| &s.what), Some(What::Folder(_)));
+        let on = st.cfg.look.veil && matches!(self.style.backdrop, Backdrop::Live) && (menu.is_some() || folder);
+        // What the menu is about stays as it is.
+        let about = menu.filter(|_| self.sheet.is_none()).and_then(|p| self.desk.as_ref()?.around(p.from.x, p.from.y)).map(|a| px(a.0, self.scale));
+        let hole = about.or(self.veil.as_ref().filter(|_| on && !folder && menu.is_none()).and_then(|v| v.1));
+        if self.veil.as_ref().is_some_and(|v| on && v.1 == hole) || self.veil.is_none() && !on {
+            return Ok(());
+        }
+        let time = motion.popover() + motion.popover() / 2;
+        if let Some((old, _)) = self.veil.take() {
+            smooth_compose::glass::fade(&old, None, 0.0, time, Duration::ZERO)?;
+            self.lifted.push((old, Instant::now() + time));
+        }
+        if on {
+            let v = smooth_compose::fx::veil(&self.gfx, self.area_px(), hole, if st.pal.dark { 0.20 } else { 0.08 })?;
+            self.veils.Children()?.InsertAtTop(&v)?;
+            smooth_compose::glass::fade(&v, Some(0.0), 1.0, time, Duration::ZERO)?;
+            self.veil = Some((v, hole));
+        }
+        Ok(())
+    }
     /// The picture of a carried window, if any of it is on this screen.
     fn card(&self, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
@@ -1099,6 +1157,13 @@ impl Overlay {
         let r = s.page.out.sprites.iter().find(|x| x.key == id)?.r;
         Some(px(r.offset(s.rect.x, s.rect.y), self.scale))
     }
+    pub fn icon_picture(&self, id: &str) -> Option<Rc<Bitmap>> {
+        let s = self.surface(Slot::Bar(Island::Apps))?;
+        s.page.out.sprites.iter().find(|x| x.key == id).and_then(|x| match &x.draw {
+            crate::ui::Drawn::Icon(b, _) => Some(b.clone()),
+            _ => None,
+        })
+    }
     /// A wave leaves this place, given in units of the interface.
     pub fn ripple(&mut self, motion: Motion, r: Rect, radius: f32, far: f32, col: smooth_core::color::Color) {
         if !motion.rich() {
@@ -1111,24 +1176,53 @@ impl Overlay {
             self.brief(v, time + after);
         }
     }
-    /// It bursts into drops there.
-    pub fn splash(&mut self, motion: Motion, at: (f32, f32), size: f32, col: smooth_core::color::Color) {
-        if !motion.rich() {
+    /// What is on the screen there turns into dust. Units of the interface.
+    pub fn dust(&mut self, motion: Motion, r: Rect) {
+        let r = px(r, self.scale).clip(rect(0.0, 0.0, self.m.w as f32, self.m.h as f32));
+        if !motion.rich() || r.w < 4.0 || r.h < 4.0 || self.puffs.len() > 5 || crate::snip::busy() {
             return;
         }
-        let (k, time) = (self.scale, motion.splash());
-        let at = (at.0 * k, at.1 * k);
-        self.brief(smooth_compose::fx::drops(&self.gfx, at, 58.0 * size * k, 15.0 * size * k, 13, col, time), time);
-        self.brief(smooth_compose::fx::glow(&self.gfx, at, (70.0 * size * k, 70.0 * size * k), col.alpha(0.5), 1.0, time.mul_f32(0.6)), time.mul_f32(0.6));
+        let Some(p) = smooth_platform::wins::grab(self.m.x + r.x as i32, self.m.y + r.y as i32, r.w as i32, r.h as i32) else { return };
+        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, p, 1, self.scale, motion.dust()));
+    }
+    /// A window was here, in pixels of the desktop: a pane of glass in its place falls to dust.
+    pub fn shatter(&mut self, motion: Motion, r: Rect, col: smooth_core::color::Color) {
+        const STEP: usize = 3;
+        let r = r.offset(-self.m.x as f32, -self.m.y as f32).clip(rect(0.0, 0.0, self.m.w as f32, self.m.h as f32));
+        if !motion.rich() || r.w < 40.0 || r.h < 40.0 || self.puffs.len() > 2 || self.side == Side::Gone {
+            return;
+        }
+        let p = crate::puff::pane(r.w as usize / STEP, r.h as usize / STEP, col);
+        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, p, STEP, self.scale, motion.dust().mul_f32(0.72)));
+    }
+    /// What the user means at a point: the row, the tile or the message that is there, not the small button on it.
+    pub fn whole(&self, x: f32, y: f32, small: Rect) -> Option<Rect> {
+        let pick = |all: Vec<Rect>| all.into_iter().filter(|r| r.w * r.h > (small.w * small.h * 1.6).max(700.0) && (small.h < 1.0 || r.h < 300.0 && r.w < 900.0)).min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
+        for s in [&self.sheet, &self.pop].into_iter().flatten().chain(self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1)).filter(|s| s.rect.contains(x, y)) {
+            let all = s.page.around(x - s.rect.x, y - s.rect.y).into_iter().map(|r| r.offset(s.rect.x, s.rect.y)).collect();
+            let line = rect(s.rect.x + 12.0, small.y - 6.0, s.rect.w - 24.0, small.h + 12.0);
+            let found = pick(all);
+            // From a menu it is known exactly, or not at all.
+            return if small.h < 1.0 { found } else { Some(found.unwrap_or(if s.rect.h < 120.0 { s.rect } else { line })) };
+        }
+        let (card, all) = self.desk.as_ref()?.around(x, y)?;
+        Some(pick(all).unwrap_or(card))
+    }
+    /// The list that is open there, or the card.
+    pub fn lot(&self, x: f32, y: f32) -> Option<Rect> {
+        for s in [&self.sheet, &self.pop].into_iter().flatten().chain(self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1)).filter(|s| s.rect.contains(x, y)) {
+            return Some(s.page.list().map_or(s.rect, |r| r.offset(s.rect.x, s.rect.y)));
+        }
+        self.desk.as_ref()?.around(x, y).map(|a| a.0)
     }
     /// Glass flows from one place to another, both in pixels of the desktop.
-    pub fn flow(&mut self, motion: Motion, from: (Rect, f32), to: (Rect, f32), col: smooth_core::color::Color) {
+    pub fn flow(&mut self, motion: Motion, from: (Rect, f32), to: (Rect, f32), icon: Option<&Bitmap>, col: smooth_core::color::Color) {
         if !motion.rich() || self.side == Side::Gone {
             return;
         }
         let here = |(r, q): (Rect, f32)| (r.offset(-self.m.x as f32, -self.m.y as f32), q * self.scale);
         let (time, line) = (motion.flow(), 1.6 * self.scale);
-        self.brief(smooth_compose::fx::flow(&self.gfx, self.area_px(), here(from), here(to), col, line, time), time);
+        self.brief(smooth_compose::fx::flow(&self.gfx, self.area_px(), here(from), here(to), icon, col, line, time), time);
     }
     /// The volume as waves that leave the pill, the brightness as light around it. `v` from 0 to 1.
     pub fn level(&mut self, motion: Motion, v: f32, light: bool, col: smooth_core::color::Color) {
@@ -1226,6 +1320,19 @@ impl Overlay {
             now < *t
         });
         soon(self.fading_drags.iter().map(|f| f.1).min());
+        let veils = &self.veils;
+        self.lifted.retain(|(v, t)| {
+            if now >= *t {
+                let _ = veils.Children().and_then(|c| c.Remove(v));
+            }
+            now < *t
+        });
+        soon(self.lifted.iter().map(|f| f.1).min());
+        self.puffs.retain_mut(|p| {
+            let t = p.tick(now);
+            soon(t);
+            t.is_some()
+        });
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             win::visible(self.show, false);

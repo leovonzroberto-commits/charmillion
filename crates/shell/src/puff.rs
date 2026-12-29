@@ -1,0 +1,79 @@
+//! Dust on the screen: what was thrown away, as it was on the screen a moment before.
+use smooth_compose::{Gfx, Layer};
+use smooth_core::dust::Dust;
+use smooth_core::Rect;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::UI::Composition::*;
+use windows_numerics::{Vector2, Vector3};
+
+pub struct Puff {
+    host: ContainerVisual,
+    layer: Layer,
+    dust: Dust,
+    /// Pixels of the screen to one of the picture.
+    step: usize,
+    began: Instant,
+    time: Duration,
+    out: Vec<u8>,
+}
+/// How soon the next picture of it is wanted.
+const NEXT: Duration = Duration::from_millis(12);
+
+impl Puff {
+    /// `r`: where the picture was, in pixels of the host. `px`: premultiplied BGRA of `r` divided by `step`.
+    pub fn new(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration) -> Result<Puff> {
+        let (w, h) = ((r.w as usize / step).max(1), (r.h as usize / step).max(1));
+        let cell = if step > 1 { 1 } else { (1.6 * k).round().max(1.0) as usize };
+        // What is wide goes from its right side, what is tall from below on the left.
+        let from = if r.w > r.h * 1.6 { (1.0, 1.0) } else { (0.0, 1.0) };
+        let dust = Dust::new(w, h, px, cell, k / step as f32, from, (r.x + r.y * 3.0) as u32);
+        let layer = gfx.layer()?;
+        let pad = (dust.pad() * step) as f32;
+        layer.visual.SetOffset(Vector3 { X: r.x.round() - pad, Y: r.y.round() - pad, Z: 0.0 })?;
+        let mut p = Puff { host: host.clone(), layer, dust, step, began: Instant::now(), time, out: vec![] };
+        // There at once, so that nobody sees it missing.
+        p.paint(0.0)?;
+        p.host.Children()?.InsertAtTop(&p.layer.visual)?;
+        Ok(p)
+    }
+    fn paint(&mut self, t: f32) -> Result<()> {
+        self.dust.frame(t, &mut self.out);
+        let ((w, h), s) = (self.dust.size(), self.step as f32);
+        let out = &self.out;
+        self.layer.paint(w as f32, h as f32, 1.0, |p| p.raw(w as u32, h as u32, out))?;
+        if self.step > 1 {
+            self.layer.stretch()?;
+            self.layer.visual.SetSize(Vector2 { X: w as f32 * s, Y: h as f32 * s })?;
+        }
+        Ok(())
+    }
+    /// The next picture; `None` when there is nothing left of it.
+    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let t = now.saturating_duration_since(self.began).as_secs_f32() / self.time.as_secs_f32().max(0.01);
+        (t < 1.0 && self.paint(t).is_ok()).then(|| now + NEXT)
+    }
+}
+impl Drop for Puff {
+    fn drop(&mut self) {
+        let _ = self.host.Children().and_then(|c| c.Remove(&self.layer.visual));
+    }
+}
+
+/// The glass a window leaves behind, a third as large as it was.
+pub fn pane(w: usize, h: usize, col: smooth_core::color::Color) -> Vec<u8> {
+    let mut v = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            // Lighter at the top left, and where its title was.
+            let light = 0.35 + 0.45 * (1.0 - (x as f32 / w as f32 + y as f32 / h as f32) / 2.0) + if y < 11 { 0.15 } else { 0.0 };
+            let a = 0.42;
+            for c in [col.b, col.g, col.r] {
+                v.push(((c + (1.0 - c) * light) * a * 255.0) as u8);
+            }
+            v.push((a * 255.0) as u8);
+        }
+    }
+    v
+}
