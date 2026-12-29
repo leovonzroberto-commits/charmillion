@@ -294,6 +294,14 @@ pub enum Control {
     Interruptores,
     Letras,
     Relogio,
+    Holograma,
+    Teclado,
+    Radio,
+    Metro,
+    Paisagem,
+    Controle,
+    RaioX,
+    Bilhetes,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

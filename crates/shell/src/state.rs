@@ -320,6 +320,8 @@ pub enum Act {
     Night,
     Airplane(bool),
     Saver(bool),
+    /// The volume by so many hundredths.
+    Louder(i32),
     /// Copy the words in a part of the screen; film one, or stop filming.
     Words,
     Film,

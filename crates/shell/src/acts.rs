@@ -700,6 +700,7 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
+            Act::Louder(by) => self.volume(by),
             Act::Night => {
                 self.st.night = power::night_switch();
                 self.dirty |= topic::POWER;
