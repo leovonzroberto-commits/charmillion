@@ -168,7 +168,7 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                self.bring(h);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
@@ -362,7 +362,7 @@ impl App {
                 Some(n) => self.enter(n, Some(h)),
                 None => {
                     self.close(false);
-                    wins::activate(h);
+                    self.bring(h);
                 }
             },
             Act::SubjectNew(h) => {
@@ -898,7 +898,7 @@ impl App {
         if let Some(to) = to {
             let from = smooth_core::rect(from.x.trunc(), from.y.trunc(), from.w.trunc(), from.h.trunc());
             let px = if dusty { wins::grab(from.x as i32, from.y as i32, from.w as i32, from.h as i32) } else { None };
-            if px.is_none() || !s.pour(motion, from, px, to, col, false) {
+            if px.is_none() || !s.pour(motion, from, px, to, col) {
                 s.flow(motion, (from, 28.0), (to, 14.0), None, col);
             }
         }
@@ -1245,12 +1245,12 @@ impl App {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.bring(*w.last().unwrap());
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.bring(first);
             }
         }
     }
@@ -1263,7 +1263,7 @@ impl App {
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        self.bring(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

@@ -83,7 +83,7 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 /// Would the taskbar show it?
-fn on_taskbar(h: HWND) -> bool {
+pub fn on_taskbar(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return false;
@@ -352,6 +352,36 @@ pub fn grab(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
         let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
         out
+    }
+}
+/// The same without one of our own windows, which stays where it is on the screen.
+pub fn grab_behind(own: isize, x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let ours = SetWindowDisplayAffinity(hwnd(own), WDA_EXCLUDEFROMCAPTURE).is_ok();
+        if ours {
+            // Counts from the next picture on.
+            let _ = DwmFlush();
+            let _ = DwmFlush();
+        }
+        let v = grab(x, y, w, h);
+        if ours {
+            let _ = SetWindowDisplayAffinity(hwnd(own), WDA_NONE);
+        }
+        v
+    }
+}
+/// Whether windows fly to and from the bar when they are minimised, for everybody and until told otherwise. Returns what it was.
+pub fn flying(on: bool) -> bool {
+    unsafe {
+        let n = size_of::<ANIMATIONINFO>() as u32;
+        let mut a = ANIMATIONINFO { cbSize: n, iMinAnimate: 0 };
+        let _ = SystemParametersInfoW(SPI_GETANIMATION, n, Some(&mut a as *mut _ as _), Default::default());
+        let was = a.iMinAnimate != 0;
+        if was != on {
+            a.iMinAnimate = on as i32;
+            let _ = SystemParametersInfoW(SPI_SETANIMATION, n, Some(&mut a as *mut _ as _), Default::default());
+        }
+        was
     }
 }
 /// Where a window is seen on the desktop, and whether it is maximised. `None` while it is minimised.

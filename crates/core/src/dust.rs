@@ -24,8 +24,6 @@ pub struct Dust {
     /// Everything runs to this place, seen from the picture, instead of blowing away.
     to: Option<(f32, f32)>,
     src: Vec<u8>,
-    /// Only what flies is shown: the rest is there already, for real.
-    pub loose: bool,
     grains: Vec<Grain>,
 }
 
@@ -79,7 +77,7 @@ impl Dust {
                 });
             }
         }
-        Dust { w, h, cell, pad, src, to: None, loose: false, grains }
+        Dust { w, h, cell, pad, src, to: None, grains }
     }
     /// The same, but all of it runs to one place: `to`, seen from the picture.
     pub fn pour(w: usize, h: usize, src: Vec<u8>, cell: usize, k: f32, to: (f32, f32), seed: u32) -> Dust {
@@ -118,9 +116,6 @@ impl Dust {
         out.resize(w * h * 4, 0);
         for g in &self.grains {
             let (x, y) = (g.x as usize, g.y as usize);
-            if t < g.start && self.loose {
-                continue;
-            }
             if t < g.start {
                 // Still part of the picture, with all its detail.
                 let n = self.cell.min(self.w - x) * 4;

@@ -20,6 +20,8 @@ pub struct Puff {
     /// It comes together instead.
     back: bool,
 }
+/// When what comes together is complete, as a part of the time.
+pub const WHOLE: f32 = 0.86;
 /// How soon the next picture of it is wanted.
 const NEXT: Duration = Duration::from_millis(12);
 
@@ -36,13 +38,12 @@ impl Puff {
         let dust = |k| Dust::new(w, h, px, cell, k, (1.0, 0.0), (r.x + r.y * 3.0) as u32);
         Puff::with(gfx, host, r, dust(k / step as f32), step, time)
     }
-    /// It runs to `to`, in pixels of the host; `back`: it comes from there, over what is to be seen already.
+    /// It runs to `to`, in pixels of the host; `back`: it comes from there.
     #[allow(clippy::too_many_arguments)]
     pub fn pour(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration, to: (f32, f32), back: bool) -> Result<Puff> {
         let (w, h, s) = ((r.w as usize / step).max(1), (r.h as usize / step).max(1), step as f32);
         let cell = if w * h > 700_000 { 3 } else if step > 2 { 1 } else { 2 };
-        let mut dust = Dust::pour(w, h, px, cell, k / s, ((to.0 - r.x) / s, (to.1 - r.y) / s), (r.x + r.y * 3.0) as u32);
-        dust.loose = back;
+        let dust = Dust::pour(w, h, px, cell, k / s, ((to.0 - r.x) / s, (to.1 - r.y) / s), (r.x + r.y * 3.0) as u32);
         let mut p = Puff::with(gfx, host, r, dust, step, time)?;
         p.back = back;
         Ok(p)
@@ -59,10 +60,10 @@ impl Puff {
         Ok(p)
     }
     #[allow(clippy::too_many_arguments)]
-    /// Dust from all around becomes the picture. `loose`: what it is a picture of is to be seen already.
-    pub fn gather(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration, loose: bool) -> Result<Puff> {
+    /// Dust from all around becomes the picture.
+    pub fn gather(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration) -> Result<Puff> {
         let mut p = Puff::new(gfx, host, r, px, step, k, time)?;
-        (p.back, p.dust.loose) = (true, loose);
+        p.back = true;
         p.paint(1.0)?;
         Ok(p)
     }
@@ -82,8 +83,8 @@ impl Puff {
         let t = now.saturating_duration_since(self.began).as_secs_f32() / self.time.as_secs_f32().max(0.01);
         if self.back {
             // Quick at first, then every grain finds its place. At last only the real thing is left.
-            let _ = self.layer.visual.SetOpacity(if self.dust.loose { 1.0 } else { ((1.0 - t) / 0.16).clamp(0.0, 1.0) });
-            return (t < 1.0 && self.paint((1.0 - t).powf(1.35) * 0.92).is_ok()).then(|| now + NEXT);
+            let _ = self.layer.visual.SetOpacity(((1.0 - t) / (1.0 - WHOLE)).clamp(0.0, 1.0));
+            return (t < 1.0 && self.paint((1.0 - t / WHOLE).max(0.0).powf(1.35) * 0.92).is_ok()).then(|| now + NEXT);
         }
         (t < 1.0 && self.paint(t).is_ok()).then(|| now + NEXT)
     }

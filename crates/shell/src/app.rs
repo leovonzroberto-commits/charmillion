@@ -69,8 +69,9 @@ pub enum Tick {
     Doom,
     /// Offer to go on where one was.
     Resume,
-    /// New windows are to be seen by now.
-    Gather,
+    /// Behind its cover a window may come now; after that they fly again as they did.
+    Bring,
+    Calm,
     Apps,
     Files,
     Towns,
@@ -239,7 +240,15 @@ pub struct App {
     /// The hour the downloads were looked at last, and the day.
     pub swept_at: (i64, i64),
     /// Windows that have just appeared.
-    fresh: Vec<(isize, Option<Rect>)>,
+    /// Windows that came together, or do right now.
+    landed: Vec<(isize, Instant)>,
+    /// To be brought to the front in a moment, and which one was last.
+    bringing: Vec<isize>,
+    brought: isize,
+    /// What minimised windows looked like, half as large.
+    faces: HashMap<isize, (Rect, Vec<u8>)>,
+    /// Windows let them fly before.
+    flew: bool,
     /// The window whose picture fell to dust last.
     pub parted: Option<(isize, Instant)>,
     /// Where on the desktop something was started from.
@@ -358,7 +367,11 @@ impl App {
             seats: vec![],
             noted: vec![],
             swept_at: (0, 0),
-            fresh: vec![],
+            landed: vec![],
+            bringing: vec![],
+            brought: 0,
+            faces: HashMap::new(),
+            flew: false,
             parted: None,
             origin: None,
             doomed: vec![],
@@ -387,6 +400,7 @@ impl App {
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         smooth_platform::parting::watch(a.link.post(Msg::Parted));
+        smooth_platform::arrive::watch(a.link.post(Msg::Arrive));
         smooth_platform::corners::watch(a.link.post(Msg::Corner));
         a.wake_moments();
         a.mind_front();
@@ -721,7 +735,22 @@ impl App {
                 }
             }
             Tick::Resume => self.offer_moment(),
-            Tick::Gather => self.gather(),
+            Tick::Bring => {
+                if !self.bringing.is_empty() {
+                    self.flew |= wins::flying(false);
+                }
+                for h in std::mem::take(&mut self.bringing) {
+                    self.brought = h;
+                    wins::activate(h);
+                }
+                self.cancel(Tick::Calm);
+                self.later(Tick::Calm, 450);
+            }
+            Tick::Calm => {
+                if std::mem::take(&mut self.flew) {
+                    wins::flying(true);
+                }
+            }
             Tick::Sway => {
                 if let crate::input::Grab::App(id, _) = &self.grab {
                     let id = id.clone();
@@ -1366,6 +1395,7 @@ impl App {
             ),
             Msg::OwnPhoto(id, path) => self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.text.clone_from(&path))),
             Msg::Parted(p) => self.parted(p),
+            Msg::Arrive(a) => self.arrive(a),
             Msg::Peek(p, all) => self.peek(p, all),
             Msg::Peeked(p, n, f) => self.peeked(p, n, f),
             Msg::Moment(n, m) => self.moment_noted(n, m),
@@ -2151,6 +2181,8 @@ impl App {
     /// are put away, out of it when they come, to nothing when they are closed.
     fn stream(&mut self, before: &[wins::Win], owned: &HashMap<isize, String>) {
         let was = std::mem::take(&mut self.frames);
+        self.landed.retain(|l| l.1.elapsed() < Duration::from_secs(3));
+        self.faces.retain(|h, _| wins::exists(*h));
         for w in &self.st.wins {
             if let Some(f) = wins::frame(w.hwnd).or(was.get(&w.hwnd).copied()) {
                 self.frames.insert(w.hwnd, f);
@@ -2179,9 +2211,6 @@ impl App {
         }
         for w in self.st.wins.iter().filter(|w| !w.minimized && !was.contains_key(&w.hwnd) && !before.iter().any(|o| o.hwnd == w.hwnd)) {
             ways.push((w.hwnd, self.st.owner.get(&w.hwnd).cloned(), Way::Out));
-            if self.st.cfg.look.gather && self.st.cfg.look.dust != smooth_core::config::Dust::Nada && self.fresh.len() < 3 {
-                self.fresh.push((w.hwnd, None));
-            }
         }
         let mut origin = if ways.iter().any(|w| matches!(w.2, Way::Out)) { self.origin.take().filter(|o| o.1.elapsed() < Duration::from_secs(8)).map(|o| o.0) } else { None };
         let (motion, col) = (self.motion, self.st.pal.accent);
@@ -2197,13 +2226,11 @@ impl App {
             match (way, icon) {
                 (Way::In, _) if self.parted.take_if(|p| p.0 == h && p.1.elapsed() < Duration::from_secs(3)).is_some() => {}
                 (Way::In, Some(q)) => {
-                    if !dusty || !s.pour(motion, r, None, q, col, false) {
+                    if !dusty || !s.pour(motion, r, None, q, col) {
                         s.flow(motion, (r, 10.0), (q, 12.0), face.as_deref(), col);
                     }
                 }
-                // New ones gather their dust from all around.
-                (Way::Out, _) if self.fresh.iter().any(|f| f.0 == h) => {}
-                (Way::Out, Some(q)) if dusty && self.st.cfg.look.gather && self.fresh.len() < 3 => self.fresh.push((h, Some(q))),
+                (Way::Out, _) if self.landed.iter().any(|l| l.0 == h) => {}
                 (Way::Out, Some(q)) => s.flow(motion, (q, 12.0), (r, 10.0), face.as_deref(), col),
                 (Way::Gone, icon) => {
                     // With a picture of it that is done already.
@@ -2222,10 +2249,6 @@ impl App {
                 self.poke(&i, if away { Poke::Dip } else { Poke::Hop(STEP) });
             }
         }
-        if !self.fresh.is_empty() {
-            self.cancel(Tick::Gather);
-            self.later(Tick::Gather, 150);
-        }
     }
     /// Something was closed that there is a picture of.
     fn parted(&mut self, p: smooth_platform::parting::Parting) {
@@ -2240,7 +2263,12 @@ impl App {
             let icon = p.window.and_then(|h| self.st.owner.get(&h)).and_then(|i| s.icon(i)).map(|q| q.offset(s.m.x as f32, s.m.y as f32));
             // Without a bar it goes where the bar would be.
             let icon = icon.unwrap_or_else(|| rect(s.m.x as f32 + s.m.w as f32 / 2.0, (s.m.y + s.m.h) as f32 - 20.0, 1.0, 1.0));
-            s.pour(self.motion, p.r, Some(p.px), icon, self.st.pal.accent, false);
+            if let Some(h) = p.window.filter(|_| s.holds(p.r) && p.px.len() == (p.r.w * p.r.h) as usize * 4 && self.faces.len() < 12) {
+                let mut px = p.px.clone();
+                crate::puff::round(&mut px, p.r.w as usize, p.r.h as usize, 8.0 * s.scale);
+                self.faces.insert(h, (p.r, crate::puff::half(&px, p.r.w as usize, p.r.h as usize)));
+            }
+            s.pour(self.motion, p.r, Some(p.px), icon, self.st.pal.accent);
             return;
         }
         let (corner, slow) = if p.window.is_some() { (8.0, 0.85) } else { (7.0, 0.7) };
@@ -2272,20 +2300,64 @@ impl App {
         };
         if self.panel() == Some(&what) { self.close(true) } else { self.open(what, Some(monitor), None) }
     }
-    /// Dust from all around lands on windows that have just appeared.
-    fn gather(&mut self) {
-        let motion = self.motion;
-        for (h, icon) in std::mem::take(&mut self.fresh) {
-            let Some((r, _)) = wins::frame(h).filter(|_| wins::foreground() == h) else { continue };
-            if let Some(s) = self.screens.iter_mut().find(|s| r.cx() >= s.m.x as f32 && r.cx() < (s.m.x + s.m.w) as f32 && r.cy() >= s.m.y as f32 && r.cy() < (s.m.y + s.m.h) as f32) {
-                match icon {
-                    Some(q) => {
-                        let r = r.clip(rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32));
-                        let r = rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc());
-                        let px = wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
-                        s.pour(motion, r, px, q, self.st.pal.accent, true);
+    fn forms(&self) -> bool {
+        let l = &self.st.cfg.look;
+        self.motion.rich() && !self.game && !self.run.hands_off && l.gather && l.dust != smooth_core::config::Dust::Nada
+    }
+    /// To the front with a window. One that is minimised comes together out of its icon first: what is behind it stays
+    /// in front of it until then.
+    pub fn bring(&mut self, h: isize) {
+        if self.forms() && self.bringing.is_empty() && self.st.wins.iter().any(|w| w.hwnd == h && w.minimized) {
+            let (motion, saved) = (self.motion, self.faces.remove(&h));
+            let r = saved.as_ref().map(|f| f.0).or_else(|| self.frames.get(&h).map(|f| f.0));
+            let id = self.st.owner.get(&h).cloned();
+            let place = r.and_then(|r| self.screens.iter().position(|s| s.holds(r)).map(|n| (n, r)));
+            if let Some((n, r)) = place {
+                let s = &mut self.screens[n];
+                let icon = id.and_then(|i| s.icon(&i)).map(|q| q.offset(s.m.x as f32, s.m.y as f32));
+                if s.behind(r).is_some_and(|px| s.cover(motion, h, r, &px)) {
+                    self.landed.push((h, Instant::now()));
+                    match saved {
+                        Some((r, px)) => s.form(motion, h, r, px, icon),
+                        None => {
+                            let link = self.link.clone();
+                            smooth_platform::arrive::ask(h, Duration::from_millis(130), move |a| link.send(Msg::Arrive(a)));
+                        }
                     }
-                    None => s.settle(motion, r),
+                    // Not on its way before the cover is there, and not flying around it.
+                    self.bringing.push(h);
+                    self.later(Tick::Bring, 34);
+                    return;
+                }
+            }
+        }
+        wins::activate(h);
+    }
+    fn arrive(&mut self, a: smooth_platform::arrive::Arrive) {
+        use smooth_platform::arrive::Arrive;
+        let motion = self.motion;
+        match a {
+            Arrive::Place(h, r, px) => {
+                if !self.forms() || self.st.wins.iter().any(|w| w.hwnd == h) {
+                    return;
+                }
+                if self.screens.iter_mut().any(|s| s.cover(motion, h, r, &px)) {
+                    self.landed.push((h, Instant::now()));
+                }
+            }
+            Arrive::Face(h, None) => self.screens.iter_mut().for_each(|s| s.uncover(h)),
+            Arrive::Face(h, Some((r, mut px))) => {
+                let known = self.st.owner.get(&h).filter(|_| self.frames.contains_key(&h) && self.brought == h).cloned();
+                for s in &mut self.screens {
+                    if !s.holds(r) {
+                        s.uncover(h);
+                        continue;
+                    }
+                    let (w, t) = (r.w as usize, r.h as usize);
+                    crate::puff::round(&mut px, w, t, 8.0 * s.scale);
+                    let icon = known.as_ref().and_then(|i| s.icon(i)).map(|q| q.offset(s.m.x as f32, s.m.y as f32));
+                    s.form(motion, h, r, crate::puff::half(&px, w, t), icon);
+                    break;
                 }
             }
         }
@@ -2295,6 +2367,7 @@ impl App {
         use std::sync::atomic::Ordering::Relaxed;
         let on = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         smooth_platform::parting::ON.store(on, Relaxed);
+        smooth_platform::arrive::ON.store(self.forms(), Relaxed);
     }
     /// A window that was made larger or smaller at one go leaves a trace of glass.
     fn resized(&mut self) {

@@ -139,6 +139,14 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// What was in the place of a window, over that window.
+struct Cover {
+    h: isize,
+    r: Rect,
+    layer: Layer,
+    until: Instant,
+    formed: bool,
+}
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -182,6 +190,9 @@ pub struct Overlay {
     briefs: Vec<(smooth_compose::fx::Fx, Instant)>,
     /// What is being blown away.
     puffs: Vec<crate::puff::Puff>,
+    /// Below everything of ours: what hides windows that are still coming together.
+    under: ContainerVisual,
+    covers: Vec<Cover>,
     /// Everything behind us out of focus, and which place is not.
     veils: ContainerVisual,
     veil: Option<(ContainerVisual, Option<Rect>)>,
@@ -227,6 +238,8 @@ impl Overlay {
         let horizon = Horizon::new(gfx, (m.w as f32, m.h as f32), scale)?;
         horizon.style(&st.pal, st.cfg.bar.edge == Edge::Bottom)?;
         let veils = c.CreateContainerVisual()?;
+        let under = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&under)?;
         root.Children()?.InsertAtTop(&veils)?;
         root.Children()?.InsertAtTop(&horizon.visual)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
@@ -267,6 +280,8 @@ impl Overlay {
             fading_drags: vec![],
             briefs: vec![],
             puffs: vec![],
+            under,
+            covers: vec![],
             veils,
             veil: None,
             lifted: vec![],
@@ -695,7 +710,7 @@ impl Overlay {
             let r = px(r, k);
             let r = rect(r.x, r.y, (r.w).trunc(), (r.h).trunc());
             crate::puff::round(&mut p, r.w as usize, r.h as usize, q);
-            self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 1, k, time, false));
+            self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 1, k, time));
         }
         for (r, p, q, slow) in parting {
             self.part(motion, r, p, q, slow);
@@ -1240,23 +1255,60 @@ impl Overlay {
         let r = r.offset(-self.m.x as f32, -self.m.y as f32);
         self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, px, step, self.scale, motion.dust().mul_f32(slow)));
     }
-    /// Dust lands on a window that is there already.
-    pub fn settle(&mut self, motion: Motion, r: Rect) {
-        let all = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
-        let r = r.clip(all);
-        let r = rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc());
-        if !motion.rich() || r.w < 60.0 || r.h < 60.0 || self.puffs.len() > 2 || self.side == Side::Gone || crate::snip::busy() {
+    /// What is behind our own things in a place of the desktop.
+    pub fn behind(&self, r: Rect) -> Option<Vec<u8>> {
+        let (x, y, w, h) = (r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+        // Nothing of ours is in the way most of the time.
+        if self.pop.is_some() || self.sheet.is_some() || self.menu.is_some() || !self.leaving.is_empty() {
+            return smooth_platform::wins::grab_behind(self.show, x, y, w, h);
+        }
+        smooth_platform::wins::grab(x, y, w, h)
+    }
+    pub fn holds(&self, r: Rect) -> bool {
+        r.x >= self.m.x as f32 && r.y >= self.m.y as f32 && r.right() <= (self.m.x + self.m.w) as f32 && r.bottom() <= (self.m.y + self.m.h) as f32
+    }
+    /// A window is about to be here, in pixels of the desktop. `px`, what was there before, hides it until it has come together.
+    pub fn cover(&mut self, motion: Motion, h: isize, r: Rect, px: &[u8]) -> bool {
+        if !motion.rich() || !self.holds(r) || r.w < 60.0 || r.h < 60.0 || px.len() != (r.w * r.h) as usize * 4 || self.covers.len() > 1 || self.side == Side::Gone || crate::snip::busy() {
+            return false;
+        }
+        let make = || -> Result<Layer> {
+            let l = self.gfx.layer()?;
+            l.visual.SetOffset(windows_numerics::Vector3 { X: r.x - self.m.x as f32, Y: r.y - self.m.y as f32, Z: 0.0 })?;
+            l.paint(r.w, r.h, 1.0, |p| p.raw(r.w as u32, r.h as u32, px))?;
+            self.under.Children()?.InsertAtTop(&l.visual)?;
+            Ok(l)
+        };
+        let Ok(layer) = make() else { return false };
+        // Whatever goes wrong, nobody waits longer than this for a window.
+        self.covers.push(Cover { h, r, layer, until: Instant::now() + Duration::from_millis(420), formed: false });
+        true
+    }
+    /// The window behind a cover comes together: out of its icon, or out of dust from all around. `px` is half as large as `r`.
+    pub fn form(&mut self, motion: Motion, h: isize, r: Rect, px: Vec<u8>, icon: Option<Rect>) {
+        let Some(c) = self.covers.iter_mut().find(|c| c.h == h && !c.formed) else { return };
+        // It is somewhere else than it was said to be.
+        if c.r != r {
+            c.until = Instant::now();
             return;
         }
-        let Some(px) = smooth_platform::wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32) else { return };
-        let (w, h) = (r.w as usize, r.h as usize);
-        let step = if w * h > 1_300_000 { 2 } else { 1 };
-        let px = if step == 2 { crate::puff::half(&px, w, h) } else { px };
-        self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r.offset(-all.x, -all.y), px, step, self.scale, motion.dust().mul_f32(0.55), true));
+        let (all, time) = (self.m.clone(), motion.dust().mul_f32(0.46));
+        let q = r.offset(-all.x as f32, -all.y as f32);
+        let puff = match icon {
+            Some(i) => crate::puff::Puff::pour(&self.gfx, &self.under, q, px, 2, self.scale, time, (i.cx() - all.x as f32, i.cy() - all.y as f32), true),
+            None => crate::puff::Puff::gather(&self.gfx, &self.under, q, px, 2, self.scale, time),
+        };
+        if let Ok(p) = puff {
+            self.puffs.push(p);
+            (c.formed, c.until) = (true, Instant::now() + time.mul_f32(crate::puff::WHOLE));
+        }
     }
-    /// A window becomes dust that runs into its icon, or comes back out of it. Both in pixels of the desktop.
+    pub fn uncover(&mut self, h: isize) {
+        self.covers.iter_mut().filter(|c| c.h == h && !c.formed).for_each(|c| c.until = Instant::now());
+    }
+    /// A window becomes dust that runs into its icon. Both in pixels of the desktop.
     /// Without a picture it is glass that does.
-    pub fn pour(&mut self, motion: Motion, r: Rect, px: Option<Vec<u8>>, icon: Rect, col: smooth_core::color::Color, back: bool) -> bool {
+    pub fn pour(&mut self, motion: Motion, r: Rect, px: Option<Vec<u8>>, icon: Rect, col: smooth_core::color::Color) -> bool {
         let all = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
         if !motion.rich() || r.w < 60.0 || r.h < 60.0 || self.puffs.len() > 3 || self.side == Side::Gone || crate::snip::busy() {
             return false;
@@ -1284,7 +1336,7 @@ impl Overlay {
             None => (3, crate::puff::pane(w / 3, h / 3, col)),
         };
         let to = (icon.cx() - all.x, icon.cy() - all.y);
-        self.puffs.extend(crate::puff::Puff::pour(&self.gfx, &self.panels, r.offset(-all.x, -all.y), px, step, self.scale, motion.dust().mul_f32(if back { 0.5 } else { 0.62 }), to, back));
+        self.puffs.extend(crate::puff::Puff::pour(&self.gfx, &self.panels, r.offset(-all.x, -all.y), px, step, self.scale, motion.dust().mul_f32(0.62), to, false));
         true
     }
     /// A window was here, in pixels of the desktop: a pane of glass in its place falls to dust.
@@ -1438,6 +1490,14 @@ impl Overlay {
             now < *t
         });
         soon(self.lifted.iter().map(|f| f.1).min());
+        let under = &self.under;
+        self.covers.retain(|c| {
+            if now >= c.until {
+                let _ = under.Children().and_then(|v| v.Remove(&c.layer.visual));
+            }
+            now < c.until
+        });
+        soon(self.covers.iter().map(|c| c.until).min());
         self.puffs.retain_mut(|p| {
             let t = p.tick(now);
             soon(t);

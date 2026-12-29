@@ -74,6 +74,7 @@ pub enum Msg {
     /// Look into this file, with these to go on to; and what was found.
     Peek(String, Vec<String>),
     Peeked(String, u32, crate::peek::Found),
+    Arrive(smooth_platform::arrive::Arrive),
     Moment(Option<String>, smooth_core::moment::Moment),
     Swept(crate::state::Swept, Option<(String, String)>),
     /// The pointer rests in a corner of a screen.
