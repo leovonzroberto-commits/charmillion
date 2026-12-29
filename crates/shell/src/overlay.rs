@@ -160,6 +160,8 @@ pub struct Overlay {
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
+    /// The same at the edge across, for the models that have something there too.
+    across: Option<Strip>,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
@@ -238,6 +240,7 @@ impl Overlay {
             thumbs_at: None,
             thumbs_for: vec![],
             strip: None,
+            across: None,
             strip_at: None,
             bar: vec![],
             carriers: vec![],
@@ -407,6 +410,7 @@ impl Overlay {
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
             self.strip = None;
+            self.across = None;
             self.strip_at = None;
             return;
         }
@@ -415,6 +419,13 @@ impl Overlay {
         match layout::column(st) {
             Some(left) => strip.set_side(&self.m, left, (layout::COLUMN * self.scale).round() as i32),
             None => strip.set(&self.m, st.cfg.bar.edge == Edge::Top, height),
+        }
+        let other = (layout::across(st) * self.scale).round() as i32;
+        if other > 0 {
+            // Windows keeps one strip for each window, and this is the other one there is.
+            self.across.get_or_insert_with(|| Strip::new(self.input, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Bottom, other);
+        } else {
+            self.across = None;
         }
         self.strip_at = Some(Instant::now());
     }
@@ -425,7 +436,9 @@ impl Overlay {
         }
         let height = (layout::strip(st) * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
-        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+        let other = (layout::across(st) * self.scale).round() as i32;
+        let open = |w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height) || other > 0 && smooth_platform::taskbar::strip_uncovered(w, &self.m, !top, other);
+        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(open) {
             self.reserve(st, true);
         }
     }
@@ -443,6 +456,7 @@ impl Overlay {
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
+        self.across = None;
         self.strip_at = None;
     }
 
@@ -1104,6 +1118,7 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         self.thumbs.clear();
         self.strip = None;
+        self.across = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
         win::destroy(self.input);

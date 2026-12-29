@@ -56,6 +56,40 @@ pub fn arrow(px: &mut [u8], width: usize, clip: Area, a: At, b: At, color: [u8; 
         }
     }
 }
+/// A box with round corners and smooth edges: left, top, right, bottom. `alpha` 0 to 1.
+pub fn round(px: &mut [u8], width: usize, clip: Area, r: (f32, f32, f32, f32), radius: f32, color: [u8; 3], alpha: f32) {
+    boxed(r, clip, 1.0, |x, y, d| {
+        let _ = (x, y);
+        (0.5 - d).clamp(0.0, 1.0) * alpha
+    }, radius, px, width, color);
+}
+/// Only its outline, `thick` pixels wide, on the inside.
+pub fn outline(px: &mut [u8], width: usize, clip: Area, r: (f32, f32, f32, f32), radius: f32, thick: f32, color: [u8; 3], alpha: f32) {
+    boxed(r, clip, 1.0, |_, _, d| ((0.5 - d).clamp(0.0, 1.0) - (0.5 - d - thick).clamp(0.0, 1.0)) * alpha, radius, px, width, color);
+}
+/// The soft shadow of such a box, reaching `far` pixels.
+pub fn shadow(px: &mut [u8], width: usize, clip: Area, r: (f32, f32, f32, f32), radius: f32, far: f32, alpha: f32) {
+    boxed(r, clip, far, |_, _, d| {
+        let t = (1.0 - d.max(0.0) / far).clamp(0.0, 1.0);
+        t * t * alpha
+    }, radius, px, width, [0, 0, 0]);
+}
+#[allow(clippy::too_many_arguments)]
+fn boxed(r: (f32, f32, f32, f32), clip: Area, far: f32, cover: impl Fn(i32, i32, f32) -> f32, radius: f32, px: &mut [u8], width: usize, color: [u8; 3]) {
+    let (hw, hh) = ((r.2 - r.0) / 2.0, (r.3 - r.1) / 2.0);
+    let (cx, cy, q) = (r.0 + hw, r.1 + hh, radius.min(hw).min(hh));
+    for y in ((r.1 - far).floor() as i32).max(clip.1)..((r.3 + far).ceil() as i32).min(clip.3) {
+        for x in ((r.0 - far).floor() as i32).max(clip.0)..((r.2 + far).ceil() as i32).min(clip.2) {
+            let (dx, dy) = ((x as f32 + 0.5 - cx).abs() - hw + q, (y as f32 + 0.5 - cy).abs() - hh + q);
+            let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - q;
+            let a = cover(x, y, d);
+            if a > 0.0 {
+                let i = (y as usize * width + x as usize) * 4;
+                mix(&mut px[i..i + 3], color, a.min(1.0));
+            }
+        }
+    }
+}
 /// As if gone over with a marker: what is bright takes the colour, what is dark stays readable.
 pub fn light(px: &mut [u8], width: usize, r: Area, color: [u8; 3]) {
     for y in r.1..r.3 {
@@ -129,6 +163,16 @@ mod tests {
         for b in [(0, 0), (59, 39), (30, 20), (30, 0), (0, 39)] {
             arrow(&mut p, W, (0, 0, 60, 40), (30, 20), b, [9, 9, 9], 4.0);
         }
+    }
+    #[test]
+    fn boxes_have_smooth_corners() {
+        let mut p = page(255);
+        round(&mut p, W, (0, 0, 60, 40), (10.0, 10.0, 50.0, 30.0), 10.0, [0, 0, 0], 1.0);
+        assert_eq!((at(&p, 30, 20), at(&p, 10, 10), at(&p, 9, 20)), ([0; 3], [255; 3], [255; 3]));
+        // Somewhere along the corner there are shades in between.
+        assert!((10..20).any(|x| (40..215).contains(&at(&p, x, 12)[0])));
+        outline(&mut p, W, (0, 0, 60, 40), (-9.0, -9.0, 90.0, 90.0), 10.0, 2.0, [9; 3], 1.0);
+        shadow(&mut p, W, (0, 0, 60, 40), (50.0, 30.0, 70.0, 50.0), 4.0, 12.0, 0.5);
     }
     #[test]
     fn a_marker_leaves_ink_dark() {

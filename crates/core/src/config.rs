@@ -23,8 +23,9 @@ choice!(
     /// `Central`: the pill at the left end, the apps in the middle. `Blocos`: like `Vidro` with square corners. `Livre`: only the pill has glass.
     /// `Degrau`: one piece whose middle is higher. `Topo`: the pill hangs from the other edge. `Moldura`: a frame around the
     /// screen. `Lateral`: upright, at one side. `Bolhas`: a bubble for each app. `Console`: tall, with names, music and gauges.
-    /// `Canto`: all of it in one corner. `Letras`: names instead of icons.
-    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras }
+    /// `Canto`: all of it in one corner. `Letras`: names instead of icons. `Pomar`: a dock of large icons, and a thin bar with
+    /// a notch at the other edge.
+    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar }
 );
 choice!(
     /// Where a bar that does not fill the screen goes. `Lateral` and `Canto` take `Center` for the left.
@@ -111,7 +112,7 @@ impl Size {
 impl Model {
     /// The pill is at the edge across from everything else.
     pub fn split(self) -> bool {
-        matches!(self, Model::Horizonte | Model::Topo)
+        matches!(self, Model::Horizonte | Model::Topo | Model::Pomar)
     }
     /// Dragging along the bar makes no sense where it does not lie flat, or has no icons.
     pub fn fixed(self) -> bool {
@@ -120,7 +121,7 @@ impl Model {
     /// The islands lie on one piece of glass.
     pub fn one_piece(self) -> bool {
         use Model::*;
-        matches!(self, Doca | Aba | Faixa | Degrau | Topo | Moldura | Lateral | Console | Canto)
+        matches!(self, Doca | Aba | Faixa | Degrau | Topo | Moldura | Lateral | Console | Canto | Pomar)
     }
 }
 
@@ -160,6 +161,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// The name of the app in use; only `Pomar` has it, and nobody can choose it.
+    Front,
 }
 
 impl Island {

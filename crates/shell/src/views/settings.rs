@@ -134,6 +134,13 @@ fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent
             ui.p.circle(pic.cx() - 32.0 + k as f32 * 13.0, y + 3.0, 5.0, glass);
             ui.p.circle(pic.cx() - 32.0 + k as f32 * 13.0, y + 3.0, 2.0, if k == 0 { accent } else { smooth_core::color::Color::WHITE.alpha(0.85) });
         }),
+        Model::Pomar => {
+            let black = smooth_core::color::Color::BLACK;
+            ui.p.fill(rect(pic.x, pic.y, pic.w, 7.0), 3.0, glass);
+            ui.p.fill(rect(pic.cx() - 13.0, pic.y, 26.0, 7.0), 3.0, black);
+            ui.p.fill(rect(pic.cx() - 40.0, y - 5.0, 80.0, 14.0), 5.0, glass);
+            (0..6).for_each(|k| ui.p.fill(rect(pic.cx() - 35.0 + k as f32 * 12.0, y - 2.0, 9.0, 9.0), 2.5, if k == 0 { accent } else { smooth_core::color::Color::WHITE.alpha(0.85) }));
+        }
         Model::Console => {
             ui.p.fill(rect(pic.x + 10.0, y - 8.0, pic.w - 20.0, 18.0), 6.0, glass);
             ui.p.fill(rect(pic.x + 17.0, y - 3.0, 18.0, 4.0), 2.0, accent);
@@ -244,7 +251,8 @@ impl List<'_, '_, '_> {
     /// The gallery: a small picture of each theme, with its bar.
     /// The models of the bar, to choose from by their looks.
     fn models(&mut self) {
-        const ALL: [(Model, &str, &str); 16] = [
+        const ALL: [(Model, &str, &str); 17] = [
+            (Model::Pomar, "Pomar", "Estilo Mac: doca e barra no topo"),
             (Model::Degrau, "Degrau", "Relógio mais alto no meio"),
             (Model::Topo, "Topo", "Ilha pendurada em cima"),
             (Model::Moldura, "Moldura", "Contorno em volta da tela"),
@@ -359,6 +367,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Front => "App em uso",
         Island::ShowDesktop => tr("Show desktop"),
     }
 }

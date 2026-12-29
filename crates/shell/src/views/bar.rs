@@ -25,6 +25,8 @@ const START: &str = "start:";
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
+/// The line in the dock, with the room around it.
+const RULE: f32 = 16.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
@@ -69,16 +71,19 @@ pub fn slot(st: &State) -> f32 {
         Model::Bolhas => 52.0,
         Model::Console => 82.0,
         Model::Letras => 120.0,
+        Model::Pomar => (st.cfg.bar.icon_size + 26.0).clamp(48.0, 62.0),
         _ => SLOT,
     }
 }
 /// What the row of apps needs besides the apps: Start, and the name of the window in use.
 pub fn first(st: &State) -> f32 {
-    10.0 + slot(st) + if titled(st.cfg.bar.model) { LABEL } else { 0.0 }
+    // Behind the apps of `Pomar` are two more things, and a line before them.
+    let more = if st.cfg.bar.model == Model::Pomar { 2.0 * slot(st) + RULE } else { 0.0 };
+    10.0 + slot(st) + more + if titled(st.cfg.bar.model) { LABEL } else { 0.0 }
 }
 /// The window in use has its name next to its icon.
 fn titled(m: Model) -> bool {
-    !matches!(m, Model::Horizonte | Model::Console | Model::Letras | Model::Lateral | Model::Canto)
+    !matches!(m, Model::Horizonte | Model::Console | Model::Letras | Model::Lateral | Model::Canto | Model::Pomar)
 }
 /// The pill shows the time by itself, so the status does not say it again.
 fn timed(m: Model) -> bool {
@@ -92,6 +97,9 @@ pub fn rest(st: &State, i: Island) -> f32 {
         (Model::Canto, Island::Pill) => 50.0,
         (Model::Console, Island::Pill | Island::Status | Island::Ai) => 70.0,
         (Model::Console, Island::Apps) => 78.0,
+        (Model::Pomar, Island::Pill) => 32.0,
+        (Model::Pomar, Island::Apps) => 54.0,
+        (Model::Pomar, _) => 30.0,
         (_, Island::Pill) => PILL_H,
         _ => H,
     }
@@ -121,6 +129,7 @@ pub fn bare(st: &State, i: Island) -> bool {
     match st.cfg.bar.model {
         Model::Horizonte | Model::Livre => i != Island::Pill,
         Model::Bolhas => i == Island::Apps,
+        Model::Pomar => i != Island::Pill || st.pill() == Pill::Idle,
         Model::Letras => i != Island::Pill || st.pill() == Pill::Idle,
         Model::Lateral => i != Island::Pill || st.pill() == Pill::Idle,
         // A notification rises out of the bar and needs glass of its own.
@@ -305,11 +314,21 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Front => Some((front(st), Act::Toggle(What::Start))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
 
+/// What the app in use is called.
+fn front(st: &State) -> String {
+    let id = st.owner.get(&st.active).filter(|_| st.wins.iter().any(|w| w.hwnd == st.active && !w.minimized));
+    match id {
+        Some(id) if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) => "Arquivos".into(),
+        Some(id) => smooth_core::voice::short(&st.app_name(id)),
+        None => smooth_core::APP.into(),
+    }
+}
 /// The AI accounts on the bar, each with the limit that stands for it.
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
@@ -433,6 +452,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Front => {
+            f.gap(12.0);
+            f.add(17.0, |ui, r| super::welcome::mark(ui, r.center(17.0, 17.0)));
+            f.gap(11.0);
+            let name = front(st);
+            let w = f.sh.measure(&name, 13.5, 600, None).0.ceil().min(220.0) + 2.0;
+            f.add(w, |ui, r| ui.text(&name, r, 13.5, 600, c.text));
+            return f.gap(14.0);
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -650,12 +678,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         _ => {}
     }
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
     let slot = slot(st);
+    let large = st.cfg.bar.model == Model::Pomar;
+    let icon = if large { slot - 12.0 } else { st.cfg.bar.icon_size };
+    // What takes the click around an icon.
+    let hit = move |r: Rect, w: f32, h: f32| if large { r.center(slot - 4.0, r.h - 6.0) } else { r.center(w, h) };
     let bubbles = st.cfg.bar.model == Model::Bolhas;
     f.gap(5.0);
     f.add(slot, |ui, r| {
-        let a = r.center(36.0, 32.0);
+        let a = hit(r, 36.0, 32.0);
         if bubbles {
             bubble(ui, r.center(H, H), false);
         }
@@ -691,7 +722,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(if wide > 0.0 { all.inset(2.0, 3.0) } else { r.center(38.0, 34.0) }, &format!("{name}{open}"), 17.0, Act::App(t.id.clone()));
+            let s = ui.spot(if wide > 0.0 { all.inset(2.0, 3.0) } else { hit(r, 38.0, 34.0) }, &format!("{name}{open}"), 17.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.pic = Some(t.id.clone());
@@ -706,6 +737,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             if !t.windows.is_empty() && !bubbles && mark != Mark::Glow {
                 let w = if mark == Mark::Line {
                     if on { 26.0 } else { 14.0 }
+                } else if large {
+                    4.0
                 } else if on {
                     if glass { 14.0 } else { 24.0 }
                 } else if t.windows.len() > 1 {
@@ -739,6 +772,18 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
+    }
+    if large {
+        f.add(RULE, |ui, r| ui.p.fill(r.center(1.0, r.h - 16.0), 0.0, c.text.alpha(0.22)));
+        for (glyph, name, to) in [(g::DOWNLOAD, "Downloads", "shell:Downloads"), (g::DELETE, "Lixeira", "shell:RecycleBinFolder")] {
+            f.add(slot, |ui, r| {
+                let q = r.center(icon, icon);
+                let q = rect(q.x, q.y - 1.0, q.w, q.h);
+                ui.p.fill(q, icon * 0.25, c.raised);
+                ui.p.icon(glyph, q, icon * 0.46, c.text);
+                ui.spot(hit(r, 38.0, 34.0), name, 13.0, Act::Url(to.into())).tip = Some(name.into());
+            });
+        }
     }
     f.gap(5.0);
 }
@@ -944,6 +989,15 @@ fn pill(f: &mut Flow, st: &State) {
                     f.gap(10.0);
                 }
             }
+        }
+        Pill::Idle if st.cfg.bar.model == Model::Pomar => {
+            f.add(188.0, |ui, r| {
+                // Its other corners lie beyond the edge.
+                let up = crate::layout::edge(st, Island::Pill) == Edge::Top;
+                ui.p.fill(rect(r.x, if up { r.y - 20.0 } else { r.y }, r.w, r.h + 20.0), 12.0, Color::BLACK);
+                ui.p.circle(r.cx(), r.cy(), 4.5, smooth_core::color::rgb(0x10161f));
+                ui.p.circle(r.cx(), r.cy(), 2.0, smooth_core::color::rgb(0x2b4a78));
+            });
         }
         Pill::Idle if st.cfg.bar.model != Model::Horizonte => {
             f.gap(18.0);

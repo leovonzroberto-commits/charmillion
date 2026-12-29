@@ -21,6 +21,8 @@ macro_rules! looks {
 }
 
 pub const ALL: &[Look] = looks! {
+    "pomar-dia", "Pomar dia", "Estilo Mac, claro", false, "#0a64d8", 0.62, Pomar;
+    "pomar-noite", "Pomar noite", "Estilo Mac, escuro", true, "#6db3ff", 0.50, Pomar;
     "aurora", "Aurora", "Verde e violeta, doca", true, "#8ff0c8", 0.60, Doca;
     "orbita", "Órbita", "Planeta ao amanhecer, aba", true, "#ffb08c", 0.62, Aba;
     "neon", "Neon", "Roxo e rosa, faixa inteira", true, "#ff9ad4", 0.58, Faixa;

@@ -23,6 +23,9 @@ pub const LINE: f32 = 9.0;
 
 /// The island floats at the other end of the screen, everything else rests on the line.
 pub fn edge(st: &State, i: Island) -> Edge {
+    if st.cfg.bar.model == Model::Pomar && i != Island::Apps {
+        return if st.cfg.bar.edge == Edge::Bottom { Edge::Top } else { Edge::Bottom };
+    }
     match (st.cfg.bar.edge, i) {
         (e, _) if !st.cfg.bar.model.split() => e,
         (Edge::Bottom, Island::Pill) => Edge::Top,
@@ -108,10 +111,17 @@ fn axis(m: Model, i: Island) -> f32 {
 pub fn strip(st: &State) -> f32 {
     match st.cfg.bar.model {
         Model::Console => 122.0,
+        Model::Pomar => 78.0,
         // It stands at the side.
         Model::Lateral => 0.0,
         _ => STRIP,
     }
+}
+/// The thin bar of `Pomar`.
+pub const MENU: f32 = 32.0;
+/// What is kept free at the edge across from the bar.
+pub fn across(st: &State) -> f32 {
+    if st.cfg.bar.model == Model::Pomar { MENU } else { 0.0 }
 }
 /// How far from its edge the highest part of the bar reaches.
 pub fn reach(st: &State) -> f32 {
@@ -119,6 +129,7 @@ pub fn reach(st: &State) -> f32 {
         Model::Console => 122.0,
         Model::Canto => 146.0,
         Model::Degrau => 104.0,
+        Model::Pomar => 78.0,
         _ => 76.0,
     }
 }
@@ -137,6 +148,7 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     match model {
         Model::Lateral => return upright(st, sh, ctx, grown),
         Model::Canto => return corner(st, sh, ctx, grown),
+        Model::Pomar => return dock(st, sh, ctx, grown),
         _ => {}
     }
     let item = |c: Ctx, i: Island| Item { kind: i, w: bar::size(st, sh, c, i).0 };
@@ -288,6 +300,51 @@ fn corner(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f
         .collect()
 }
 
+/// `Pomar`: the apps at one edge, everything else in a thin bar at the other, with the pill in its middle.
+fn dock(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    let n = st.tasks_on(ctx.monitor).len();
+    ctx.apps = fit_apps(n, bar::slot(st), bar::first(st), ctx.w - 2.0 * SIDE - 24.0);
+    let ctx = *ctx;
+    let w = |i: Island| bar::size(st, sh, ctx, i).0;
+    let (apps, pill) = (w(Island::Apps), bar::size(st, sh, ctx, Island::Pill));
+    let end = 10.0;
+    let mut v = vec![];
+    let half = (ctx.w - pill.0.max(PILL)) / 2.0 - GAP - end;
+    let mut right: Vec<_> = st.cfg.bar.order.iter().filter(|i| !matches!(i, Island::Pill | Island::Apps | Island::Status)).map(|i| (*i, w(*i))).collect();
+    right.retain(|i| i.0 != Island::Tray || i.1 > 0.0);
+    right.push((Island::Status, w(Island::Status)));
+    while right.len() > 1 && right.iter().map(|i| i.1 + TOGETHER).sum::<f32>() > half {
+        right.remove(0);
+    }
+    let mut x = ctx.w - end - right.iter().map(|i| i.1 + TOGETHER).sum::<f32>() + TOGETHER;
+    for (i, w) in right {
+        v.push((i, rect(x, 1.0, w, bar::rest(st, i))));
+        x += w + TOGETHER;
+    }
+    v.push((Island::Front, rect(end, 1.0, w(Island::Front).min(half), bar::rest(st, Island::Front))));
+    // At rest it hangs from the edge; with something to say it lets go of it.
+    let idle = pill.1 <= MENU;
+    v.push((Island::Pill, rect(((ctx.w - pill.0) / 2.0).round(), if idle { 0.0 } else { 6.0 }, pill.0, pill.1)));
+    let h = bar::rest(st, Island::Apps);
+    let x = match st.cfg.bar.align {
+        Align::Center => ((ctx.w - apps) / 2.0).round(),
+        Align::Left => 24.0,
+        Align::Right => ctx.w - 24.0 - apps,
+    };
+    v.push((Island::Apps, rect(x, 12.0, apps, h)));
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    v.into_iter()
+        .map(|(i, r)| {
+            let r = match grown {
+                Some((g, s)) if g == i => rect((r.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - MARGIN - s.0).max(MARGIN)).round(), 6.0, s.0, s.1),
+                _ => r,
+            };
+            let low = bottom == (i == Island::Apps);
+            (i, if low { rect(r.x, ctx.h - r.y - r.h, r.w, r.h) } else { r })
+        })
+        .collect()
+}
+
 /// Between the islands of a bar that is one piece.
 const TOGETHER: f32 = 4.0;
 const EDGE_H: f32 = 62.0;
@@ -325,6 +382,10 @@ pub fn bands(st: &State, ctx: Ctx, rest: &[(Island, Rect)]) -> Vec<(Rect, f32)> 
             let w = r - l + 48.0;
             let x = if st.cfg.bar.align == Align::Right { ctx.w - w + 8.0 } else { -BEYOND };
             vec![(grow(x, w - 8.0 + BEYOND, 138.0, bottom), round(38.0, 138.0))]
+        }
+        Model::Pomar => {
+            let a = rest.iter().find(|i| i.0 == Island::Apps).map_or(rect(ctx.w / 2.0, 0.0, 0.0, 0.0), |i| i.1);
+            vec![(grow(-BEYOND, ctx.w + 2.0 * BEYOND, MENU, !bottom), 0.0), (float(a.x - 6.0, a.w + 12.0, 8.0, 62.0), round(19.0, 62.0))]
         }
         Model::Lateral => {
             let x = if column(st) == Some(true) { MARGIN * 2.0 } else { ctx.w - MARGIN * 2.0 - bar::WIDE };
@@ -442,6 +503,8 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
         return r;
     }
     let inset = (FOOT + bar::H).max(MARGIN + bar::pill_height(st)).max(strip(st) - 4.0) + gap;
+    // The thin bar is not as high.
+    let inset = if across(st) > 0.0 && low(ctx, from) != (st.cfg.bar.edge == Edge::Bottom) { across(st).max(6.0 + bar::pill_height(st)) + gap } else { inset };
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -462,9 +525,12 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let strip = strip(st);
-    if y > ctx.h - strip || y < strip {
-        return above(st, ctx, rect(x, if y < strip { strip } else { ctx.h - strip }, 0.0, 0.0), s, 4.0);
+    let (mut first, mut last) = (strip(st), strip(st));
+    if across(st) > 0.0 {
+        *(if st.cfg.bar.edge == Edge::Bottom { &mut first } else { &mut last }) = across(st);
+    }
+    if y > ctx.h - last || y < first {
+        return above(st, ctx, rect(x, if y < first { first } else { ctx.h - last }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)

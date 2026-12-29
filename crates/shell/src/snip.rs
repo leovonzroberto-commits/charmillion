@@ -62,12 +62,18 @@ enum Tool {
 enum Button {
     Tool(Tool),
     Color(usize),
+    Gap,
     Undo,
     Cancel,
     Done,
 }
 /// Blue, green, red, as they lie in memory.
 const COLORS: [[u8; 3]; 4] = [[68, 59, 255], [10, 204, 255], [89, 199, 52], [255, 132, 10]];
+/// The dark of the bar.
+const INK: [u8; 3] = [30, 25, 22];
+fn whole(r: RECT) -> (f32, f32, f32, f32) {
+    (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32)
+}
 struct Mark {
     tool: Tool,
     a: (i32, i32),
@@ -98,6 +104,8 @@ struct Job {
     from: Option<(i32, i32)>,
     area: bool,
     font: HFONT,
+    /// The signs of Windows.
+    icons: HFONT,
     /// For what is written on the picture.
     pen: HFONT,
     scale: f32,
@@ -196,41 +204,63 @@ impl Job {
             let _ = GdiFlush();
         }
     }
-    /// The buttons below the picture, or above, or in it where there is no room.
-    fn tools(&self, e: &Edit) -> Vec<(RECT, Button, &'static str)> {
-        let s = |v: f32| (v * self.scale) as i32;
+    /// The buttons below the picture, or above, or in it where there is no room. With their icon, if they have one.
+    fn tools(&self, e: &Edit) -> Vec<(RECT, Button, &'static str, char)> {
+        let s = |v: f32| (v * self.scale).round() as i32;
         let all = [
-            (Button::Tool(Tool::Arrow), "Seta", 66.0),
-            (Button::Tool(Tool::Text), "Texto", 70.0),
-            (Button::Tool(Tool::Light), "Destaque", 92.0),
-            (Button::Tool(Tool::Blur), "Borrão", 78.0),
-            (Button::Color(0), "", 32.0),
-            (Button::Color(1), "", 32.0),
-            (Button::Color(2), "", 32.0),
-            (Button::Color(3), "", 32.0),
-            (Button::Undo, "Desfazer", 92.0),
-            (Button::Cancel, "Cancelar", 92.0),
-            (Button::Done, "Salvar", 82.0),
+            (Button::Tool(Tool::Arrow), "Seta", '\0', 84.0),
+            (Button::Tool(Tool::Text), "Texto", '\u{E8D2}', 90.0),
+            (Button::Tool(Tool::Light), "Destaque", '\u{E7E6}', 116.0),
+            (Button::Tool(Tool::Blur), "Borrão", '\u{ED1A}', 100.0),
+            (Button::Gap, "", '\0', 17.0),
+            (Button::Color(0), "", '\0', 36.0),
+            (Button::Color(1), "", '\0', 36.0),
+            (Button::Color(2), "", '\0', 36.0),
+            (Button::Color(3), "", '\0', 36.0),
+            (Button::Gap, "", '\0', 17.0),
+            (Button::Undo, "", '\u{E7A7}', 46.0),
+            (Button::Cancel, "", '\u{E711}', 46.0),
+            (Button::Done, "Salvar", '\u{E73E}', 104.0),
         ];
-        let (w, h) = (all.iter().map(|b| s(b.2)).sum::<i32>() + s(12.0), s(46.0));
+        let (w, h) = (all.iter().map(|b| s(b.3)).sum::<i32>() + s(14.0), s(56.0));
         let mid = ((e.r.left + e.r.right) / 2, (e.r.top + e.r.bottom) / 2);
         let screen = self.screens.iter().find(|q| inside(q, mid)).copied().unwrap_or(RECT { left: 0, top: 0, right: self.size.0, bottom: self.size.1 });
-        let gap = s(12.0);
+        let gap = s(14.0);
         let y = if e.r.bottom + gap + h <= screen.bottom {
             e.r.bottom + gap
         } else if e.r.top - gap - h >= screen.top {
             e.r.top - gap - h
         } else {
-            screen.bottom - h - s(20.0)
+            screen.bottom - h - s(22.0)
         };
-        let mut x = (mid.0 - w / 2).min(screen.right - w - gap).max(screen.left + gap) + s(6.0);
+        let mut x = (mid.0 - w / 2).min(screen.right - w - gap).max(screen.left + gap) + s(7.0);
         all.into_iter()
-            .map(|(b, label, bw)| {
+            .map(|(b, label, icon, bw)| {
                 let q = RECT { left: x, top: y, right: x + s(bw), bottom: y + h };
                 x = q.right;
-                (q, b, label)
+                (q, b, label, icon)
             })
             .collect()
+    }
+    /// A smooth box on the page. Colours as they lie in memory.
+    fn plate(&self, r: RECT, radius: f32, color: [u8; 3], alpha: f32) {
+        self.on_page(|px, w, clip| annotate::round(px, w, clip, whole(r), radius * self.scale, color, alpha));
+    }
+    /// The same with a shadow and a fine edge: what buttons and words lie on.
+    fn panel(&self, r: RECT, radius: f32) {
+        let (r, q, k) = (whole(r), radius * self.scale, self.scale);
+        self.on_page(|px, w, clip| {
+            annotate::shadow(px, w, clip, (r.0, r.1 + 4.0 * k, r.2, r.3 + 4.0 * k), q, 18.0 * k, 0.45);
+            annotate::round(px, w, clip, r, q, INK, 0.97);
+            annotate::outline(px, w, clip, r, q, k.max(1.0), [255; 3], 0.16);
+        });
+    }
+    fn on_page(&self, f: impl FnOnce(&mut [u8], usize, annotate::Area)) {
+        let (w, h) = self.size;
+        unsafe {
+            let _ = GdiFlush();
+            f(std::slice::from_raw_parts_mut(self.page.data, w as usize * h as usize * 4), w as usize, (0, 0, w, h));
+        }
     }
     /// A press while drawing. `true`: that was the end.
     fn press(&mut self) -> bool {
@@ -257,7 +287,7 @@ impl Job {
                 e.marks.push(Mark { tool: e.tool, a: at, b: at, color: e.color, text: String::new() });
                 (e.typing, e.drawing) = (e.tool == Tool::Text, e.tool != Tool::Text);
             }
-            None => {}
+            Some(Button::Gap) | None => {}
         }
         false
     }
@@ -284,46 +314,57 @@ impl Job {
             SetBkMode(dc, TRANSPARENT);
             let tools = self.tools(e);
             let (first, last) = (tools[0].0, tools[tools.len() - 1].0);
-            let s = |v: f32| (v * self.scale) as i32;
-            let pill = |r: RECT, c: COLORREF| {
-                let b = CreateSolidBrush(c);
-                let (was, pen) = (SelectObject(dc, b.into()), SelectObject(dc, GetStockObject(NULL_PEN)));
-                let _ = RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, r.bottom - r.top, r.bottom - r.top);
-                SelectObject(dc, was);
-                SelectObject(dc, pen);
-                let _ = DeleteObject(b.into());
-            };
-            pill(RECT { left: first.left - s(6.0), top: first.top, right: last.right + s(6.0), bottom: first.bottom }, COLORREF(0x001a1614));
-            for (r, b, label) in tools {
-                let q = RECT { left: r.left + s(2.0), top: r.top + s(6.0), right: r.right - s(2.0), bottom: r.bottom - s(6.0) };
-                let mut ink = COLORREF(0x00f4f2f0);
+            let k = self.scale;
+            let s = |v: f32| (v * k).round() as i32;
+            self.panel(RECT { left: first.left - s(7.0), top: first.top, right: last.right + s(7.0), bottom: first.bottom }, 18.0);
+            for (r, b, label, icon) in tools {
+                let q = RECT { left: r.left + s(2.0), top: r.top + s(8.0), right: r.right - s(2.0), bottom: r.bottom - s(8.0) };
+                let (x, y) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+                let dot = |d: f32, c: [u8; 3]| self.on_page(|px, w, clip| annotate::round(px, w, clip, (x - d * k, y - d * k, x + d * k, y + d * k), 99.0 * k, c, 1.0));
+                let mut ink = [240, 242, 244];
                 match b {
                     Button::Color(c) => {
-                        let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-                        let dot = |d: i32| RECT { left: x - d, top: y - d, right: x + d, bottom: y + d };
                         if c == e.color {
-                            pill(dot(s(13.0)), COLORREF(0x00f4f2f0));
-                            pill(dot(s(11.0)), COLORREF(0x001a1614));
+                            dot(14.0, [255; 3]);
+                            dot(12.0, INK);
                         }
-                        let [b, g, r] = COLORS[c];
-                        pill(dot(s(8.0)), COLORREF(u32::from_be_bytes([0, b, g, r])));
+                        dot(9.0, COLORS[c]);
                         continue;
                     }
-                    Button::Tool(t) if t == e.tool => {
-                        pill(q, GOLD);
-                        ink = COLORREF(0x001a1614);
+                    Button::Gap => {
+                        self.on_page(|px, w, clip| annotate::round(px, w, clip, (x - 0.5 * k, y - 13.0 * k, x + 0.5 * k, y + 13.0 * k), 0.0, [255; 3], 0.18));
+                        continue;
                     }
+                    Button::Tool(t) if t == e.tool => self.plate(q, 11.0, [255; 3], 0.17),
                     Button::Done => {
-                        pill(q, COLORREF(0x00f4f2f0));
-                        ink = COLORREF(0x001a1614);
+                        self.plate(q, 11.0, [255, 255, 255], 1.0);
+                        ink = INK;
                     }
-                    Button::Undo if e.marks.is_empty() => ink = COLORREF(0x00807a78),
-                    _ => {}
+                    _ if !inside(&r, self.at) => {}
+                    _ => self.plate(q, 11.0, [255; 3], 0.08),
                 }
-                SetTextColor(dc, ink);
-                let mut t: Vec<u16> = label.encode_utf16().collect();
-                let mut r = r;
-                DrawTextW(dc, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if b == Button::Undo && e.marks.is_empty() {
+                    ink = [120, 116, 112];
+                }
+                SetTextColor(dc, COLORREF(u32::from_be_bytes([0, ink[0], ink[1], ink[2]])));
+                let write = |s: &str, r: RECT, f: HFONT, how| {
+                    let (mut t, mut r) = (s.encode_utf16().collect::<Vec<u16>>(), r);
+                    SelectObject(dc, f.into());
+                    DrawTextW(dc, &mut t, &mut r, how | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+                };
+                if label.is_empty() {
+                    write(&icon.to_string(), r, self.icons, DT_CENTER);
+                    continue;
+                }
+                let left = RECT { left: r.left + s(12.0), right: r.left + s(32.0), ..r };
+                if icon == '\0' {
+                    // The arrow is one of ours.
+                    let (l, y) = (left.left, y as i32);
+                    self.on_page(|px, w, clip| annotate::arrow(px, w, clip, (l + s(2.0), y + s(7.0)), (l + s(17.0), y - s(8.0)), ink, 2.4 * k));
+                } else {
+                    write(&icon.to_string(), left, self.icons, DT_CENTER);
+                }
+                write(label, RECT { left: r.left + s(38.0), ..r }, self.font, DT_LEFT);
             }
             let _ = DeleteObject(gold.into());
             SelectObject(dc, old);
@@ -363,15 +404,10 @@ impl Job {
             let mut t: Vec<u16> = s.encode_utf16().collect();
             let mut z = SIZE::default();
             let _ = GetTextExtentPoint32W(dc, &t, &mut z);
-            let (w, h) = (z.cx + 32, z.cy + 14);
+            let (w, h) = (z.cx + (36.0 * self.scale) as i32, z.cy + (18.0 * self.scale) as i32);
             let x = if middle { at.0 - w / 2 } else { at.0 };
             let mut r = RECT { left: x, top: at.1, right: x + w, bottom: at.1 + h };
-            let back = CreateSolidBrush(COLORREF(0x001a1614));
-            let (b, p) = (SelectObject(dc, back.into()), SelectObject(dc, GetStockObject(NULL_PEN)));
-            let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, h, h);
-            SelectObject(dc, b);
-            SelectObject(dc, p);
-            let _ = DeleteObject(back.into());
+            self.panel(r, 14.0);
             SetTextColor(dc, COLORREF(0x00f4f2f0));
             DrawTextW(dc, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -529,10 +565,11 @@ fn choose(windows: Vec<isize>, annotate: bool) -> Option<Pixels> {
         let all = util::monitors();
         let scale = all.first().map_or(1.0, |m| m.scale);
         let screens = all.iter().map(|m| local(RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h })).collect();
-        let font = CreateFontW((-14.0 * scale) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+        let font = CreateFontW((-15.0 * scale) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI Variable Text"));
+        let icons = CreateFontW((-18.0 * scale) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe Fluent Icons"));
         let pen = CreateFontW((-24.0 * scale) as i32, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
         let (cx, cy) = util::cursor();
-        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, pen, scale, annotate, edit: None, done: None }));
+        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, annotate, edit: None, done: None }));
 
         let hi = GetModuleHandleW(None).ok()?;
         let name = w!("HorizonteSnip");
@@ -552,6 +589,7 @@ fn choose(windows: Vec<isize>, annotate: bool) -> Option<Pixels> {
         let job = JOB.take()?;
         let _ = DeleteObject(job.font.into());
         let _ = DeleteObject(job.pen.into());
+        let _ = DeleteObject(job.icons.into());
         job.done
     }
 }
