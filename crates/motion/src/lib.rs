@@ -147,6 +147,8 @@ pub struct Motion {
     pub speed: Speed,
     /// Windows' "Animation effects" is off: everything arrives at once.
     pub reduced: bool,
+    /// More than is needed: things arrive one after another, give way, and light goes across the screen.
+    pub lively: bool,
 }
 
 impl Motion {
@@ -233,6 +235,22 @@ impl Motion {
             self.time(560.0)
         }
     }
+    /// Whether there is to be more than is needed.
+    pub fn rich(&self) -> bool {
+        self.lively && !self.reduced && self.style != Style::Calm
+    }
+    /// Something that settles where it is going to stay.
+    pub fn arrive(&self) -> Option<Spring> {
+        self.spring(16.0, 0.62)
+    }
+    /// When the `n`th of several sets out. However many there are, the last does not keep anybody waiting.
+    pub fn turn(&self, n: usize) -> Duration {
+        self.time((n as f32 * 55.0).min(560.0))
+    }
+    /// Light that goes across the whole screen.
+    pub fn sweep(&self) -> Duration {
+        self.time(900.0)
+    }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)
@@ -251,6 +269,14 @@ mod tests {
         assert!((s.sample(0.0, 0.0, 1.0, 3.0).0 - 1.0).abs() < 1e-4);
     }
 
+    #[test]
+    fn more_than_needed_is_a_choice() {
+        let m = Motion { lively: true, ..Default::default() };
+        assert!(m.rich() && !Motion::default().rich());
+        assert!(!Motion { reduced: true, ..m }.rich() && !Motion { style: Style::Calm, ..m }.rich());
+        assert!(m.turn(0).is_zero() && m.turn(3) > m.turn(2) && m.turn(500) == m.turn(50));
+        assert!(Motion { reduced: true, ..m }.turn(9).is_zero());
+    }
     #[test]
     fn it_is_there_when_it_says_so() {
         let t0 = Instant::now();

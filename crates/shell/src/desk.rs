@@ -43,6 +43,10 @@ pub struct Desk {
     _target: DesktopWindowTarget,
     root: ContainerVisual,
     cards: Vec<Surface>,
+    /// Taken away, but still to be seen.
+    leaving: Vec<Surface>,
+    /// How many things each folder had when it was drawn last.
+    held: Vec<usize>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     hot: Option<(What, Place)>,
     down: Option<Down>,
@@ -140,7 +144,7 @@ impl Desk {
             let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
             let root = c.CreateContainerVisual()?;
             target.SetRoot(&root)?;
-            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], region: vec![], hot: None, down: None, front: false })
+            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], leaving: vec![], held: vec![], region: vec![], hot: None, down: None, front: false })
         };
         let d = inside().inspect_err(|_| {
             win::destroy(input);
@@ -156,14 +160,31 @@ impl Desk {
     pub fn refresh(&mut self, cx: &Cx, style: &GlassStyle, dirty: u32) -> Result<()> {
         let want = places(cx.st, cx.ctx.w, cx.ctx.h);
         let root = self.root.Children()?;
-        self.cards.retain(|s| {
-            let keep = want.iter().any(|w| w.0 == s.what);
-            if !keep {
-                let _ = root.Remove(&s.glass.root);
+        let rich = cx.motion.rich();
+        let first = self.cards.is_empty();
+        let mut k = 0;
+        while k < self.cards.len() {
+            if want.iter().any(|w| w.0 == self.cards[k].what) {
+                k += 1;
+                continue;
             }
-            keep
-        });
-        for (what, r) in &want {
+            let s = self.cards.remove(k);
+            if rich {
+                s.glass.pop_out(cx.motion.popover())?;
+                self.leaving.push(s);
+            } else {
+                root.Remove(&s.glass.root)?;
+            }
+        }
+        let held: Vec<usize> = cx.st.cfg.desk.folders.iter().map(|f| f.items.len()).collect();
+        // With another number of folders nobody knows which is which.
+        let more = |n: usize| self.held.len() == held.len() && self.held.get(n) < held.get(n);
+        let fuller: Vec<usize> = (0..held.len()).filter(|n| rich && more(*n)).collect();
+        self.held = held;
+        // From the top left, one after another.
+        let mut order: Vec<usize> = (0..want.len()).collect();
+        order.sort_by(|a, b| (want[*a].1.y + want[*a].1.x * 0.3).total_cmp(&(want[*b].1.y + want[*b].1.x * 0.3)));
+        for (n, (what, r)) in want.iter().enumerate() {
             // What hangs on the pointer goes with it, everything else glides.
             let carried = matches!((what, cx.st.carry), (What::Tile(n), Some(c)) if *n == c.0);
             match self.cards.iter_mut().find(|c| c.what == *what) {
@@ -171,9 +192,21 @@ impl Desk {
                 None => {
                     let s = Surface::new(cx, style, (self.m.w as f32, self.m.h as f32), what, *r, (0.5, 0.0))?;
                     root.InsertAtTop(&s.glass.root)?;
-                    s.glass.show()?;
+                    if rich {
+                        let turn = if first { order.iter().position(|o| *o == n).unwrap_or(0) } else { 0 };
+                        self.enter(cx, &s, *r, turn)?;
+                    } else {
+                        s.glass.show()?;
+                    }
                     self.cards.push(s);
                 }
+            }
+        }
+        for n in fuller {
+            // It has taken something in.
+            if let Some(s) = self.cards.iter().find(|s| s.what == What::Tile(n)) {
+                s.glass.press(true, None)?;
+                s.glass.press(false, cx.motion.bounce())?;
             }
         }
         let k = cx.scale;
@@ -191,6 +224,18 @@ impl Desk {
             self.region = v;
         }
         Ok(())
+    }
+    fn enter(&self, cx: &Cx, s: &Surface, r: Rect, turn: usize) -> Result<()> {
+        let q = px(r, cx.scale);
+        s.glass.arrive((q.cx(), q.cy()), 0.84, 34.0 * cx.scale, cx.motion.arrive(), cx.motion.popover() * 2, cx.motion.turn(turn))
+    }
+    /// All of them once more, as if they had just come.
+    pub fn again(&self, cx: &Cx) {
+        let mut v: Vec<&Surface> = self.cards.iter().collect();
+        v.sort_by(|a, b| (a.rect.y + a.rect.x * 0.3).total_cmp(&(b.rect.y + b.rect.x * 0.3)));
+        for (n, s) in v.into_iter().enumerate().filter(|_| cx.motion.rich()) {
+            let _ = self.enter(cx, s, s.rect, n);
+        }
     }
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.hot = None;
@@ -220,7 +265,11 @@ impl Desk {
             return;
         }
         for s in &mut self.cards {
-            let _ = s.page.hover(cx, at.as_ref().filter(|a| a.0 == s.what).map(|a| a.1));
+            let on = at.as_ref().filter(|a| a.0 == s.what).map(|a| a.1);
+            let _ = s.page.hover(cx, on);
+            if cx.motion.rich() {
+                let _ = s.glass.lift(if on.is_some() { -4.0 * cx.scale } else { 0.0 }, cx.motion.follow());
+            }
         }
         self.hot = at;
     }
@@ -249,7 +298,18 @@ impl Desk {
         new
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
-        self.cards.iter_mut().filter_map(|c| c.tick(now)).min()
+        if let Ok(root) = self.root.Children() {
+            self.leaving.retain(|s| {
+                let _ = s.glass.tick(now);
+                let keep = s.glass.leaving();
+                if !keep {
+                    let _ = root.Remove(&s.glass.root);
+                }
+                keep
+            });
+        }
+        let gone = self.leaving.iter_mut().filter_map(|c| c.tick(now)).min();
+        self.cards.iter_mut().filter_map(|c| c.tick(now)).chain(gone).min()
     }
     pub fn vanish(&self, on: bool) {
         win::visible(self.show, !on);

@@ -244,6 +244,8 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    /// More animations than are needed.
+    pub lively: bool,
     pub marquee: bool,
     pub album_colour: bool,
     /// The edge of the glass in the accent colour.
@@ -432,6 +434,7 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            lively: true,
             marquee: true,
             album_colour: true,
             rim: false,

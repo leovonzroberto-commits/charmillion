@@ -389,6 +389,25 @@ impl Glass {
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
         zoom(&self.root, Some(0.93), 1.0, time)
     }
+    /// The same with a swing: from `small` of its size, and from `dy` pixels away, after a while.
+    pub fn arrive(&self, from: (f32, f32), small: f32, dy: f32, on: Option<Spring>, time: Duration, after: Duration) -> Result<()> {
+        self.show()?;
+        if on.is_none() {
+            return Ok(());
+        }
+        self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        fade(&self.root, Some(0.0), 1.0, time, after)?;
+        if dy != 0.0 {
+            go(&self.root, h!("Offset.Y"), Some(dy), 0.0, on, after)?;
+        }
+        scale(&self.root, Some(small), 1.0, on, after)
+    }
+    /// Swell a little and stay that way; 1 is as it was.
+    pub fn swell(&self, to: f32, on: Option<Spring>) -> Result<()> {
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        scale(&self.root, None, to, on, Duration::ZERO)
+    }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();

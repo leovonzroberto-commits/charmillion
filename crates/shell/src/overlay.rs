@@ -163,6 +163,8 @@ pub struct Overlay {
     /// The same at the edge across, for the models that have something there too.
     across: Option<Strip>,
     strip_at: Option<Instant>,
+    /// Light on its way across the screen, and until when.
+    sweep: Option<(ContainerVisual, Instant)>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -242,6 +244,7 @@ impl Overlay {
             strip: None,
             across: None,
             strip_at: None,
+            sweep: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -545,7 +548,12 @@ impl Overlay {
                         c.stow()?;
                         s.glass.show()?;
                     } else {
-                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                        let at = px(*r, self.scale).center_point();
+                        if motion.rich() {
+                            s.glass.arrive(at, 0.6, 0.0, motion.arrive(), motion.popover(), Duration::ZERO)?;
+                        } else {
+                            s.glass.pop_in(at, motion.popover())?;
+                        }
                     }
                     self.carriers.push((*i, c));
                     self.bar.push((*i, s));
@@ -601,7 +609,13 @@ impl Overlay {
                         _ => (p.from.cx(), if p.from.cy() > middle { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let at = (at.0 * self.scale, at.1 * self.scale);
+                    // What is only there for a moment comes without ado.
+                    if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
+                        s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
+                    } else {
+                        s.glass.pop_in(at, time)?;
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -1046,6 +1060,32 @@ impl Overlay {
             let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
         }
     }
+    /// Light spreads from a point of the desktop over all of the screen.
+    pub fn light(&mut self, motion: Motion, at: (i32, i32), col: smooth_core::color::Color, time: Duration) {
+        if !motion.rich() || time.is_zero() {
+            return;
+        }
+        let r = rect(0.0, 0.0, self.m.w as f32, self.m.h as f32);
+        let at = ((at.0 - self.m.x) as f32, (at.1 - self.m.y) as f32);
+        let Ok(v) = smooth_compose::play::bloom(&self.gfx, r, 0.0, at, col, time) else { return };
+        let Ok(all) = self.panels.Children() else { return };
+        if let Some((old, _)) = self.sweep.take() {
+            let _ = all.Remove(&old);
+        }
+        // Below what is open, or that could not be read for a moment.
+        let _ = all.InsertAtBottom(&v);
+        self.sweep = Some((v, Instant::now() + time));
+    }
+    /// The pill swells with the voice.
+    pub fn breathe(&self, motion: Motion, loud: f32) {
+        if let Some(s) = self.surface(Slot::Bar(Island::Pill)).filter(|_| motion.rich()) {
+            let _ = s.glass.swell(1.0 + 0.055 * loud.clamp(0.0, 1.0), motion.follow());
+        }
+    }
+    /// The widgets come in once more.
+    pub fn again(&mut self, st: &State, motion: Motion) {
+        self.desk_do(st, motion, |cx, d| d.again(cx));
+    }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
@@ -1062,6 +1102,14 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
+        if let Some((v, t)) = self.sweep.take() {
+            if now >= t {
+                let _ = self.panels.Children().and_then(|c| c.Remove(&v));
+            } else {
+                soon(Some(t));
+                self.sweep = Some((v, t));
+            }
+        }
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }

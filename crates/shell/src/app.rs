@@ -842,6 +842,11 @@ impl App {
             }
             Ev::Visible(on) => {
                 self.screen_time();
+                if on && !self.visible && self.motion.rich() {
+                    for s in &mut self.screens {
+                        s.again(&self.st, self.motion);
+                    }
+                }
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
             }
@@ -1252,6 +1257,7 @@ impl App {
                 self.refused = n;
             }
             Msg::Snipped(p, c) => {
+                self.light(smooth_core::color::Color::WHITE.alpha(0.30), self.motion.sweep().mul_f32(0.6));
                 let done = clipboard::write(self.link_host(), &clipboard::Clip::Image(p));
                 match c {
                     Some(c) if self.st.cfg.feeds.clipboard && self.st.cfg.alerts.shots => self.copied(c),
@@ -1263,6 +1269,8 @@ impl App {
             Msg::Listed(dir, v, disks) => self.listed(dir, v, disks),
             Msg::Heard(h, loud) => self.heard(h, loud),
             Msg::Loud(v) => {
+                let on = if self.st.listening { v } else { 0.0 };
+                self.screens.iter().for_each(|s| s.breathe(self.motion, on));
                 self.st.loud = v;
                 self.dirty |= topic::VOICE;
                 if self.st.listening {
@@ -1319,6 +1327,7 @@ impl App {
                 MotionSpeed::Snappy => Speed::Snappy,
             },
             reduced: !sys.animations,
+            lively: cfg.look.lively,
         };
         let mut pal = Palette::new(dark, accent, cfg.look.tint);
         // The glass itself may have some of the accent in it.
@@ -2030,7 +2039,22 @@ impl App {
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            self.knock();
             self.dirty |= topic::NOTES;
+        }
+    }
+    /// Light from the pointer over the screen it is on.
+    pub fn light(&mut self, col: smooth_core::color::Color, time: Duration) {
+        let (x, y) = util::cursor();
+        let (motion, m) = (self.motion, util::monitor_at(x, y));
+        if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == m) {
+            s.light(motion, (x, y), col, time);
+        }
+    }
+    /// The pill gives way for a moment: there is news.
+    fn knock(&self) {
+        if self.motion.rich() {
+            self.screens.iter().for_each(|s| s.land(Island::Pill, self.motion));
         }
     }
     /// A message of our own.

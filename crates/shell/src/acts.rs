@@ -538,6 +538,7 @@ impl App {
                         picture
                     }
                 };
+                self.light(self.st.pal.accent.alpha(0.42), self.motion.sweep());
                 if !self.run.hands_off {
                     util::thread("set wallpaper", move || {
                         crate::themes::unpack();
