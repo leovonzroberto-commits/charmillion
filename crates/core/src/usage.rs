@@ -164,6 +164,40 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// The rows in what Claude Code answers to `/usage`, one JSON object per line. Only those: the rest may be about the account.
+pub fn claude_rows(answer: &str) -> Option<String> {
+    answer.lines().find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let rows = v.pointer("/usage_report/rate_limits/limits")?.as_array().filter(|r| !r.is_empty())?;
+        serde_json::to_string(rows).ok()
+    })
+}
+/// Those rows as limits.
+pub fn claude_live(rows: &str, seen: i64) -> Option<Plan> {
+    let rows: Vec<Value> = serde_json::from_str(rows).ok()?;
+    let windows: Vec<_> = rows
+        .iter()
+        .filter_map(|r| {
+            let text = |p: &str| r.pointer(p).and_then(Value::as_str);
+            let kind = text("/kind")?;
+            let label = text("/scope/model/display_name").or(text("/scope/surface/display_name")).unwrap_or_default().to_string();
+            // Something limited in part, without saying what, would look like the whole.
+            if label.is_empty() && !matches!(kind, "session" | "weekly_all") {
+                return None;
+            }
+            let length = if kind == "session" || text("/group") == Some("session") { 5 * 3600 } else { 7 * DAY };
+            Some(Window { label, used: num(r, &["percent"])?.clamp(0.0, 100.0) as f32, resets_at: r.get("resets_at").and_then(moment).unwrap_or(0), length })
+        })
+        .collect();
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+/// Whether `claude --version` names one that answers with rows: 2.1.273 was the first.
+pub fn claude_answers(version: &str) -> bool {
+    let mut n = version.trim().split(|c: char| !c.is_ascii_digit()).map(|x| x.parse::<u32>().unwrap_or(0));
+    let mut next = || n.next().unwrap_or(0);
+    (next(), next(), next()) >= (2, 1, 273)
+}
+
 /// Session files arrive in descending modification order. A later write can be
 /// unrelated to limits, so compare the readings themselves until no newer one can fit.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
@@ -312,6 +346,18 @@ mod tests {
         assert_eq!(claude("nope", 0), None);
     }
     const APP: &str = r#"{"version":2,"samples":[{"t":100000000,"org":"a","u":{"fh":9,"sd":28}},{"t":101000000,"org":"a","u":{"fh":12,"sd":28}},{"t":99000000,"u":{}}]}"#;
+    #[test]
+    fn reads_the_answer_of_claude_code() {
+        let a = concat!(
+            r#"{"type":"system","subtype":"init"}"#, "\n",
+            r#"{"type":"assistant","usage_report":{"session":{},"rate_limits":{"limits":[{"kind":"session","group":"session","percent":31,"resets_at":"2026-12-29T03:00:00Z","severity":"normal","is_active":true},{"kind":"weekly_all","group":"weekly","percent":64.5,"resets_at":null},{"kind":"weekly_scoped","group":"weekly","percent":12,"resets_at":null,"scope":{"model":{"display_name":"Fable"}}},{"kind":"weekly_scoped","group":"weekly","percent":99}]}}}"#
+        );
+        let p = claude_live(&claude_rows(a).unwrap(), 7).unwrap();
+        assert_eq!(p.windows.iter().map(|w| (w.label.as_str(), w.used, w.length)).collect::<Vec<_>>(), [("", 31.0, 18000), ("", 64.5, 7 * DAY), ("Fable", 12.0, 7 * DAY)]);
+        assert_eq!((p.windows[0].resets_at, p.seen), (1798513200, 7));
+        assert!(claude_rows(r#"{"usage_report":{"rate_limits":null}}"#).is_none() && claude_rows("Unknown command").is_none());
+        assert!(claude_answers("2.1.273 (Claude Code)") && claude_answers("2.2.0") && !claude_answers("2.1.80 (Claude Code)") && !claude_answers(""));
+    }
     #[test]
     fn reads_the_claude_app() {
         let used = |now| claude_app(APP, now).unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>();

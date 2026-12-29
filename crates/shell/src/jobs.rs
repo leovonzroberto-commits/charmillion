@@ -56,6 +56,8 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    /// The window for signing in to Claude Code was closed.
+    ClaudeSigned(Live),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -398,6 +400,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// What came of asking Claude Code.
+    pub live: Live,
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// Accounts in each source of one's own.
@@ -418,6 +422,148 @@ pub fn agents(link: &Link) {
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
     });
 }
+/// How it stands with asking Claude Code for the limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Live {
+    #[default]
+    Unasked,
+    /// It is not on this PC.
+    Missing,
+    /// From before it could answer.
+    Old,
+    SignedOut,
+    /// It did not say this time.
+    Silent,
+    Good,
+}
+impl Live {
+    /// The user has to do something first.
+    pub fn waits(self) -> bool {
+        matches!(self, Live::Missing | Live::Old | Live::SignedOut)
+    }
+}
+/// With the moment it was last asked.
+static LIVE: Mutex<(Live, Option<Instant>)> = Mutex::new((Live::Unasked, None));
+fn live_file() -> PathBuf {
+    data_dir().join("claude-ao-vivo.json")
+}
+/// Every copy of Claude Code there may be, the user's own first; then the one the Claude app brings along.
+fn claude_tools() -> Vec<PathBuf> {
+    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from).unwrap_or_default();
+    let mut v = vec![dir("USERPROFILE").join(".local\\bin\\claude.exe"), dir("APPDATA").join("npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"), dir("APPDATA").join("npm\\claude.cmd")];
+    v.extend(std::env::split_paths(&dir("PATH")).filter(|d| d.is_absolute()).map(|d| d.join("claude.exe")));
+    for d in claude_dirs().unwrap_or_default() {
+        let mut own: Vec<PathBuf> = std::fs::read_dir(d.join("claude-code")).into_iter().flatten().flatten().map(|e| e.path().join("claude.exe")).collect();
+        own.sort_by_key(|p| std::cmp::Reverse(age(p)));
+        v.extend(own);
+    }
+    v.retain(|p| p.is_file());
+    v
+}
+/// Run it out of sight and hear what it says; not for longer than `most` seconds.
+fn claude_says(tool: &std::path::Path, args: &[&str], most: u64) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    // An empty folder, so nothing of a project is looked at.
+    let at = data_dir().join("claude");
+    let _ = std::fs::create_dir_all(&at);
+    let mut c = Command::new(tool);
+    c.args(args).current_dir(at).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000);
+    for (k, _) in std::env::vars_os() {
+        let n = k.to_string_lossy().to_uppercase();
+        // The plan is asked about, not a key some program has set.
+        if (n.starts_with("CLAUDE") && n != "CLAUDE_CONFIG_DIR" && n != "CLAUDE_CODE_GIT_BASH_PATH") || n.starts_with("ANTHROPIC") {
+            c.env_remove(&k);
+        }
+    }
+    let mut p = c.spawn().ok()?;
+    let mut out = p.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut b = vec![];
+        let _ = out.read_to_end(&mut b);
+        let _ = tx.send(String::from_utf8_lossy(&b).into_owned());
+    });
+    let said = rx.recv_timeout(Duration::from_secs(most)).ok();
+    if said.is_none() {
+        let _ = p.kill();
+    }
+    let _ = p.wait();
+    said
+}
+/// Its own `/usage`, off the sign-in it holds itself: no question to the model, nothing used up, and we never see the sign-in.
+fn ask_claude() -> Live {
+    let tools = claude_tools();
+    if tools.is_empty() {
+        return Live::Missing;
+    }
+    let Some(tool) = tools.into_iter().find(|t| claude_says(t, &["--version"], 20).is_some_and(|v| usage::claude_answers(&v))) else { return Live::Old };
+    let usage = ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--tools", "", "--no-chrome", "--max-turns", "1"];
+    if let Some(rows) = claude_says(&tool, &usage, 45).as_deref().and_then(usage::claude_rows) {
+        let _ = std::fs::write(live_file(), rows);
+        return Live::Good;
+    }
+    let status = claude_says(&tool, &["auth", "status"], 20).unwrap_or_default();
+    if serde_json::from_str::<serde_json::Value>(&status).is_ok_and(|v| v["loggedIn"] == false) {
+        // Whoever signed out may come back as someone else.
+        let _ = std::fs::remove_file(live_file());
+        return Live::SignedOut;
+    }
+    Live::Silent
+}
+/// Ask again if it has been a while, or at once.
+pub fn live_limits(link: &Link, cfg: &smooth_core::config::Ai, at_once: bool) {
+    if !cfg.claude {
+        return;
+    }
+    {
+        let mut l = LIVE.lock().unwrap();
+        if l.1.is_some_and(|t| t.elapsed().as_secs() < if at_once { 20 } else { 290 }) {
+            return;
+        }
+        l.1 = Some(Instant::now());
+    }
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("live limits", move || {
+        let now = ask_claude();
+        LIVE.lock().unwrap().0 = now;
+        limits(&link, &cfg);
+        explain_limits();
+    });
+}
+/// Whatever is still missing, in a window of its own where the user sees what happens: getting Claude Code, a newer one, signing in.
+pub fn connect_claude(link: &Link) {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    if OPEN.swap(true, SeqCst) {
+        return;
+    }
+    let link = link.clone();
+    thread("connect claude", move || {
+        use std::os::windows::process::CommandExt;
+        let mut now = ask_claude();
+        if now.waits() {
+            let first = claude_tools().first().map(|t| t.display().to_string().replace('\'', "''"));
+            let own = "$c = \"$env:USERPROFILE\\.local\\bin\\claude.exe\"; ";
+            let get = match (&first, now) {
+                (None, _) => format!("Write-Host 'Baixando o Claude Code do site oficial...'; irm https://claude.ai/install.ps1 | iex; {own}"),
+                (Some(t), Live::Old) => format!("$c = '{t}'; Write-Host 'Atualizando o Claude Code...'; & $c update; "),
+                (Some(t), _) => format!("$c = '{t}'; "),
+            };
+            let sign = "Write-Host ''; Write-Host 'O navegador vai abrir. Entre na sua conta do Claude e volte aqui.'; & $c auth login; Write-Host ''; Read-Host 'Pronto. Aperte Enter para fechar'";
+            let script = if now == Live::Old { format!("{get}$s = & $c auth status | Out-String; if ($s -match '\"loggedIn\": *false') {{ {sign} }}") } else { format!("{get}{sign}") };
+            // CREATE_NEW_CONSOLE
+            if let Ok(mut p) = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &script]).creation_flags(0x10).spawn() {
+                let _ = p.wait();
+            }
+            now = ask_claude();
+        }
+        *LIVE.lock().unwrap() = (now, Some(Instant::now()));
+        OPEN.store(false, SeqCst);
+        explain_limits();
+        link.send(Msg::ClaudeSigned(now));
+    });
+}
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
@@ -429,6 +575,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
+            let f = live_file();
+            all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude_live(&t, age(&f)?)));
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
@@ -440,7 +588,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let mut found = Found { live: LIVE.lock().unwrap().0, codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -490,6 +638,10 @@ pub fn explain_limits() {
     thread("explain limits", || {
         let mut out = format!("{}\n", date::stamp(os::util::local_now()));
         let old = |p: &std::path::Path| age(p).map_or("?".into(), |a| format!("{} min", (os::util::now() - a) / 60));
+        out += &format!("Ao vivo: {:?}, {}\n", LIVE.lock().unwrap().0, if live_file().exists() { old(&live_file()) } else { "sem leitura".into() });
+        for t in claude_tools() {
+            out += &format!("  {}\n", t.display());
+        }
         out += &format!("Claude Code: {}\n", if claude_file().exists() { old(&claude_file()) } else { "nada recebido".into() });
         for d in claude_dirs().unwrap_or_default() {
             if !d.is_dir() {

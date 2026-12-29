@@ -626,6 +626,18 @@ fn rows(l: &mut List, p: Page) {
             };
             let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
+            {
+                use crate::jobs::Live;
+                let (sub, word, act) = match st.found.live {
+                    Live::Missing => ("Baixa o Claude Code do site oficial e abre o navegador para você entrar", "Conectar", Act::ClaudeConnect),
+                    Live::Old => ("O Claude Code deste PC é antigo e precisa ser atualizado", "Atualizar", Act::ClaudeConnect),
+                    Live::SignedOut => ("Falta entrar na sua conta. O navegador abre para isso", "Conectar", Act::ClaudeConnect),
+                    Live::Good if cfg.ai.claude => ("Conectado. Lê a cada 5 minutos, sem gastar o seu limite", "Ler agora", Act::ClaudeAsk),
+                    Live::Silent if cfg.ai.claude => ("Não respondeu da última vez. Tenta de novo a cada 5 minutos", "Ler agora", Act::ClaudeAsk),
+                    _ => ("Pergunta os limites ao Claude Code deste PC", "Conectar", Act::ClaudeConnect),
+                };
+                l.button("Claude ao vivo", sub, word, act);
+            }
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {

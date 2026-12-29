@@ -717,6 +717,7 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
+                jobs::live_limits(&self.link, &self.st.cfg.ai, false);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) || self.st.cfg.desk.shows(DeskItem::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
@@ -1191,6 +1192,14 @@ impl App {
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+            }
+            Msg::ClaudeSigned(how) => {
+                match how {
+                    jobs::Live::Good => self.say("Claude conectado", "Os limites agora são lidos ao vivo, a cada 5 minutos"),
+                    jobs::Live::Silent => self.say("O Claude não informou os limites", "Vou tentar de novo em 5 minutos"),
+                    _ => self.say("O Claude ainda não está conectado", "Clique em Conectar para tentar de novo"),
+                }
+                self.after(Tick::Limits, 0);
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {

@@ -552,6 +552,15 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::ClaudeConnect => {
+                self.set(|c| c.ai.claude = true);
+                self.say("Conectando ao Claude", "Se abrir uma janela, siga o que ela pedir");
+                crate::jobs::connect_claude(&self.link);
+            }
+            Act::ClaudeAsk => {
+                self.set(|c| c.ai.claude = true);
+                crate::jobs::live_limits(&self.link, &self.st.cfg.ai, true);
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {

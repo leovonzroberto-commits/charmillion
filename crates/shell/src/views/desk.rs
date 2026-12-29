@@ -221,19 +221,24 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             let to = Act::Open(What::Settings(Page::Ai));
             // Numbers from before the limit started over say nothing about it.
             let page = Act::Url(USAGE.into());
+            let waits = st.found.live.waits() && st.cfg.ai.claude;
             if v.is_empty() {
-                return quiet(ui, all, g::BOLT, "Limites de IA", "Clique para conectar o Claude", to);
+                return quiet(ui, all, g::BOLT, "Limites de IA", "Clique para conectar o Claude", if waits { Act::ClaudeConnect } else { to });
             }
             let left = st.cfg.ai.count == Count::Left;
             heading(ui, &mut a, "Limites de IA", if left { "quanto resta" } else { "quanto usou" }, Act::Open(What::Widget(Island::Ai)));
             let old = age(st).unwrap_or(0);
             let foot = rect(a.x, all.bottom() - PAD - 13.0, a.w, 17.0);
-            if old > OLD {
+            if waits {
+                ui.text("Conectar o Claude para ler ao vivo", foot, 11.5, 600, c.accent);
+                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Conectar o Claude", 9.0, Act::ClaudeConnect);
+            } else if old > OLD {
                 ui.text(&format!("Lido há {}. Ver os limites no site", span(old)), foot, 11.5, 400, c.warn);
                 ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Ver os limites no site do Claude", 9.0, page);
             } else {
                 let when = if old < 90 { "agora".to_string() } else { format!("há {}", span(old)) };
                 ui.text(&format!("Atualizado {when}"), foot, 11.5, 400, c.faint);
+                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Ler os limites agora", 9.0, Act::ClaudeAsk);
             }
             let now = utc(st);
             for (who, w, seen) in v {
