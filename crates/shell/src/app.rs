@@ -356,6 +356,7 @@ impl App {
         a.wallpaper();
         a.tuck();
         jobs::explain_limits();
+        jobs::learn_files();
         util::thread("themes", crate::themes::unpack);
         a.power();
         let now = Instant::now();
@@ -596,18 +597,25 @@ impl App {
             }
             Tick::Outside => {
                 // Not every click outside takes the keyboard away from us, so nobody would say.
-                if let Some((What::Folder(_), m)) = self.shown.panel.as_ref().map(|p| (p.what.clone(), p.monitor)) {
-                    let down = util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
+                let stays = |w: &What| in_the_middle(w) && !matches!(w, What::Folder(_));
+                let panel = !self.soft && self.panel().is_some_and(|w| !stays(w));
+                if panel || self.shown.menu.is_some() {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_RBUTTON};
+                    let down = util::pressed(VK_LBUTTON) | util::pressed(VK_RBUTTON);
                     let (sx, sy) = util::cursor();
-                    let inside = self.screen(m).is_some_and(|s| {
+                    // Clicks on our own glass, on the bar or on the desktop, are told to us by themselves.
+                    let ours = self.screens.iter().any(|s| {
                         let (x, y) = s.desktop_point(sx, sy);
-                        matches!(s.hit(&self.st, x, y), Some((Slot::Sheet | Slot::Menu, _)))
+                        s.hit(&self.st, x, y).is_some() || s.desk.as_ref().is_some_and(|d| d.covers(x, y) && win::at(sx, sy) == d.input)
                     });
-                    if down && !inside && matches!(self.grab, crate::input::Grab::None) && self.shown.menu.is_none() && !crate::snip::busy() {
-                        self.close(false);
-                    } else {
-                        self.after(Tick::Outside, 60);
+                    let busy = self.tray_menu.is_some() || self.tray_click.is_some() || crate::snip::busy() || !matches!(self.grab, crate::input::Grab::None) || self.taking.is_some();
+                    if down && !ours && !busy {
+                        self.close_menu();
+                        if panel {
+                            self.close(false);
+                        }
                     }
+                    self.after(Tick::Outside, 50);
                 }
             }
             Tick::Pill => {
@@ -667,7 +675,7 @@ impl App {
                 }
             }
             Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
+                let q = smooth_core::voice::subject(self.st.draft(Field::Search).trim());
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q);
                 }
@@ -1140,7 +1148,7 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
+                if smooth_core::voice::subject(st.draft(Field::Search).trim()) == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
@@ -1749,6 +1757,7 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
+        self.watch_outside();
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
@@ -1820,9 +1829,6 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Folder(n) => {
-                // The click that opened it does not count.
-                let _ = util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
-                self.later(Tick::Outside, 60);
                 self.st.choosing = false;
                 self.st.drafts.remove(&Field::Find);
                 let name = self.st.cfg.desk.folders.get(*n).map_or("", |f| f.name.as_str());
@@ -1887,12 +1893,19 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// From now on a click anywhere else closes what is open. The one that opened it does not count.
+    fn watch_outside(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_RBUTTON};
+        let _ = (util::pressed(VK_LBUTTON), util::pressed(VK_RBUTTON));
+        self.later(Tick::Outside, 50);
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.watch_outside();
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {

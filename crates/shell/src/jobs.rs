@@ -312,8 +312,16 @@ pub fn files(link: &Link, query: String) {
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
         }
+        let new = |hits: &[os::files::Hit], h: &os::files::Hit| !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path));
         if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
+            let more: Vec<_> = crate::files::walk(MAX * 2, |n| smooth_core::files::fits(n, &query)).into_iter().filter(|h| new(&hits, h)).take(MAX - hits.len()).collect();
+            if !more.is_empty() && current() {
+                hits.extend(more);
+                link.send(Msg::Files(query.clone(), hits.clone()));
+            }
+        }
+        if hits.len() < MAX && current() {
+            let more = os::files::elsewhere(&query, MAX - hits.len()).into_iter().filter(|h| new(&hits, h)).collect::<Vec<_>>();
             if !more.is_empty() && current() {
                 hits.extend(more);
                 link.send(Msg::Files(query, hits));
@@ -570,12 +578,33 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 pub fn listen(link: &Link, way: u8, words: Vec<String>) {
     let link = link.clone();
     thread("voice", move || {
+        let mut words = words;
+        if way == 1 {
+            words.extend(NAMES.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+        }
         let h = smooth_platform::voice::listen(way, &words);
         // Something to look at when it does not work on some computer.
         let line = format!("{} caminho {way}: {}\n", date::stamp(os::util::local_now()), if let os::voice::Heard::Text(_) = h { "ok".into() } else { format!("{h:?}") });
         let _ = std::fs::write(data_dir().join("voz.txt"), std::fs::read_to_string(data_dir().join("voz.txt")).unwrap_or_default().lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().map(|l| format!("{l}\n")).collect::<String>() + &line);
-        link.send(Msg::Heard(h))
+        link.send(Msg::Heard(h));
+        if way == 1 {
+            learn();
+        }
     });
+}
+/// What to say to find the files that are here. Looked up beforehand: nobody should have to wait to be heard.
+static NAMES: Mutex<Vec<String>> = Mutex::new(vec![]);
+pub fn learn_files() {
+    thread("learn files", learn);
+}
+fn learn() {
+    let names: Vec<String> = crate::files::walk(1500, |_| true).into_iter().map(|h| h.name).collect();
+    let mut v: Vec<String> = smooth_core::files::words(names.iter().map(|n| n.as_str()), 500).into_iter().map(|w| format!("procurar {w}")).collect();
+    for n in names.iter().take(250) {
+        let stem = n.rsplit_once('.').map_or(n.as_str(), |x| x.0).replace(['_', '-', '(', ')'], " ");
+        v.push(format!("procurar {}", stem.split_whitespace().collect::<Vec<_>>().join(" ")));
+    }
+    *NAMES.lock().unwrap_or_else(|e| e.into_inner()) = v;
 }
 pub fn choose_file(link: &Link, folder: usize) {
     let link = link.clone();

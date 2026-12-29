@@ -11,6 +11,8 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 
 pub const W: f32 = 300.0;
+/// Where the service itself shows the limits.
+pub const USAGE: &str = "https://claude.ai/settings/usage";
 const PAD: f32 = 16.0;
 const HEAD: f32 = 26.0;
 const EVENT: f32 = 34.0;
@@ -218,7 +220,7 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             let v = limits(st);
             let to = Act::Open(What::Settings(Page::Ai));
             // Numbers from before the limit started over say nothing about it.
-            let page = Act::Url("https://claude.ai/settings/usage".into());
+            let page = Act::Url(USAGE.into());
             if v.is_empty() {
                 return quiet(ui, all, g::BOLT, "Limites de IA", "Clique para conectar o Claude", to);
             }

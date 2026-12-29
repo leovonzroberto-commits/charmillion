@@ -20,6 +20,8 @@ pub enum Order {
     Ai,
     ClearNotes,
     Shot,
+    /// To look for something, but not what.
+    Ask,
     Nothing,
 }
 
@@ -105,7 +107,9 @@ pub fn understand(said: &str) -> Order {
         "onde" => (Order::Find, without(&words[1..], &["esta", "estao", "ta", "fica", "ficou", "o", "a", "os", "as", "meu", "minha", "arquivo", "pasta"]).join(" ")),
         _ => (Order::Find, words.join(" ")),
     };
-    if what.is_empty() {
+    if what.is_empty() && matches!(o(String::new()), Order::Find(_)) {
+        Order::Ask
+    } else if what.is_empty() {
         Order::Nothing
     } else {
         o(what)
@@ -142,6 +146,8 @@ mod tests {
         assert_eq!(u("nota fiscal março"), Order::Find("nota fiscal março".into()));
         assert_eq!(u("  "), Order::Nothing);
         assert_eq!(u("abrir"), Order::Nothing);
+        assert_eq!(u("procurar arquivo"), Order::Ask);
+        assert_eq!(u("Procurar"), Order::Ask);
         // Nothing that ends the session is done by ear alone.
         assert_eq!(u("desligar o computador"), Order::Find("desligar o computador".into()));
     }

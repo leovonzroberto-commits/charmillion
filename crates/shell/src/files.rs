@@ -36,6 +36,33 @@ fn read(dir: &str) -> std::result::Result<Vec<Entry>, String> {
     v.sort_by_cached_key(|e| (!e.folder, smooth_core::voice::plain(&e.name)));
     Ok(v)
 }
+/// Look through the folders of the user ourselves: the index of Windows leaves out what is hidden, and much else.
+/// Stops after `max` of them or a while.
+pub fn walk(max: usize, mut want: impl FnMut(&str) -> bool) -> Vec<smooth_platform::files::Hit> {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+    let mut todo: std::collections::VecDeque<(String, u8)> = known().into_iter().map(|p| (p.1, 0)).collect();
+    let mut out: Vec<smooth_platform::files::Hit> = vec![];
+    while let Some((dir, deep)) = todo.pop_front() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if out.len() >= max || std::time::Instant::now() > end {
+                return out;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            let folder = e.file_type().is_ok_and(|t| t.is_dir());
+            let path = e.path().to_string_lossy().into_owned();
+            if name.starts_with(['.', '~', '$']) || name == "desktop.ini" || name == "node_modules" {
+                continue;
+            }
+            if want(&name) {
+                out.push(smooth_platform::files::Hit { name, path: path.clone(), folder });
+            }
+            if folder && deep < 5 {
+                todo.push_back((path, deep + 1));
+            }
+        }
+    }
+    out
+}
 /// Copy or put in the recycle bin the way Explorer does it.
 fn operate(what: u32, from: &[String], to: Option<&str>) {
     let list = |v: &[String]| -> Vec<u16> { v.iter().flat_map(|s| s.encode_utf16().chain([0])).chain([0]).collect() };

@@ -54,6 +54,27 @@ pub fn when(now: i64, at: i64) -> (usize, &'static str) {
     }
 }
 
+/// Whether every word of a search is somewhere in a name, whatever the case and the accents.
+pub fn fits(name: &str, query: &str) -> bool {
+    let n = crate::voice::plain(name);
+    let mut words = query.split_whitespace().map(crate::voice::plain).peekable();
+    words.peek().is_some() && words.all(|w| n.contains(&w))
+}
+/// The words in the names of files that somebody might say, each once: no numbers, nothing short.
+pub fn words<'a>(names: impl Iterator<Item = &'a str>, max: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut v = vec![];
+    for n in names {
+        let stem = n.rsplit_once('.').map_or(n, |x| x.0);
+        for w in stem.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() > 3) {
+            if v.len() < max && seen.insert(crate::voice::plain(w)) {
+                v.push(w.to_lowercase());
+            }
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +86,14 @@ mod tests {
         assert_eq!(group("x.pdf", true), FOLDERS);
         assert_eq!(kind("Grok.lnk", false), "Aplicativo");
         assert!(rank(FOLDERS) < rank("Planilhas") && rank("Aplicativos") < rank(OTHER));
+    }
+    #[test]
+    fn names_are_found_by_their_words() {
+        assert!(fits("PLANILHA PV OUTUBRO 2026.xlsx", "planilha outubro"));
+        assert!(fits("Orçamento.docx", "orcamento"));
+        assert!(!fits("Orçamento.docx", "orçamento março") && !fits("a", "  "));
+        assert_eq!(words(["Pizzaria do Carlão - Cardápio.pdf", "pizzaria 2.pdf", "x1.txt"].into_iter(), 9), ["pizzaria", "carlão", "cardápio"]);
+        assert_eq!(words(["alfa beta gama"].into_iter(), 1).len(), 1);
     }
     #[test]
     fn days_count_from_midnight() {

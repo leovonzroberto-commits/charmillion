@@ -371,6 +371,10 @@ pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i3
         SetWindowRgn(hwnd(input), Some(all), false);
     }
 }
+/// The window that a click at this point of the desktop would go to.
+pub fn at(x: i32, y: i32) -> isize {
+    unsafe { id(WindowFromPoint(POINT { x, y })) }
+}
 pub fn visible(h: isize, on: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });

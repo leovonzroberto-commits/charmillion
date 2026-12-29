@@ -474,6 +474,15 @@ impl App {
                 let to = self.folder_of(&u);
                 self.files_at(to, false)
             }
+            // In a small window of its own, as if it were part of this.
+            Act::Url(u) if u == crate::views::desk::USAGE => {
+                self.close(false);
+                util::thread("usage", move || {
+                    if !util::run("msedge.exe", &format!("--app={u} --window-size=520,760"), false) {
+                        util::open(&u);
+                    }
+                });
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
@@ -577,7 +586,7 @@ impl App {
     }
     /// Listen in the way that works here.
     fn hear(&mut self) {
-        let mut words: Vec<String> = ["área de trabalho", "aumentar o volume", "abaixar o volume", "limpar notificações", "próxima", "anterior", "pausar", "temas", "widgets", "limites da IA", "tirar print", "abrir arquivos"].map(String::from).to_vec();
+        let mut words: Vec<String> = ["área de trabalho", "aumentar o volume", "abaixar o volume", "limpar notificações", "próxima", "anterior", "pausar", "temas", "widgets", "limites da IA", "tirar print", "abrir arquivos", "procurar", "procurar arquivo", "buscar arquivo"].map(String::from).to_vec();
         for name in self.st.cfg.desk.folders.iter().map(|f| f.name.clone()).chain(self.st.apps.iter().map(|a| a.name.clone())).take(150) {
             words.push(format!("abrir {name}"));
             words.push(format!("fechar {name}"));
@@ -602,6 +611,11 @@ impl App {
         let at = self.keyboard();
         let text = match h {
             Heard::Text(t) => t,
+            // Whatever is not on the list sounds like nothing to it: then Windows writes it down.
+            Heard::Silence if self.st.ear == 1 => {
+                self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
+                return self.dictate();
+            }
             Heard::Silence => return self.say("Não ouvi nada", "Clique no microfone e fale de novo"),
             Heard::Off => {
                 self.say("Ligue o reconhecimento de fala", "Abri a tela do Windows onde ele fica");
@@ -674,6 +688,10 @@ impl App {
                 self.say("Pronto", "Notificações apagadas");
             }
             Order::Shot => self.act(Act::Snip, at),
+            Order::Ask => {
+                self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
+                self.dictate()
+            }
             Order::Nothing => self.say("Não entendi", &text),
         }
     }
