@@ -205,8 +205,7 @@ impl Desk {
         for n in fuller {
             // It has taken something in.
             if let Some(s) = self.cards.iter().find(|s| s.what == What::Tile(n)) {
-                s.glass.press(true, None)?;
-                s.glass.press(false, cx.motion.bounce())?;
+                s.glass.wobble(1.0, cx.motion.bounce())?;
             }
         }
         let k = cx.scale;
@@ -272,6 +271,13 @@ impl Desk {
             }
         }
         self.hot = at;
+    }
+    /// The light in the glass that is under the pointer.
+    pub fn shine(&self, cx: &Cx, at: Option<(f32, f32)>) {
+        for s in &self.cards {
+            let on = at.filter(|(x, y)| s.rect.contains(*x, *y)).map(|(x, y)| (x * cx.scale, y * cx.scale));
+            let _ = s.glass.shine(on, cx.motion.popover());
+        }
     }
     /// The wheel over a card with more in it than there is room for.
     pub fn scroll(&mut self, cx: &Cx, x: f32, y: f32, by: f32) {
@@ -344,7 +350,10 @@ impl App {
         let Some(n) = self.desk_of(h) else { return Some(e) };
         match e {
             Ev::Move(_, x, y) => self.desk_moved(n, x, y),
-            Ev::Leave(_) => self.desk_point(n, None),
+            Ev::Leave(_) => {
+                self.desk_point(n, None);
+                self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.shine(cx, None));
+            }
             Ev::Press(_, b, x, y) => self.desk_pressed(n, b, x, y),
             Ev::Release(_, b, x, y) => self.desk_released(n, b, x, y),
             Ev::Wheel(_, d, sx, sy) => {
@@ -373,6 +382,9 @@ impl App {
         let at = d.hit(x, y).and_then(|(s, p)| Some((s.what.clone(), p?)));
         win::text_cursor(false);
         self.desk_point(n, at);
+        if self.st.cfg.look.liquid && !self.motion.reduced {
+            self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.shine(cx, Some((x, y))));
+        }
     }
     /// The pointer is on this now; an icon without words says what it is.
     fn desk_point(&mut self, n: usize, at: Option<(What, Place)>) {

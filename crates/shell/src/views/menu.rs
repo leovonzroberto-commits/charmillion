@@ -105,6 +105,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::FOLDER, "Arquivos", Act::Files(String::new())),
+                i(g::WINDOW, &if st.cfg.general.map_key.key == 0 { "Mapa".to_string() } else { format!("Mapa   {}", st.cfg.general.map_key) }, Act::Open(What::Map)),
                 i(g::CAMERA, &if st.cfg.general.snip_key.key == 0 { "Capturar tela".to_string() } else { format!("Capturar tela   {}", st.cfg.general.snip_key) }, Act::Snip),
                 i(g::MIC, "Falar", Act::Voice),
                 i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
@@ -154,6 +155,18 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::MORE, "Mais opções do Windows…", Act::Shell("menu", x.clone())));
             }
             v.extend([None, i(g::CLOSE, "Tirar da pasta", super::folder::take_out(n, x.clone()))]);
+            v
+        }
+        Menu::Subject(n) => vec![i(g::WINDOW, "Entrar", Act::Subject(*n)), i(g::EDIT, "Mudar o nome", Act::SubjectName(*n)), None, bad(g::DELETE, "Desfazer assunto", Act::SubjectEnd(*n))],
+        Menu::Thumb(h) => {
+            let now = st.subject.get(h).copied();
+            let mut v: Vec<_> = st.cfg.map.iter().enumerate().map(|(n, s)| i(if now == Some(n) { g::CHECK } else { NONE }, &s.name, Act::SubjectMove(*h, Some(n)))).collect();
+            v.push(i(if now.is_none() { g::CHECK } else { NONE }, "Sem assunto, sempre à mão", Act::SubjectMove(*h, None)));
+            v.push(None);
+            if v.len() < 12 {
+                v.push(i(g::ADD, "Novo assunto com esta janela", Act::SubjectNew(Some(*h))));
+            }
+            v.push(bad(g::CLOSE, "Fechar janela", Act::CloseWindow(*h)));
             v
         }
         Menu::Here => {

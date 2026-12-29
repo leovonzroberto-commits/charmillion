@@ -321,6 +321,26 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+/// Where a window is seen on the desktop, and whether it is maximised. `None` while it is minimised.
+pub fn frame(h: isize) -> Option<(Rect, bool)> {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(w, &mut r).ok()?;
+        }
+        (r.right > r.left && r.bottom > r.top).then(|| (from(r), IsZoomed(w).as_bool()))
+    }
+}
+/// Bring it back, as large as it was, without giving it the keyboard for long.
+pub fn restore(h: isize) {
+    unsafe {
+        let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
+    }
+}
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.

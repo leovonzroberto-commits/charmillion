@@ -37,6 +37,15 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
+        // What is thrown away bursts where it was.
+        match &a {
+            Act::NoteDismiss(_) | Act::NotesClear | Act::StashDelete(_) | Act::StashClear | Act::TodoDelete(_) | Act::EventDelete(_) | Act::Recycle(_) | Act::FolderUndo(_) | Act::SubjectEnd(_) => self.burst(at.monitor, at.from),
+            Act::Unpin(id) => {
+                let place = self.screen(at.monitor).and_then(|s| s.icon(id).map(|r| smooth_core::rect(r.x / s.scale, r.y / s.scale, r.w / s.scale, r.h / s.scale)));
+                self.burst(at.monitor, place.unwrap_or(at.from));
+            }
+            _ => {}
+        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::App(id) | Act::Launch(id) if self.st.cfg.desk.files && id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.windows_of(&id, at.monitor).is_empty() => self.files_at(None, false),
@@ -314,6 +323,48 @@ impl App {
                 Ok(()) => self.quit(),
                 Err(e) => self.say(tr("That did not work"), &e.message()),
             },
+            Act::Subject(n) => self.enter(n, None),
+            Act::SubjectAll => self.enter_all(),
+            Act::SubjectWindow(h) => match self.st.subject.get(&h).copied() {
+                Some(n) => self.enter(n, Some(h)),
+                None => {
+                    self.close(false);
+                    wins::activate(h);
+                }
+            },
+            Act::SubjectNew(h) => {
+                let v: Vec<isize> = match h {
+                    Some(h) => vec![h],
+                    None => self.st.wins.iter().filter(|w| !w.minimized && !self.st.subject.contains_key(&w.hwnd)).map(|w| w.hwnd).collect(),
+                };
+                let n = self.st.cfg.map.len();
+                if n >= 9 || v.is_empty() {
+                    return;
+                }
+                self.set(|c| c.map.push(smooth_core::config::Subject { name: format!("Assunto {}", n + 1), ..Default::default() }));
+                for h in v {
+                    self.belong(h, Some(n));
+                }
+                // Those windows are what is on the screen already.
+                self.st.here = self.st.here.or(Some(n).filter(|_| h.is_none()));
+                self.name_subject(n);
+            }
+            Act::SubjectMove(h, n) => self.belong(h, n),
+            Act::SubjectName(n) => self.name_subject(n),
+            Act::SubjectEnd(n) => {
+                self.set(|c| {
+                    if n < c.map.len() {
+                        c.map.remove(n);
+                    }
+                });
+                let after = |x: usize| if x > n { x - 1 } else { x };
+                self.st.subject.retain(|_, x| *x != n);
+                self.st.subject.values_mut().for_each(|x| *x = after(*x));
+                self.st.used = self.st.used.drain().filter(|u| u.0 != n).map(|(x, h)| (after(x), h)).collect();
+                self.st.here = self.st.here.filter(|x| *x != n).map(after);
+                self.st.naming = None;
+                self.dirty |= topic::VIEW;
+            }
             Act::ShowAll => {
                 let files = self.st.cfg.desk.folders.iter().flat_map(|f| f.items.clone()).filter(|i| crate::views::folder::is_file(i)).collect();
                 self.set(|c| c.desk.tuck = false);
@@ -669,9 +720,78 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
+    /// Work on a subject. Its windows come back, those of the others get out of the way, and what has none stays.
+    pub fn enter(&mut self, n: usize, to: Option<isize>) {
+        let Some(name) = self.st.cfg.map.get(n).map(|s| s.name.clone()) else { return };
+        if let Some(h) = self.st.here {
+            // Where the user was is where they come back to.
+            let last = self.st.active;
+            if self.st.subject.get(&last) == Some(&h) {
+                self.st.used.insert(h, last);
+            }
+        }
+        self.close(false);
+        if self.run.hands_off {
+            return;
+        }
+        let of = |h: isize| self.st.subject.get(&h).copied();
+        for w in self.st.wins.iter().filter(|w| !w.minimized && of(w.hwnd).is_some_and(|m| m != n)) {
+            wins::minimize(w.hwnd);
+        }
+        let mine: Vec<&wins::Win> = self.st.wins.iter().filter(|w| of(w.hwnd) == Some(n)).collect();
+        for w in mine.iter().filter(|w| w.minimized) {
+            wins::restore(w.hwnd);
+        }
+        let front = to.or(self.st.used.get(&n).copied()).filter(|h| mine.iter().any(|w| w.hwnd == *h)).or(mine.first().map(|w| w.hwnd));
+        let sub = if mine.is_empty() { "Nada aberto ainda. O que você abrir agora fica aqui" } else { "O que você abrir agora fica neste assunto" };
+        if let Some(h) = front {
+            wins::activate(h);
+        }
+        self.st.here = Some(n);
+        self.say(&name, sub);
+    }
+    pub fn enter_all(&mut self) {
+        self.close(false);
+        if self.run.hands_off {
+            return;
+        }
+        for w in self.st.wins.iter().filter(|w| w.minimized && self.st.subject.contains_key(&w.hwnd)) {
+            wins::restore(w.hwnd);
+        }
+        self.st.here = None;
+        self.say("Todos os assuntos", "As janelas estão de volta");
+    }
+    /// Put a window into a subject, now and whenever it is there again.
+    fn belong(&mut self, h: isize, n: Option<usize>) {
+        let key = self.st.wins.iter().find(|w| w.hwnd == h).and_then(|w| smooth_core::map::key(&w.exe, &w.title));
+        if let Some(k) = key {
+            self.set(|c| {
+                c.map.iter_mut().for_each(|s| s.windows.retain(|x| *x != k));
+                if let Some(s) = n.and_then(|n| c.map.get_mut(n)) {
+                    s.windows.push(k);
+                    // The oldest are the least likely to come back.
+                    let over = s.windows.len().saturating_sub(60);
+                    s.windows.drain(..over);
+                }
+            });
+        }
+        match n {
+            Some(n) => self.st.subject.insert(h, n),
+            None => self.st.subject.remove(&h),
+        };
+        self.dirty |= topic::VIEW;
+    }
+    fn name_subject(&mut self, n: usize) {
+        let Some(s) = self.st.cfg.map.get(n) else { return };
+        let name = s.name.clone();
+        self.st.naming = Some(n);
+        self.st.drafts.insert(Field::Subject, smooth_core::edit::TextBox::new(&name));
+        self.set_field(Some(Field::Subject));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
     /// Tell Windows which keys are ours. While new ones are being chosen none are, or they would do what they did before.
-    /// Says for each of the two whether it is free.
-    pub fn hotkeys(&self) -> [bool; 2] {
+    /// Says for each of them whether it is free.
+    pub fn hotkeys(&self) -> [bool; 3] {
         use crate::win;
         use smooth_core::combo::Combo;
         let g = &self.st.cfg.general;
@@ -679,7 +799,7 @@ impl App {
         let print = |ctrl| on(if g.print_key { Combo::with(ctrl, false, false, 0x2C) } else { Combo::default() });
         let h = self.link_host();
         // Whoever asked for something of their own comes before what is there by default.
-        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key))];
+        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key)), win::hotkey(h, win::MAP, on(g.map_key))];
         for (n, ctrl) in win::PRINT.into_iter().zip([false, true]) {
             win::hotkey(h, n, print(ctrl));
         }
@@ -697,7 +817,9 @@ impl App {
         let [ctrl, alt, shift, win] = held;
         let c = Combo { ctrl, alt, shift, win, key };
         let g = self.st.cfg.general.clone();
-        let (old, other) = if what == Shortcut::Snip { (g.snip_key, g.speak_key) } else { (g.speak_key, g.snip_key) };
+        let all = [g.snip_key, g.speak_key, g.map_key];
+        let old = all[what as usize];
+        let taken = all.iter().enumerate().any(|(n, o)| n != what as usize && *o == c);
         if key == 0x1B && !ctrl && !alt && !win {
             self.hotkeys();
             return;
@@ -706,7 +828,7 @@ impl App {
             self.hotkeys();
             return self.say("Esse não serve", "Junte Ctrl, Alt ou Win, ou use uma tecla F");
         }
-        if c == other {
+        if taken {
             self.hotkeys();
             return self.say("Esse já está em uso aqui", &format!("{c} já é do outro atalho"));
         }
@@ -714,8 +836,9 @@ impl App {
             a.set(|cfg| match what {
                 Shortcut::Snip => cfg.general.snip_key = c,
                 Shortcut::Speak => cfg.general.speak_key = c,
+                Shortcut::Map => cfg.general.map_key = c,
             });
-            a.hotkeys()[(what == Shortcut::Speak) as usize]
+            a.hotkeys()[what as usize]
         };
         if put(self, c) {
             self.say("Atalho novo", &c.to_string());
@@ -1109,6 +1232,7 @@ impl App {
                 }
             }
             Field::File => self.rename_done(true),
+            Field::Subject => self.set_field(None),
             Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }
     }
@@ -1118,6 +1242,13 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Subject => {
+                let n = self.st.naming.take();
+                self.dirty |= topic::VIEW;
+                if let Some(n) = n.filter(|_| !t.is_empty()) {
+                    self.set(|c| c.map.get_mut(n).into_iter().for_each(|s| s.name.clone_from(&t)));
+                }
+            }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Folder => {
                 if let Some(What::Folder(n)) = self.panel().cloned().filter(|_| !t.is_empty()) {

@@ -155,6 +155,8 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.poke(&key, Poke::Lift);
+                        self.sway = (x, 0.0);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
@@ -342,6 +344,9 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        if let (Some((_, slot, _)), true) = (hit, self.st.cfg.look.liquid && !self.motion.reduced) {
+            self.screens[n].shine(slot, at, self.motion);
+        }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -354,6 +359,7 @@ impl App {
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
+                self.screens[k].shine(slot, None, self.motion);
                 if let Slot::Bar(i) = slot {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
@@ -542,7 +548,7 @@ impl App {
         let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
         // Letting go always counts, whatever the island has become since.
         if !down || island && !self.motion.reduced {
-            let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| if cx.motion.rich() { s.glass.jelly(down, on) } else { s.glass.press(down, on) });
         }
     }
 
@@ -566,6 +572,10 @@ impl App {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
+                if let (Act::App(id), Slot::Bar(Island::Apps)) = (&spot.act, slot) {
+                    let id = id.clone();
+                    self.wave_from_icon(n, &id);
+                }
                 match button {
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
@@ -663,6 +673,7 @@ impl App {
                 (self.st.sound.volume, self.st.sound.muted) = (v, false);
                 let _ = self.to.audio.send(audio::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
+                self.pulse(v, false);
             }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
@@ -677,6 +688,7 @@ impl App {
                 }
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
+                self.pulse(v, true);
             }
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
@@ -703,6 +715,13 @@ impl App {
             s.page.held = Some(id.clone());
             s.page.carry(&id, x - s.rect.x, scale)
         });
+        // It hangs back behind the pointer; while that rests it hangs straight.
+        if self.motion.rich() {
+            self.sway = (x, self.sway.1 * 0.7 + (x - self.sway.0) * 0.9);
+            let lean = -self.sway.1.clamp(-20.0, 20.0);
+            self.poke(&id, Poke::Lean(lean));
+            self.after(Tick::Sway, 90);
+        }
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
@@ -716,13 +735,23 @@ impl App {
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, id: &str) {
+        self.cancel(Tick::Sway);
+        self.poke(id, Poke::Land);
+        self.wave_from_icon(n, id);
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// A wave around the icon of an app.
+    fn wave_from_icon(&mut self, n: usize, id: &str) {
+        let (motion, col) = (self.motion, self.st.pal.accent.alpha(0.75));
+        let Some(r) = self.screens[n].icon(id) else { return };
+        let k = self.screens[n].scale;
+        self.screens[n].ripple(motion, rect(r.x / k, r.y / k, r.w / k, r.h / k), 11.0, 15.0, col);
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
@@ -769,6 +798,7 @@ impl App {
             self.st.sound.muted = false;
         }
         self.volume_shown();
+        self.pulse(self.st.sound.volume, false);
     }
     pub fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
@@ -939,6 +969,19 @@ impl App {
         }
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        // On the map a number is enough.
+        if self.panel() == Some(&What::Map) && self.st.field.is_none() && !menu && !ctrl {
+            let digit = match k.0 {
+                0x30..=0x39 => Some(k.0 - 0x30),
+                0x60..=0x69 => Some(k.0 - 0x60),
+                _ => None,
+            };
+            match digit {
+                Some(0) => return self.enter_all(),
+                Some(n) => return self.enter(n as usize - 1, None),
+                None => {}
+            }
+        }
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {

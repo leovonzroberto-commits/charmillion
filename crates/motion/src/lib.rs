@@ -251,6 +251,17 @@ impl Motion {
     pub fn sweep(&self) -> Duration {
         self.time(900.0)
     }
+    /// Glass that flows between a window and its icon.
+    pub fn flow(&self) -> Duration {
+        self.time(400.0)
+    }
+    /// A ring on the way out, and drops until they are dry.
+    pub fn ripple(&self) -> Duration {
+        self.time(560.0)
+    }
+    pub fn splash(&self) -> Duration {
+        self.time(700.0)
+    }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)

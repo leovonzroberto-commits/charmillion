@@ -199,6 +199,8 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub desk: Desk,
+    /// The subjects of the map.
+    pub map: Vec<Subject>,
     pub feeds: Feeds,
     pub ai: Ai,
 }
@@ -219,6 +221,7 @@ pub struct General {
     /// What cuts something out of the screen, and what listens. Empty: nothing does.
     pub snip_key: Combo,
     pub speak_key: Combo,
+    pub map_key: Combo,
     /// The Print Screen key cuts too, if Windows lets go of it.
     pub print_key: bool,
     /// The voice typing of Windows, with a window of its own, takes over when ours does not understand.
@@ -246,6 +249,8 @@ pub struct Look {
     pub speed: MotionSpeed,
     /// More animations than are needed.
     pub lively: bool,
+    /// Glass that looks thick and wet.
+    pub liquid: bool,
     pub marquee: bool,
     pub album_colour: bool,
     /// The edge of the glass in the accent colour.
@@ -412,6 +417,7 @@ impl Default for General {
             alt_tab: true,
             snip_key: Combo::with(true, true, false, 0x50),
             speak_key: Combo::with(true, true, false, 0x46),
+            map_key: Combo::with(true, true, false, 0x4D),
             print_key: true,
             snip_edit: true,
             dictation: false,
@@ -435,6 +441,7 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             lively: true,
+            liquid: true,
             marquee: true,
             album_colour: true,
             rim: false,
@@ -555,6 +562,15 @@ impl Desk {
             }
         }
     }
+}
+
+/// Windows that belong together, whatever program they are of.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Subject {
+    pub name: String,
+    /// Those that are known again, by `map::key`.
+    pub windows: Vec<String>,
 }
 
 /// Everything that makes up the looks of the bar.
@@ -684,6 +700,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             desk: section(&t, "desk"),
+            map: section(&t, "map"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };

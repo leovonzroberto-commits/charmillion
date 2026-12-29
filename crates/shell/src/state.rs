@@ -34,6 +34,8 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// Every subject with its windows.
+    Map,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -80,6 +82,9 @@ pub enum Menu {
     Entry(String, bool),
     /// The folder on show in the file manager.
     Here,
+    /// A subject of the map, and a window in it.
+    Subject(usize),
+    Thumb(isize),
     Bar,
     Power,
     /// The languages to choose from.
@@ -143,6 +148,8 @@ pub enum Field {
     Find,
     /// What a look of the bar is to be called.
     Layout,
+    /// The name of a subject of the map.
+    Subject,
 }
 
 /// What a combination of keys of the user's own does.
@@ -150,6 +157,7 @@ pub enum Field {
 pub enum Shortcut {
     Snip,
     Speak,
+    Map,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -277,6 +285,16 @@ pub enum Act {
     MicTry,
     /// Nothing on the desktop stays hidden.
     ShowAll,
+    /// Work on this subject: its windows come, those of the others go.
+    Subject(usize),
+    /// All windows again.
+    SubjectAll,
+    SubjectWindow(isize),
+    /// A new one with this window, or with all that are open and have none.
+    SubjectNew(Option<isize>),
+    SubjectMove(isize, Option<usize>),
+    SubjectName(usize),
+    SubjectEnd(usize),
     /// In place of the taskbar of Windows, or beside it.
     Full(bool),
     /// Show how the open folder could be split up; leave a kind out of that; do it; take it back.
@@ -543,6 +561,12 @@ pub struct State {
     pub loud: f32,
     pub mics: Vec<smooth_platform::audio::Device>,
     pub mic: String,
+    /// Which subject a window belongs to, the one that is being worked on, and the one that is getting a name.
+    pub subject: HashMap<isize, usize>,
+    pub here: Option<usize>,
+    pub naming: Option<usize>,
+    /// The window used last in each subject.
+    pub used: HashMap<usize, isize>,
     /// The microphone is on.
     pub listening: bool,
     /// What was heard last.
@@ -641,6 +665,10 @@ impl State {
             ear: 0,
             using: vec![],
             recording: None,
+            subject: HashMap::new(),
+            here: None,
+            naming: None,
+            used: HashMap::new(),
             sorting: false,
             staying: vec![],
             unsorted: None,

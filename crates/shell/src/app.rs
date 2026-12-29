@@ -4,7 +4,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke, LEAP};
+use crate::surface::{Place, Poke, LEAP, STEP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
@@ -64,6 +64,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// What is carried hangs straight again.
+    Sway,
     Apps,
     Files,
     Towns,
@@ -223,6 +225,11 @@ pub struct App {
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
+    /// Where every window was seen last, and whether it was maximised.
+    frames: HashMap<isize, (Rect, bool)>,
+    level_at: Option<Instant>,
+    /// Where an app that is carried along the bar was last, and how fast it goes.
+    pub sway: (f32, f32),
     bubble: (isize, smooth_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
@@ -328,6 +335,9 @@ impl App {
             pasting: None,
             flight: None,
             shots: Default::default(),
+            frames: HashMap::new(),
+            level_at: None,
+            sway: (0.0, 0.0),
             bubble: Default::default(),
             sketch: None,
             taking: None,
@@ -653,6 +663,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                self.resized();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -670,6 +681,13 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Sway => {
+                if let crate::input::Grab::App(id, _) = &self.grab {
+                    let id = id.clone();
+                    self.sway.1 = 0.0;
+                    self.poke(&id, Poke::Lean(0.0));
+                }
+            }
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -801,7 +819,10 @@ impl App {
                 }
             }
             Ev::Hotkey(n) => {
-                if n == win::SPEAK {
+                if n == win::MAP {
+                    let there = self.panel() == Some(&What::Map);
+                    if there { self.close(true) } else { self.open(What::Map, Some(self.here()), None) }
+                } else if n == win::SPEAK {
                     let at = self.keyboard();
                     self.act(Act::Voice, at);
                 } else {
@@ -1028,6 +1049,10 @@ impl App {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if turned {
+                        let v = if self.st.sound.muted { 0.0 } else { self.st.sound.volume };
+                        self.pulse(v, false);
+                    }
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
@@ -1041,8 +1066,12 @@ impl App {
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                    let turned = v.iter().find(|x| st.screens.iter().any(|o| o.monitor == x.monitor && (o.level - x.level).abs() > 0.004)).map(|x| x.level);
                     st.screens = v;
                     self.dirty |= topic::SOUND;
+                    if let Some(l) = turned {
+                        self.pulse(l, true);
+                    }
                 }
             }
             Msg::Schemes((mode, plans)) => {
@@ -1582,7 +1611,23 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
-        (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        // A document that is known goes where it belongs; anything else that opens belongs to what is being worked on.
+        let new: Vec<isize> = list.iter().map(|w| w.hwnd).filter(|h| !st.wins.iter().any(|w| w.hwnd == *h)).collect();
+        for w in &list {
+            let fresh = new.contains(&w.hwnd);
+            let renamed = !st.wins.iter().any(|o| o.hwnd == w.hwnd && o.title == w.title);
+            if st.subject.contains_key(&w.hwnd) || !(fresh || renamed) {
+                continue;
+            }
+            let known = smooth_core::map::key(&w.exe, &w.title).and_then(|k| st.cfg.map.iter().position(|s| s.windows.contains(&k)));
+            if let Some(n) = known.or(st.here.filter(|_| fresh)) {
+                st.subject.insert(w.hwnd, n);
+            }
+        }
+        st.subject.retain(|h, _| owner.contains_key(h));
+        let (before, owned) = (std::mem::replace(&mut st.wins, list), std::mem::replace(&mut st.owner, owner));
+        st.tasks = tasks;
+        self.stream(&before, &owned);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1727,6 +1772,12 @@ impl App {
         let b = power::battery();
         if b != before {
             self.st.battery = b;
+            let on = |b: &Option<power::Battery>| b.as_ref().is_some_and(|b| b.plugged);
+            if on(&self.st.battery) && !on(&before) && before.is_some() {
+                // Power goes in: green light from the pill.
+                let (motion, col) = (self.motion, smooth_core::color::rgb(0x7be495));
+                self.screens.iter_mut().for_each(|s| s.level(motion, 1.0, true, col));
+            }
             self.dirty |= topic::POWER;
         }
         power_source_changed(before, b)
@@ -2042,6 +2093,89 @@ impl App {
             self.knock();
             self.dirty |= topic::NOTES;
         }
+    }
+    /// Remember where the windows are, and let glass flow for what has become of them: into the icon when they
+    /// are put away, out of it when they come, to nothing when they are closed.
+    fn stream(&mut self, before: &[wins::Win], owned: &HashMap<isize, String>) {
+        let was = std::mem::take(&mut self.frames);
+        for w in &self.st.wins {
+            if let Some(f) = wins::frame(w.hwnd).or(was.get(&w.hwnd).copied()) {
+                self.frames.insert(w.hwnd, f);
+            }
+        }
+        // On another virtual desktop, or put away by its program: not on the list, but not gone either.
+        for (h, f) in &was {
+            if !self.frames.contains_key(h) && wins::exists(*h) {
+                self.frames.insert(*h, *f);
+            }
+        }
+        if !self.motion.rich() || self.game || before.is_empty() || self.run.hands_off {
+            return;
+        }
+        // Where from, where to, and whose; at most a few, or nothing can be made out.
+        enum Way { In, Out, Gone }
+        let mut ways = vec![];
+        for o in before {
+            match self.st.wins.iter().find(|w| w.hwnd == o.hwnd) {
+                None if !o.minimized && !wins::exists(o.hwnd) => ways.push((o.hwnd, owned.get(&o.hwnd).cloned(), Way::Gone)),
+                None => {}
+                Some(w) if w.minimized && !o.minimized => ways.push((o.hwnd, owned.get(&o.hwnd).cloned(), Way::In)),
+                Some(w) if !w.minimized && o.minimized => ways.push((o.hwnd, owned.get(&o.hwnd).cloned(), Way::Out)),
+                _ => {}
+            }
+        }
+        for w in self.st.wins.iter().filter(|w| !w.minimized && !was.contains_key(&w.hwnd) && !before.iter().any(|o| o.hwnd == w.hwnd)) {
+            ways.push((w.hwnd, self.st.owner.get(&w.hwnd).cloned(), Way::Out));
+        }
+        let (motion, col) = (self.motion, self.st.pal.accent);
+        for (h, id, way) in ways.into_iter().take(6) {
+            let Some((r, _)) = self.frames.get(&h).or(was.get(&h)).copied() else { continue };
+            let Some(s) = self.screens.iter_mut().find(|s| r.cx() >= s.m.x as f32 && r.cx() < (s.m.x + s.m.w) as f32 && r.cy() >= s.m.y as f32 && r.cy() < (s.m.y + s.m.h) as f32) else { continue };
+            let icon = id.as_ref().and_then(|i| s.icon(i)).map(|q| q.offset(s.m.x as f32, s.m.y as f32));
+            let away = !matches!(way, Way::Out);
+            match (way, icon) {
+                (Way::In, Some(q)) => s.flow(motion, (r, 10.0), (q, 12.0), col),
+                (Way::Out, Some(q)) => s.flow(motion, (q, 12.0), (r, 10.0), col),
+                (Way::Gone, _) => {
+                    s.flow(motion, (r, 10.0), (r.inset(r.w * 0.40, r.h * 0.40), 60.0), col);
+                    let at = s.desktop_point(r.cx() as i32, r.cy() as i32);
+                    s.splash(motion, at, 1.5, col);
+                }
+                _ => {}
+            }
+            if let Some(i) = id {
+                self.poke(&i, if away { Poke::Dip } else { Poke::Hop(STEP) });
+            }
+        }
+    }
+    /// A window that was made larger or smaller at one go leaves a trace of glass.
+    fn resized(&mut self) {
+        let (motion, col) = (self.motion, self.st.pal.accent);
+        for h in self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect::<Vec<_>>() {
+            let Some(now) = wins::frame(h) else { continue };
+            let Some(old) = self.frames.insert(h, now).filter(|o| o.1 != now.1 && !self.game) else { continue };
+            let (x, y) = (now.0.cx(), now.0.cy());
+            if let Some(s) = self.screens.iter_mut().find(|s| x >= s.m.x as f32 && x < (s.m.x + s.m.w) as f32 && y >= s.m.y as f32 && y < (s.m.y + s.m.h) as f32) {
+                s.flow(motion, (old.0, 10.0), (now.0, 10.0), col);
+            }
+        }
+    }
+    /// Something at this place of a screen is gone for good.
+    pub fn burst(&mut self, monitor: isize, r: smooth_core::Rect) {
+        let (motion, col) = (self.motion, self.st.pal.accent);
+        if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
+            s.splash(motion, (r.cx(), r.cy()), 1.0, col);
+        }
+    }
+    /// The volume or the brightness was changed: shown at the pill, but not more often than can be seen.
+    pub fn pulse(&mut self, v: f32, light: bool) {
+        if self.level_at.is_some_and(|t| t.elapsed() < Duration::from_millis(110)) || self.game {
+            return;
+        }
+        self.level_at = Some(Instant::now());
+        let col = if light { smooth_core::color::rgb(0xffd58a) } else { self.st.pal.accent };
+        let motion = self.motion;
+        self.screens.iter_mut().for_each(|s| s.level(motion, v, light, col));
     }
     /// Light from the pointer over the screen it is on.
     pub fn light(&mut self, col: smooth_core::color::Color, time: Duration) {

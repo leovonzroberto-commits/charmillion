@@ -311,6 +311,7 @@ fn home() -> HSTRING {
 }
 pub const SPEAK: i32 = 3;
 pub const SNIP: i32 = 4;
+pub const MAP: i32 = 5;
 /// Print Screen, alone and with Ctrl.
 pub const PRINT: [i32; 2] = [1, 2];
 /// Have a combination of keys told to us wherever the user is; an empty one gives it back. `false`: it belongs to

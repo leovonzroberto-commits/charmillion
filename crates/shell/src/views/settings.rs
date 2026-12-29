@@ -441,7 +441,8 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
-            l.toggle("Mais animações", "Widgets entram em sequência, janelas chegam com molejo e a luz cruza a tela ao trocar o tema", cfg.look.lively, |c| c.look.lively ^= true);
+            l.toggle("Vidro líquido", "Borda grossa que pega a luz, brilho em cima e um reflexo que segue o mouse", cfg.look.liquid, |c| c.look.liquid ^= true);
+            l.toggle("Mais animações", "Ondas no clique, gotas ao excluir, janelas que escorrem para o ícone e vidro que balança", cfg.look.lively, |c| c.look.lively ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
@@ -578,6 +579,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Seus atalhos");
             for (what, title, sub, now) in [
                 (Shortcut::Snip, "Capturar tela", "Clique no atalho e aperte as teclas que quiser", cfg.general.snip_key),
+                (Shortcut::Map, "Mapa", "Suas janelas por assunto", cfg.general.map_key),
                 (Shortcut::Speak, "Falar", "Abrir, procurar e fechar por voz", cfg.general.speak_key),
             ] {
                 let on = st.recording == Some(what);

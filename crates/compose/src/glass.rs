@@ -41,6 +41,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// It looks thick and wet, with this many pixels to a unit; `None` for a plain pane.
+    pub liquid: Option<f32>,
 }
 
 impl GlassStyle {
@@ -55,7 +57,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, liquid: None })
     }
 }
 
@@ -107,6 +109,15 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// What makes it look thick: the light in its edge and on its top, and where the pointer is.
+    wet: RefCell<Option<Wet>>,
+}
+struct Wet {
+    edge: ShapeVisual,
+    top: SpriteVisual,
+    spot: SpriteVisual,
+    reach: f32,
+    lit: Cell<bool>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -183,6 +194,7 @@ impl Glass {
             bare: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            wet: RefCell::new(None),
         })
     }
 
@@ -204,6 +216,10 @@ impl Glass {
         let to = if on { 0.0 } else { 1.0 };
         for v in [&self.backdrop, &self.tint, &self.shadow] {
             fade(v, None, to, time, Duration::ZERO)?;
+        }
+        if let Some(w) = &*self.wet.borrow() {
+            fade(&w.edge, None, to, time, Duration::ZERO)?;
+            fade(&w.top, None, to, time, Duration::ZERO)?;
         }
         fade(&self.rim, None, to, time, Duration::ZERO)
     }
@@ -267,10 +283,116 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
+        self.soak(s.liquid, p)?;
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// Make it look like something poured: light runs around inside its edge as in a lens, its top
+    /// shines, and there is a light where the pointer is.
+    fn soak(&self, k: Option<f32>, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let body = self.tint.Parent()?.Children()?;
+        if let Some(w) = self.wet.take() {
+            self.root.Children()?.Remove(&w.edge)?;
+            body.Remove(&w.top)?;
+            body.Remove(&w.spot)?;
+        }
+        let Some(k) = k else { return Ok(()) };
+        let white = Color::WHITE;
+        let slope = |to: (f32, f32), stops: &[(f32, Color)]| -> Result<CompositionLinearGradientBrush> {
+            let b = c.CreateLinearGradientBrush()?;
+            b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            b.SetEndPoint(Vector2 { X: to.0, Y: to.1 })?;
+            stops.iter().try_for_each(|(t, col)| b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*t, ui_color(*col))?))?;
+            Ok(b)
+        };
+        let edge = c.CreateShapeVisual()?;
+        edge.SetSize(self.rim.Size()?)?;
+        // The far side of a thick edge is darker, which is what makes it look thick.
+        let shade = if p.dark { Color::BLACK.alpha(0.16) } else { Color::BLACK.alpha(0.07) };
+        let lines = [
+            (7.0 * k, 4.5 * k, slope((1.0, 1.0), &[(0.0, white.alpha(0.20)), (0.30, white.alpha(0.03)), (0.62, shade), (1.0, white.alpha(0.13))])?),
+            (3.0 * k, 2.4 * k, slope((1.0, 1.0), &[(0.0, white.alpha(0.38)), (0.24, white.alpha(0.05)), (0.72, white.alpha(0.02)), (1.0, white.alpha(0.26))])?),
+            (1.3 * k, 0.8 * k, slope((1.0, 1.0), &[(0.0, white.alpha(0.90)), (0.22, white.alpha(0.18)), (0.70, white.alpha(0.08)), (1.0, white.alpha(0.62))])?),
+        ];
+        for (thick, i, brush) in lines {
+            let g = c.CreateRoundedRectangleGeometry()?;
+            for (n, e) in [
+                (h!("Offset"), format!("Vector2(g.px - g.w * g.ax + {i}, g.py - g.h * g.ay + {i})")),
+                (h!("Size"), format!("Vector2(Max(g.w - {0}, 0), Max(g.h - {0}, 0))", i * 2.0)),
+                (h!("CornerRadius"), format!("Vector2(Max(Min(g.r, g.h / 2) - {i}, 0), Max(Min(g.r, g.h / 2) - {i}, 0))")),
+            ] {
+                g.StartAnimation(n, &self.expr(&HSTRING::from(e))?)?;
+            }
+            let shape = c.CreateSpriteShapeWithGeometry(&g)?;
+            shape.SetStrokeThickness(thick)?;
+            shape.SetStrokeBrush(&brush)?;
+            edge.Shapes()?.Append(&shape)?;
+        }
+        let top = c.CreateSpriteVisual()?;
+        top.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+        top.StartAnimation(h!("Size"), &self.expr(&HSTRING::from(format!("Vector2(g.w, Min(g.h * 0.55, {}))", 90.0 * k)))?)?;
+        let shine = if p.dark { 0.13 } else { 0.30 };
+        top.SetBrush(&slope((0.0, 1.0), &[(0.0, white.alpha(shine)), (0.45, white.alpha(shine * 0.35)), (1.0, white.alpha(0.0))])?)?;
+        let reach = 150.0 * k;
+        let spot = c.CreateSpriteVisual()?;
+        spot.SetSize(Vector2 { X: reach * 2.0, Y: reach * 2.0 })?;
+        let b = c.CreateRadialGradientBrush()?;
+        let glow = if p.dark { 0.20 } else { 0.42 };
+        for (t, a) in [(0.0, glow), (0.3, glow * 0.6), (0.65, glow * 0.16), (1.0, 0.0)] {
+            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(t, ui_color(white.alpha(a)))?)?;
+        }
+        spot.SetBrush(&b)?;
+        spot.SetOpacity(0.0)?;
+        // Above the colour of the glass, below what is written on it.
+        body.InsertAbove(&top, &self.tint)?;
+        body.InsertAbove(&spot, &top)?;
+        self.root.Children()?.InsertAbove(&edge, &self.rim)?;
+        if self.bare.get() {
+            edge.SetOpacity(0.0)?;
+            top.SetOpacity(0.0)?;
+        }
+        self.wet.replace(Some(Wet { edge, top, spot, reach, lit: Cell::new(false) }));
+        Ok(())
+    }
+    /// The pointer is here, or no longer on it.
+    pub fn shine(&self, at: Option<(f32, f32)>, time: Duration) -> Result<()> {
+        let wet = self.wet.borrow();
+        let Some(w) = wet.as_ref() else { return Ok(()) };
+        if let Some((x, y)) = at {
+            w.spot.SetOffset(Vector3 { X: x - w.reach, Y: y - w.reach, Z: 0.0 })?;
+        }
+        let on = at.is_some() && !self.bare.get();
+        if w.lit.replace(on) != on {
+            fade(&w.spot, None, if on { 1.0 } else { 0.0 }, if on { time } else { time * 2 }, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    /// Give way like jelly: what it loses in height it gains in width. The two sides swing back
+    /// at different speeds, so it wobbles.
+    pub fn jelly(&self, down: bool, on: Option<Spring>) -> Result<()> {
+        if self.pressed.replace(down) == down {
+            return Ok(());
+        }
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        let more = |s: Spring| Spring::new(s.omega * 1.3, s.zeta * 0.8);
+        let (x, y) = if down { (1.0 + (0.05f32).min(0.22 * r.h / r.w.max(1.0)), 0.90) } else { (1.0, 1.0) };
+        go(&self.root, h!("Scale.X"), None, x, on, Duration::ZERO)?;
+        go(&self.root, h!("Scale.Y"), None, y, if down { on } else { on.map(more) }, Duration::ZERO)
+    }
+    /// One wobble by itself.
+    pub fn wobble(&self, k: f32, on: Option<Spring>) -> Result<()> {
+        if self.pressed.get() || on.is_none() {
+            return Ok(());
+        }
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        go(&self.root, h!("Scale.X"), Some(1.0 + 0.07 * k), 1.0, on, Duration::ZERO)?;
+        go(&self.root, h!("Scale.Y"), Some(1.0 - 0.12 * k), 1.0, on.map(|s| Spring::new(s.omega * 1.3, s.zeta * 0.8)), Duration::ZERO)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

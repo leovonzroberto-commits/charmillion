@@ -241,6 +241,10 @@ pub enum Poke {
     /// So many units high.
     Hop(f32),
     Dip,
+    /// Taken up, leaning by so many degrees as it is carried, and put down.
+    Lift,
+    Lean(f32),
+    Land,
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
@@ -562,6 +566,25 @@ impl Page {
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
+            Poke::Down if cx.motion.rich() => {
+                go(&v, h!("Scale.X"), None, 0.96, cx.motion.feedback(), Duration::ZERO)?;
+                go(&v, h!("Scale.Y"), None, 0.72, cx.motion.feedback(), Duration::ZERO)
+            }
+            Poke::Up if cx.motion.rich() => {
+                go(&v, h!("Scale.X"), None, 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                go(&v, h!("Scale.Y"), None, 1.0, cx.motion.bounce().map(|s| Spring::new(s.omega * 1.25, s.zeta * 0.75)), Duration::ZERO)
+            }
+            Poke::Lift => {
+                go(&v, h!("Offset.Y"), None, -9.0 * up, cx.motion.follow(), Duration::ZERO)?;
+                scale(&v, None, 1.22, cx.motion.bounce(), Duration::ZERO)
+            }
+            Poke::Lean(d) => go(&v, h!("RotationAngleInDegrees"), None, d, cx.motion.swing(), Duration::ZERO),
+            Poke::Land => {
+                go(&v, h!("RotationAngleInDegrees"), None, 0.0, cx.motion.swing(), Duration::ZERO)?;
+                go(&v, h!("Offset.Y"), None, 0.0, cx.motion.bounce(), Duration::ZERO)?;
+                go(&v, h!("Scale.X"), None, 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                go(&v, h!("Scale.Y"), None, 1.0, cx.motion.bounce().map(|s| Spring::new(s.omega * 1.25, s.zeta * 0.75)), Duration::ZERO)
+            }
             Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),

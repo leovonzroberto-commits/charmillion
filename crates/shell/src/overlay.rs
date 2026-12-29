@@ -73,7 +73,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Folder(_) | What::Files)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Map | What::Folder(_) | What::Files)
 }
 
 /// How much of the bar a screen shows.
@@ -235,7 +235,7 @@ impl Overlay {
             panels,
             horizon,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle { liquid: st.cfg.look.liquid.then_some(scale), ..GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))? },
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -301,7 +301,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle { liquid: st.cfg.look.liquid.then_some(self.scale), ..GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))? };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -762,7 +762,9 @@ impl Overlay {
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
         let k = self.scale;
-        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
+        // The pictures are above all of our glass, and a menu has to be read.
+        let read = self.menu.is_some();
+        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().filter(move |s| !(read && s.what == What::Map)).flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
     }
 
     /// Take clicks exactly where there is glass.
@@ -1057,7 +1059,7 @@ impl Overlay {
     /// Something has landed in an island: it gives way for a moment.
     pub fn land(&self, i: Island, motion: Motion) {
         if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.side.shows(i)) {
-            let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
+            let _ = if motion.rich() { s.glass.wobble(0.8, motion.bounce()) } else { s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce())) };
         }
     }
     /// Light spreads from a point of the desktop over all of the screen.
@@ -1075,6 +1077,88 @@ impl Overlay {
         // Below what is open, or that could not be read for a moment.
         let _ = all.InsertAtBottom(&v);
         self.sweep = Some((v, Instant::now() + time));
+    }
+    fn area_px(&self) -> (f32, f32) {
+        (self.m.w as f32, self.m.h as f32)
+    }
+    /// Something that is only there for `time`, above everything.
+    fn brief(&mut self, v: Result<ContainerVisual>, time: Duration) {
+        // Nobody sees more than this at once, and nothing may pile up.
+        if self.fading_drags.len() > 40 {
+            return;
+        }
+        if let Ok(v) = v {
+            if self.panels.Children().and_then(|c| c.InsertAtTop(&v)).is_ok() {
+                self.fading_drags.push((v, Instant::now() + time));
+            }
+        }
+    }
+    /// Where the icon of an app is, in pixels of this screen.
+    pub fn icon(&self, id: &str) -> Option<Rect> {
+        let s = self.surface(Slot::Bar(Island::Apps)).filter(|s| self.side == Side::Here && matches!(s.what, What::Island(_)))?;
+        let r = s.page.out.sprites.iter().find(|x| x.key == id)?.r;
+        Some(px(r.offset(s.rect.x, s.rect.y), self.scale))
+    }
+    /// A wave leaves this place, given in units of the interface.
+    pub fn ripple(&mut self, motion: Motion, r: Rect, radius: f32, far: f32, col: smooth_core::color::Color) {
+        if !motion.rich() {
+            return;
+        }
+        let (k, time) = (self.scale, motion.ripple());
+        for (n, a) in [(0, 1.0), (1, 0.45)] {
+            let after = time.mul_f32(0.16 * n as f32);
+            let v = smooth_compose::fx::ring(&self.gfx, self.area_px(), px(r, k), radius * k, far * k * if n == 0 { 1.0 } else { 0.7 }, 2.4 * k, col.alpha(col.a * a), time, after);
+            self.brief(v, time + after);
+        }
+    }
+    /// It bursts into drops there.
+    pub fn splash(&mut self, motion: Motion, at: (f32, f32), size: f32, col: smooth_core::color::Color) {
+        if !motion.rich() {
+            return;
+        }
+        let (k, time) = (self.scale, motion.splash());
+        let at = (at.0 * k, at.1 * k);
+        self.brief(smooth_compose::fx::drops(&self.gfx, at, 58.0 * size * k, 15.0 * size * k, 13, col, time), time);
+        self.brief(smooth_compose::fx::glow(&self.gfx, at, (70.0 * size * k, 70.0 * size * k), col.alpha(0.5), 1.0, time.mul_f32(0.6)), time.mul_f32(0.6));
+    }
+    /// Glass flows from one place to another, both in pixels of the desktop.
+    pub fn flow(&mut self, motion: Motion, from: (Rect, f32), to: (Rect, f32), col: smooth_core::color::Color) {
+        if !motion.rich() || self.side == Side::Gone {
+            return;
+        }
+        let here = |(r, q): (Rect, f32)| (r.offset(-self.m.x as f32, -self.m.y as f32), q * self.scale);
+        let (time, line) = (motion.flow(), 1.6 * self.scale);
+        self.brief(smooth_compose::fx::flow(&self.gfx, self.area_px(), here(from), here(to), col, line, time), time);
+    }
+    /// The volume as waves that leave the pill, the brightness as light around it. `v` from 0 to 1.
+    pub fn level(&mut self, motion: Motion, v: f32, light: bool, col: smooth_core::color::Color) {
+        let Some((r, on)) = self.surface(Slot::Bar(Island::Pill)).filter(|_| motion.rich() && self.side.shows(Island::Pill)).map(|s| (s.rect, matches!(s.what, What::Island(_)))) else { return };
+        let k = self.scale;
+        if on {
+            if let Some(s) = self.surface(Slot::Bar(Island::Pill)) {
+                let _ = s.glass.wobble(0.25 + 0.55 * v, motion.bounce());
+            }
+        }
+        if light {
+            let time = motion.ripple() + motion.ripple() / 2;
+            let at = (r.cx() * k, r.cy() * k);
+            let reach = ((r.w * 0.6 + 60.0 + 260.0 * v) * k, (50.0 + 170.0 * v) * k);
+            self.brief(smooth_compose::fx::glow(&self.gfx, at, reach, col.alpha(0.62), 0.25 + 0.75 * v, time), time);
+        } else {
+            self.ripple(motion, r, r.h / 2.0, 6.0 + 34.0 * v, col.alpha(0.30 + 0.55 * v));
+        }
+    }
+    /// The light in the glass under the pointer.
+    pub fn shine(&self, slot: Slot, at: Option<(f32, f32)>, motion: Motion) {
+        let at = at.map(|(x, y)| (x * self.scale, y * self.scale));
+        if let Some(s) = self.surface(slot) {
+            let _ = s.glass.shine(at, motion.popover());
+        }
+        if matches!(slot, Slot::Bar(_)) {
+            for b in &self.bands {
+                let _ = b.shine(at, motion.popover());
+            }
+        }
     }
     /// The pill swells with the voice.
     pub fn breathe(&self, motion: Motion, loud: f32) {
