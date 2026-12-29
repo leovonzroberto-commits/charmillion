@@ -2040,7 +2040,8 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let desk = self.st.cfg.look.control == smooth_core::config::Control::Estudio;
+        let watch = matches!(w, What::Quick(Quick::Sound)) || desk && matches!(w, What::Quick(Quick::Main));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {

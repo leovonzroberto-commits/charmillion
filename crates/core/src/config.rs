@@ -286,6 +286,14 @@ pub enum Control {
     Energia,
     Linhas,
     Compacto,
+    Regua,
+    Colmeia,
+    Estudio,
+    Velocimetro,
+    Vinil,
+    Interruptores,
+    Letras,
+    Relogio,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

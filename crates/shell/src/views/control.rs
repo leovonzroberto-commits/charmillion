@@ -3,8 +3,10 @@ use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use super::quick::{brightness, foot, foot_height, mode_name};
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Pen;
 use smooth_core::color::Color;
 use smooth_core::config::{Control, Theme};
+use smooth_core::date::minutes;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
@@ -14,7 +16,7 @@ use std::rc::Rc;
 const PAD: f32 = 16.0;
 const GAP: f32 = 10.0;
 
-pub const ALL: [(Control, &str, &str); 8] = [
+pub const ALL: [(Control, &str, &str); 16] = [
     (Control::Classico, "Clássico", "O que você já usa"),
     (Control::Mosaico, "Mosaico", "Blocos, como no celular"),
     (Control::Colunas, "Colunas", "Largo, tudo de uma vez"),
@@ -23,6 +25,14 @@ pub const ALL: [(Control, &str, &str); 8] = [
     (Control::Energia, "Energia", "Bateria e modos em destaque"),
     (Control::Linhas, "Linhas", "Uma lista limpa"),
     (Control::Compacto, "Compacto", "Pequeno e direto"),
+    (Control::Regua, "Régua", "Uma faixa baixa e comprida"),
+    (Control::Colmeia, "Colmeia", "Botões que se encaixam"),
+    (Control::Estudio, "Estúdio", "Mesa de som, um volume por app"),
+    (Control::Velocimetro, "Velocímetro", "O ponteiro mostra o modo"),
+    (Control::Vinil, "Vinil", "A música em primeiro lugar"),
+    (Control::Interruptores, "Interruptores", "Como os da parede"),
+    (Control::Letras, "Letras", "Só palavras, sem ícones"),
+    (Control::Relogio, "Relógio", "Hora grande e o resto embaixo"),
 ];
 
 /// Everything that can be switched or started here.
@@ -166,6 +176,15 @@ fn snug(ui: &Ui, s: &str, r: Rect, size: f32, weight: u16, col: Color) {
     let w = ui.p.measure(s, size, weight);
     ui.center(s, r, if w > r.w { (size * r.w / w).max(size * 0.82) } else { size }, weight, col);
 }
+/// A name for narrow places.
+fn short(s: &str) -> &str {
+    match s {
+        "Modo avião" => "Avião",
+        "Não perturbe" => "Quieto",
+        "Tema escuro" => "Escuro",
+        s => s,
+    }
+}
 /// A round button; with `name` its name is below it.
 fn round(ui: &mut Ui, r: Rect, d: f32, k: Key, name: bool) {
     let c = ui.c;
@@ -174,14 +193,7 @@ fn round(ui: &mut Ui, r: Rect, d: f32, k: Key, name: bool) {
     ui.p.fill(q, d / 2.0, if lit { c.accent } else { c.track });
     ui.p.icon(k.glyph, q, d * 0.38, if lit { c.on_accent } else { c.text });
     if name {
-        // Short enough for its place.
-        let name = match k.name.as_str() {
-            "Modo avião" => "Avião",
-            "Não perturbe" => "Quieto",
-            "Tema escuro" => "Escuro",
-            n => n,
-        };
-        snug(ui, name, rect(r.x, q.bottom() + 5.0, r.w, 16.0), 11.0, 400, c.dim);
+        snug(ui, short(&k.name), rect(r.x, q.bottom() + 5.0, r.w, 16.0), 11.0, 400, c.dim);
     }
     press(ui, q, d / 2.0, k);
 }
@@ -370,6 +382,81 @@ fn shorts(ui: &mut Ui, r: Rect, d: f32, names: bool, v: &[K]) {
         round(ui, q, d, k, names);
     }
 }
+/// The songs' keys in the middle of `r`.
+fn song_keys(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let on = st.track.is_some();
+    let (playing, prev, next) = st.track.as_ref().map_or((false, false, false), |t| (t.playing, t.can_prev, t.can_next));
+    let all = [(g::PREV, tr("Previous"), Cmd::Prev, prev), (if playing { g::PAUSE } else { g::PLAY }, if playing { tr("Pause") } else { tr("Play") }, Cmd::Toggle, on), (g::NEXT, tr("Next"), Cmd::Next, next)];
+    for (n, ((glyph, name, cmd, can), q)) in all.into_iter().zip(r.columns(3, 4.0)).enumerate() {
+        let q = q.center(40.0, 40.0);
+        if n == 1 {
+            ui.p.circle(q.cx(), q.cy(), 20.0, if on { c.accent } else { c.track });
+        }
+        ui.p.icon(glyph, q, 16.0, match (n, can) { (_, false) => c.faint, (1, _) => c.on_accent, _ => c.text });
+        if can {
+            ui.spot(q, name, 20.0, Act::Media(cmd));
+        }
+    }
+}
+/// One channel of a mixing desk: its value, a slot with a knob, what it is.
+fn fader(ui: &mut Ui, r: Rect, v: f32, label: &str, slide: Slide) -> Rect {
+    let c = ui.c;
+    let v = v.clamp(0.0, 1.0);
+    ui.center(&percent(v), rect(r.x, r.y, r.w, 16.0), 11.0, 600, c.dim);
+    let q = rect(r.x, r.y + 18.0, r.w, r.h - 18.0 - 46.0);
+    let (top, low) = (q.y + 22.0, q.bottom() - 22.0);
+    for n in 0..=10 {
+        let y = top + (low - top) * n as f32 / 10.0;
+        let w = if n % 5 == 0 { 9.0 } else { 5.0 };
+        ui.p.fill(rect(q.cx() - 11.0 - w, y - 0.5, w, 1.0), 0.0, c.line);
+        ui.p.fill(rect(q.cx() + 11.0, y - 0.5, w, 1.0), 0.0, c.line);
+    }
+    let y = low - (low - top) * v;
+    ui.p.fill(rect(q.cx() - 3.0, q.y + 8.0, 6.0, q.h - 16.0), 3.0, c.track);
+    ui.p.fill(rect(q.cx() - 3.0, y, 6.0, q.bottom() - 8.0 - y), 3.0, c.accent);
+    let k = rect(q.cx() - 17.0, y - 11.0, 34.0, 22.0);
+    ui.p.fill(k, 7.0, c.accent.mix(c.text, 0.25));
+    ui.p.fill(rect(k.x + 7.0, y - 1.0, k.w - 14.0, 2.0), 1.0, c.on_accent.alpha(0.7));
+    let s = ui.spot(q, label, 0.0, Act::Slide(slide));
+    (s.role, s.glow, s.value, s.tip) = (Role::Slider, None, v, Some(label.into()));
+    rect(r.x, r.bottom() - 42.0, r.w, 42.0)
+}
+/// A six-cornered button, standing on a corner.
+fn comb(ui: &mut Ui, x: f32, y: f32, rad: f32, k: Key) {
+    let c = ui.c;
+    let lit = k.on == Some(true);
+    let at = |n: usize, r: f32| {
+        let t = std::f32::consts::TAU * (n as f32 / 6.0) - std::f32::consts::FRAC_PI_2;
+        (x + r * t.cos(), y + r * t.sin())
+    };
+    let v: Vec<Pen> = (0..6).map(|n| at(n, if lit { rad } else { rad + 3.5 })).map(|(x, y)| Pen::Line(x, y)).collect();
+    let col = if lit { c.accent } else { c.track };
+    // The line is round at the corners, and so are they.
+    ui.p.outline(&[&v], col, col, if lit { 7.0 } else { 0.5 });
+    let ink = if lit { c.on_accent } else { c.text };
+    ui.p.icon(k.glyph, rect(x - 20.0, y - 24.0, 40.0, 30.0), 19.0, ink);
+    let name = short(&k.name).to_string();
+    snug(ui, &name, rect(x - 33.0, y + 8.0, 66.0, 16.0), 10.8, 500, ink);
+    press(ui, rect(x - 34.0, y - 33.0, 68.0, 66.0), 22.0, k);
+}
+/// A switch as in a wall: up is on.
+fn rocker(ui: &mut Ui, r: Rect, k: Key) {
+    let c = ui.c;
+    let lit = k.on == Some(true);
+    ui.p.fill(r, 18.0, c.card);
+    let s = rect(r.cx() - 19.0, r.y + 10.0, 38.0, 66.0);
+    ui.p.fill(s, 13.0, if lit { c.accent.alpha(0.35) } else { c.well });
+    ui.p.stroke(s, 13.0, 1.0, c.line);
+    let b = rect(s.x + 4.0, if lit { s.y + 4.0 } else { s.cy() + 1.0 }, 30.0, 28.0);
+    ui.p.fill(b, 10.0, if lit { c.accent } else { c.track });
+    ui.p.icon(k.glyph, b, 14.0, if lit { c.on_accent } else { c.text });
+    let dot = if lit { s.bottom() - 14.0 } else { s.y + 14.0 };
+    ui.p.circle(s.cx(), dot, 2.5, if lit { c.accent } else { c.faint });
+    let name = short(&k.name).to_string();
+    snug(ui, &name, rect(r.x + 3.0, r.bottom() - 23.0, r.w - 6.0, 16.0), 11.0, 500, if lit { c.text } else { c.dim });
+    press(ui, r, 18.0, k);
+}
 fn has_ways(st: &State) -> bool {
     !ways(st).is_empty()
 }
@@ -386,6 +473,14 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         Control::Energia => (400.0, 92.0 + 12.0 + way(100.0) + if st.battery.is_some() { 64.0 } else { 0.0 } + n * 46.0 + 80.0),
         Control::Linhas => (340.0, 8.0 * 44.0 + 8.0 + way(50.0) + n * 40.0),
         Control::Compacto => (292.0, 2.0 * 58.0 + n * 40.0 + way(48.0)),
+        Control::Regua => (1010.0, 82.0),
+        Control::Colmeia => (384.0, 256.0 + 8.0 + way(62.0) + n * 40.0),
+        Control::Estudio => (430.0, 262.0 + 12.0 + way(62.0) + 80.0),
+        Control::Velocimetro => (400.0, 284.0 + 12.0 + 2.0 * (54.0 + GAP) + n * 40.0),
+        Control::Vinil => (390.0, 164.0 + 12.0 + n * 46.0 + way(62.0) + 80.0),
+        Control::Interruptores => (384.0, 2.0 * (104.0 + GAP) + way(62.0) + n * 46.0),
+        Control::Letras => (400.0, 5.0 * 40.0 + 10.0 + way(52.0) + n * 40.0),
+        Control::Relogio => (384.0, 104.0 + 2.0 * (54.0 + GAP) + way(62.0) + n * 40.0 + 80.0),
     };
     (w, h + PAD * 2.0 + foot_height(st, w - PAD * 2.0))
 }
@@ -626,6 +721,226 @@ pub fn draw(ui: &mut Ui) {
             }
             sliders(ui, &mut a, 30.0, How::Thin);
         }
+        Control::Regua => {
+            let mut q = a.cut_top(82.0);
+            shorts(ui, q.cut_left(420.0).inset(0.0, 2.0), 48.0, true, &[K::Net, K::Blue, K::Plane, K::Quiet, K::Night, K::Shot, K::Film]);
+            q.cut_left(14.0);
+            q.cut_bottom(8.0);
+            if has_ways(st) {
+                modes(ui, q.cut_left(256.0).center(256.0, 56.0), true);
+                q.cut_left(16.0);
+            }
+            let n = slider_count(st, ui.ctx);
+            let song = q.cut_right(if has_ways(st) { 0.0 } else { 220.0 });
+            if song.w > 0.0 {
+                music(ui, rect(song.x + 10.0, song.y, song.w - 10.0, song.h), false);
+            }
+            let mut q = q.center(q.w, n * 34.0);
+            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            if let Some(s) = brightness(st, ui.ctx) {
+                thin(ui, q.cut_top(34.0), s.level, g::SUN, tr("Brightness"), Slide::Brightness(s.monitor));
+            }
+            thin(ui, q.cut_top(34.0), v, volume_glyph(st), tr("Volume"), Slide::Volume);
+        }
+        Control::Colmeia => {
+            let q = a.cut_top(256.0);
+            a.cut_top(8.0);
+            let (dx, dy) = (86.0, 76.0);
+            let rows: [&[K]; 3] = [&[K::Net, K::Blue, K::Plane], &[K::Quiet, K::Night, K::Dark, K::Focus], &[K::Shot, K::Words, K::Film]];
+            for (n, ks) in rows.into_iter().enumerate() {
+                let left = q.cx() - dx * (ks.len() - 1) as f32 / 2.0;
+                for (i, k) in ks.iter().enumerate() {
+                    let k = key(ui, *k);
+                    comb(ui, left + i as f32 * dx, q.y + 50.0 + n as f32 * dy, 42.0, k);
+                }
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Estudio => {
+            let q = a.cut_top(262.0);
+            a.cut_top(12.0);
+            ui.p.fill(q, 22.0, c.card);
+            let light = brightness(st, ui.ctx);
+            let apps: Vec<_> = st.sound.sessions.iter().filter(|s| !s.exe.is_empty()).take(if light.is_some() { 4 } else { 5 }).collect();
+            let mut cols = q.inset(12.0, 12.0).columns((1 + light.is_some() as usize + apps.len()).clamp(4, 6), 4.0).into_iter();
+            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            if let Some(r) = cols.next() {
+                let b = fader(ui, r, v, tr("Volume"), Slide::Volume);
+                ui.p.icon(volume_glyph(st), rect(b.x, b.y, b.w, 26.0), 17.0, if st.sound.muted { c.bad } else { c.text });
+                ui.center("Geral", rect(b.x, b.y + 26.0, b.w, 15.0), 10.8, 600, c.text);
+                ui.spot(b, tr("Mute"), 10.0, Act::Mute).role = Role::Toggle(st.sound.muted);
+            }
+            if let (Some(s), Some(r)) = (light, if light.is_some() { cols.next() } else { None }) {
+                let b = fader(ui, r, s.level, tr("Brightness"), Slide::Brightness(s.monitor));
+                ui.p.icon(g::SUN, rect(b.x, b.y, b.w, 26.0), 17.0, c.text);
+                ui.center("Brilho", rect(b.x, b.y + 26.0, b.w, 15.0), 10.8, 600, c.text);
+            }
+            let quiet = apps.is_empty();
+            let mut rest = cols.clone();
+            for (s, r) in apps.into_iter().zip(cols) {
+                let name = st.app_name(&s.exe);
+                let b = fader(ui, r, if s.muted { 0.0 } else { s.volume }, &name, Slide::App(s.exe.clone()));
+                ui.picture(&IconRef::App(s.exe.clone()), rect(b.x, b.y, b.w, 26.0).center(22.0, 22.0));
+                snug(ui, &name, rect(b.x, b.y + 26.0, b.w, 15.0), 10.8, 400, if s.muted { c.faint } else { c.dim });
+                ui.spot(b, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 10.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+            }
+            if let (true, Some(x)) = (quiet, rest.next()) {
+                let r = rect(x.x, q.y, q.right() - x.x - 12.0, q.h);
+                ui.p.icon('\u{E8D6}', rect(r.x, r.cy() - 34.0, r.w, 28.0), 22.0, c.faint);
+                ui.center("Os apps com som", rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 600, c.dim);
+                ui.center("aparecem aqui", rect(r.x, r.cy() + 20.0, r.w, 18.0), 12.0, 400, c.faint);
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            shorts(ui, a.cut_top(80.0), 48.0, true, &[K::Sound, K::Net, K::Blue, K::Quiet, K::Night, K::Film]);
+        }
+        Control::Velocimetro => {
+            let q = a.cut_top(284.0);
+            a.cut_top(12.0);
+            let (x, y, rad) = (q.cx(), q.y + 178.0, 112.0);
+            // From eight o'clock over the top to four o'clock.
+            let turn = |v: f32| -0.32 + 0.64 * v;
+            let at = |v: f32, r: f32| {
+                let t = turn(v) * std::f32::consts::TAU;
+                (x + r * t.sin(), y - r * t.cos())
+            };
+            let load = st.stats.cpu.clamp(0.0, 1.0);
+            ui.p.arc(x, y, rad, 12.0, turn(0.0), turn(1.0), c.track);
+            ui.p.arc(x, y, rad, 12.0, turn(0.0), turn(load.max(0.01)), if load > 0.85 { c.bad } else { c.accent });
+            for n in 0..=20 {
+                let (px, py) = at(n as f32 / 20.0, rad - 17.0);
+                ui.p.circle(px, py, if n % 5 == 0 { 2.0 } else { 1.1 }, if n % 5 == 0 { c.dim } else { c.faint });
+            }
+            let v = ways(st);
+            let count = v.len();
+            let place = |n: usize| if count > 1 { 0.14 + 0.72 * n as f32 / (count - 1) as f32 } else { 0.5 };
+            if let Some(n) = v.iter().position(|w| w.on) {
+                let ((ax, ay), (bx, by)) = (at(place(n), 24.0), at(place(n), rad - 26.0));
+                ui.p.outline(&[&[Pen::Line(ax, ay), Pen::Line(bx, by), Pen::Line(ax, ay)]], c.accent, c.accent, 4.0);
+            }
+            ui.p.circle(x, y, 27.0, c.accent);
+            ui.p.icon(v.iter().find(|w| w.on).map_or(g::BOLT, |w| w.glyph), rect(x - 20.0, y - 20.0, 40.0, 40.0), 20.0, c.on_accent);
+            ui.center(&percent(load), rect(x - 60.0, y + 38.0, 120.0, 28.0), 22.0, 650, c.text);
+            ui.center("processador", rect(x - 60.0, y + 63.0, 120.0, 16.0), 11.0, 400, c.dim);
+            // Where the needle can point to.
+            for (n, w) in v.into_iter().enumerate() {
+                let wide = 104.0;
+                let r = match (count, n) {
+                    (3, 0) => rect(q.x, y + 72.0, wide, 34.0),
+                    (3, 2) => rect(q.right() - wide, y + 72.0, wide, 34.0),
+                    (3, _) => rect(x - wide / 2.0, y - rad - 50.0, wide, 34.0),
+                    _ => rect(q.x + n as f32 * (q.w - wide), y + 72.0, wide, 34.0),
+                };
+                ui.p.fill(r, r.h / 2.0, if w.on { c.accent } else { c.track });
+                snug(ui, &w.name, r.inset(8.0, 0.0), 12.5, 600, if w.on { c.on_accent } else { c.text });
+                ui.spot(r, &w.name, r.h / 2.0, w.act).role = Role::Radio(w.on);
+            }
+            for ks in [[K::Net, K::Blue], [K::Sound, K::Quiet]] {
+                for (k, q) in ks.into_iter().zip(a.cut_top(54.0).columns(2, GAP)) {
+                    let k = key(ui, k);
+                    line(ui, q, k, true);
+                }
+                a.cut_top(GAP);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Vinil => {
+            let mut q = a.cut_top(164.0);
+            a.cut_top(12.0);
+            ui.p.fill(q, 24.0, c.card);
+            q = q.inset(12.0, 12.0);
+            let d = q.cut_left(140.0);
+            q.cut_left(14.0);
+            let (x, y) = (d.cx(), d.cy());
+            let black = Color::BLACK.mix(Color::WHITE, 0.06);
+            ui.p.circle(x, y, 70.0, black);
+            for n in 0..6 {
+                let r = 41.0 + n as f32 * 5.0;
+                ui.p.arc(x, y, r, 1.0, 0.0, 1.0, Color::WHITE.alpha(0.09));
+                // The light on the grooves.
+                ui.p.arc(x, y, r, 1.6, 0.04, 0.14, Color::WHITE.alpha(0.22));
+                ui.p.arc(x, y, r, 1.6, 0.54, 0.64, Color::WHITE.alpha(0.16));
+            }
+            let hub = rect(x - 33.0, y - 33.0, 66.0, 66.0);
+            match (&st.cover, &st.track) {
+                (Some((_, b, _)), Some(_)) => ui.p.image(b, hub, 33.0, 1.0),
+                _ => ui.p.circle(x, y, 33.0, c.accent),
+            }
+            ui.p.circle(x, y, 4.0, black);
+            let (title, artist) = st.track.as_ref().map_or(("Nada tocando", "Abra uma música"), |t| (t.title.as_str(), t.artist.as_str()));
+            ui.text(title, rect(q.x, q.y + 14.0, q.w, 22.0), 16.0, 650, c.text);
+            ui.text(artist, rect(q.x, q.y + 38.0, q.w, 18.0), 12.5, 400, c.dim);
+            song_keys(ui, rect(q.x, q.bottom() - 52.0, q.w, 44.0));
+            sliders(ui, &mut a, 36.0, How::Thick);
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            shorts(ui, a.cut_top(80.0), 48.0, true, &[K::Net, K::Blue, K::Sound, K::Quiet, K::Dark, K::Night]);
+        }
+        Control::Interruptores => {
+            for ks in [[K::Net, K::Blue, K::Sound, K::Plane], [K::Quiet, K::Focus, K::Dark, K::Night]] {
+                for (k, q) in ks.into_iter().zip(a.cut_top(104.0).columns(4, GAP)) {
+                    let k = key(ui, k);
+                    rocker(ui, q, k);
+                }
+                a.cut_top(GAP);
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 36.0, How::Thick);
+        }
+        Control::Letras => {
+            let all = [K::Net, K::Blue, K::Sound, K::Plane, K::Quiet, K::Focus, K::Dark, K::Night, K::Shot, K::Film];
+            for ks in all.chunks(2) {
+                for (k, r) in ks.iter().zip(a.cut_top(40.0).columns(2, 8.0)) {
+                    let k = key(ui, *k);
+                    let on = k.on == Some(true);
+                    // What can be on is bright when it is; what only starts something always is.
+                    let col = if on { c.accent } else if k.on.is_none() { c.text } else { c.faint };
+                    let name = short(&k.name).to_string();
+                    ui.text(&name, r.inset(8.0, 0.0), 21.0, if on { 700 } else { 400 }, col);
+                    press(ui, r, 12.0, k);
+                }
+            }
+            a.cut_top(10.0);
+            if let Some(r) = gauge(&mut a, 52.0) {
+                ui.p.fill(rect(r.x + 8.0, r.y, r.w - 16.0, 1.0), 0.0, c.line);
+                let v = ways(st);
+                let n = v.len();
+                for (w, q) in v.into_iter().zip(rect(r.x, r.y + 8.0, r.w, 36.0).columns(n, 4.0)) {
+                    snug(ui, &w.name, q.inset(4.0, 0.0), 14.5, if w.on { 700 } else { 400 }, if w.on { c.accent } else { c.faint });
+                    ui.spot(q, &w.name, 12.0, w.act).role = Role::Radio(w.on);
+                }
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Relogio => {
+            let q = a.cut_top(104.0);
+            ui.center(&st.clock(minutes(st.now)), rect(q.x, q.y - 4.0, q.w, 70.0), 60.0, 650, c.text);
+            ui.center(&smooth_core::i18n::capital(&smooth_core::i18n::long_date(st.today())), rect(q.x, q.y + 66.0, q.w, 20.0), 13.5, 500, c.accent);
+            for ks in [[K::Net, K::Blue], [K::Sound, K::Quiet]] {
+                for (k, q) in ks.into_iter().zip(a.cut_top(54.0).columns(2, GAP)) {
+                    let k = key(ui, k);
+                    line(ui, q, k, true);
+                }
+                a.cut_top(GAP);
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+            shorts(ui, a.cut_top(80.0), 48.0, true, &[K::Plane, K::Dark, K::Night, K::Shot, K::Words, K::Film]);
+        }
     }
     foot(ui, &mut a);
 }
@@ -667,6 +982,7 @@ pub fn sketch(ui: &Ui, pic: Rect, m: Control) {
     let h = pic.h - 14.0;
     let at = |w: f32| rect(pic.cx() - w / 2.0, pic.y + 7.0, w, h);
     let (w, q) = match m {
+        Control::Regua => (pic.w - 14.0, 8.0),
         Control::Colunas => (pic.w - 18.0, 8.0),
         Control::Compacto => (h * 0.78, 8.0),
         Control::Linhas => (h * 0.8, 8.0),
@@ -675,6 +991,9 @@ pub fn sketch(ui: &Ui, pic: Rect, m: Control) {
     let mut a = at(w);
     if m == Control::Compacto {
         a = rect(a.x, a.y + h * 0.16, a.w, h * 0.7);
+    }
+    if m == Control::Regua {
+        a = rect(a.x, a.cy() - 13.0, a.w, 26.0);
     }
     f(a, q, glass);
     let mut b = a.inset(6.0, 6.0);
@@ -750,6 +1069,81 @@ pub fn sketch(ui: &Ui, pic: Rect, m: Control) {
             dots(b.x + 4.0, b.y + 15.0, 5, s, 3.6);
             f(rect(b.x, b.y + 25.0, b.w, 4.0), 2.0, dim);
             f(rect(b.x, b.y + 25.0, b.w * 0.6, 4.0), 2.0, hot);
+        }
+        Control::Regua => {
+            dots(b.x + 4.0, b.cy(), 5, 10.0, 3.4);
+            let r = rect(b.x + 54.0, b.cy() - 4.0, b.w * 0.24, 8.0);
+            f(r, 3.0, dim);
+            f(rect(r.x + r.w / 3.0, r.y, r.w / 3.0, r.h), 3.0, hot);
+            f(rect(r.right() + 6.0, b.cy() - 1.5, b.right() - r.right() - 6.0, 3.0), 1.5, dim);
+        }
+        Control::Colmeia => {
+            for (n, k) in [2, 3, 2].into_iter().enumerate() {
+                for i in 0..k {
+                    let (x, y) = (b.cx() + (i as f32 - (k - 1) as f32 / 2.0) * 18.0, b.y + 10.0 + n as f32 * 16.0);
+                    let v: Vec<Pen> = (0..6)
+                        .map(|j| std::f32::consts::TAU * j as f32 / 6.0 + std::f32::consts::FRAC_PI_6)
+                        .map(|t| Pen::Line(x + 8.5 * t.cos(), y + 8.5 * t.sin()))
+                        .collect();
+                    let k = if (n + i) % 3 == 0 { hot } else { dim };
+                    ui.p.outline(&[&v], k, k, 0.5);
+                }
+            }
+            f(rect(b.x, b.bottom() - 5.0, b.w, 4.0), 2.0, dim);
+        }
+        Control::Estudio => {
+            let r = row(&mut b, h * 0.56);
+            for (i, q) in r.columns(5, 3.0).into_iter().enumerate() {
+                f(rect(q.cx() - 1.0, q.y, 2.0, q.h), 1.0, dim);
+                f(rect(q.cx() - 4.5, q.y + q.h * [0.2, 0.5, 0.35, 0.65, 0.1][i], 9.0, 5.0), 2.0, hot);
+            }
+            dots(b.x + 5.0, b.y + 6.0, 5, (b.w - 10.0) / 4.0, 3.5);
+        }
+        Control::Velocimetro => {
+            let (x, y, r) = (b.cx(), b.y + b.h * 0.42, b.w * 0.38);
+            ui.p.arc(x, y, r, 4.0, -0.32, 0.32, dim);
+            ui.p.arc(x, y, r, 4.0, -0.32, 0.08, hot);
+            let pen = Pen::Line;
+            ui.p.outline(&[&[pen(x, y), pen(x + r * 0.45, y - r * 0.55), pen(x, y)]], hot, hot, 2.0);
+            ui.p.circle(x, y, 4.0, hot);
+            for r in rect(b.x, b.bottom() - 11.0, b.w, 10.0).columns(2, 4.0) {
+                f(r, 4.0, dim);
+            }
+        }
+        Control::Vinil => {
+            let r = row(&mut b, h * 0.46);
+            let s = r.h / 2.0;
+            ui.p.circle(r.x + s, r.cy(), s, Color::BLACK);
+            ui.p.circle(r.x + s, r.cy(), s * 0.42, hot);
+            f(rect(r.x + r.h + 5.0, r.y + 6.0, r.w - r.h - 6.0, 4.0), 2.0, dim);
+            dots(r.x + r.h + 8.0, r.bottom() - 8.0, 3, 9.0, 3.0);
+            f(row(&mut b, 7.0), 3.5, hot);
+            f(row(&mut b, 7.0), 3.5, dim);
+        }
+        Control::Interruptores => {
+            for n in 0..2 {
+                for (i, q) in row(&mut b, (h - 24.0) / 2.0).columns(4, 4.0).into_iter().enumerate() {
+                    f(q, 4.0, dim);
+                    let on = (n + i) % 2 == 0;
+                    f(rect(q.x + 2.0, if on { q.y + 2.0 } else { q.cy() }, q.w - 4.0, q.h / 2.0 - 2.0), 3.0, if on { hot } else { Color::BLACK.alpha(0.4) });
+                }
+            }
+        }
+        Control::Letras => {
+            for i in 0..4 {
+                for (j, q) in row(&mut b, (h - 26.0) / 4.0).columns(2, 6.0).into_iter().enumerate() {
+                    f(rect(q.x, q.cy() - 2.0, q.w * [0.7, 0.95, 0.55, 0.8][(i + j) % 4], 4.0), 2.0, if (i * 2 + j) % 3 == 0 { hot } else { dim });
+                }
+            }
+        }
+        Control::Relogio => {
+            ui.center("10:09", row(&mut b, h * 0.32), h * 0.24, 700, Color::WHITE);
+            for _ in 0..2 {
+                for r in row(&mut b, h * 0.14).columns(2, 4.0) {
+                    f(r, 4.0, dim);
+                }
+            }
+            f(row(&mut b, 5.0), 2.5, hot);
         }
     }
 }

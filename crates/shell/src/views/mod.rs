@@ -109,7 +109,7 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Map => VIEW | ICONS | EDIT | APPS,
         What::Peek => VIEW | ICONS,
-        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
+        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER | MEDIA | STATS | CLOCK,
         What::Weather => WEATHER,
         What::Desk(i) => {
             use smooth_core::config::DeskItem::*;
