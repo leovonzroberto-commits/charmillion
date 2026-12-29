@@ -289,6 +289,11 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW | topic::EDIT;
             }
+            Act::Record(s) => {
+                self.st.recording = Some(s).filter(|s| self.st.recording != Some(*s));
+                self.hotkeys();
+                self.dirty |= topic::VIEW;
+            }
             Act::Snip => {
                 self.close(false);
                 self.snip(true);
@@ -591,6 +596,61 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Tell Windows which keys are ours. While new ones are being chosen none are, or they would do what they did before.
+    /// Says for each of the two whether it is free.
+    pub fn hotkeys(&self) -> [bool; 2] {
+        use crate::win;
+        use smooth_core::combo::Combo;
+        let g = &self.st.cfg.general;
+        let on = |c: Combo| if self.st.recording.is_some() || self.run.hands_off { Combo::default() } else { c };
+        let print = |ctrl| on(if g.print_key { Combo::with(ctrl, false, false, 0x2C) } else { Combo::default() });
+        let h = self.link_host();
+        // Whoever asked for something of their own comes before what is there by default.
+        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key))];
+        for (n, ctrl) in win::PRINT.into_iter().zip([false, true]) {
+            win::hotkey(h, n, print(ctrl));
+        }
+        good
+    }
+    /// A key while a shortcut is being chosen.
+    pub fn record(&mut self, key: u16, held: [bool; 4]) {
+        use smooth_core::combo::Combo;
+        let Some(what) = self.st.recording else { return };
+        if Combo::modifier(key) {
+            return;
+        }
+        self.st.recording = None;
+        self.dirty |= topic::VIEW;
+        let [ctrl, alt, shift, win] = held;
+        let c = Combo { ctrl, alt, shift, win, key };
+        let g = self.st.cfg.general.clone();
+        let (old, other) = if what == Shortcut::Snip { (g.snip_key, g.speak_key) } else { (g.speak_key, g.snip_key) };
+        if key == 0x1B && !ctrl && !alt && !win {
+            self.hotkeys();
+            return;
+        }
+        if !c.good() {
+            self.hotkeys();
+            return self.say("Esse não serve", "Junte Ctrl, Alt ou Win, ou use uma tecla F");
+        }
+        if c == other {
+            self.hotkeys();
+            return self.say("Esse já está em uso aqui", &format!("{c} já é do outro atalho"));
+        }
+        let put = |a: &mut App, c: Combo| {
+            a.set(|cfg| match what {
+                Shortcut::Snip => cfg.general.snip_key = c,
+                Shortcut::Speak => cfg.general.speak_key = c,
+            });
+            a.hotkeys()[(what == Shortcut::Speak) as usize]
+        };
+        if put(self, c) {
+            self.say("Atalho novo", &c.to_string());
+        } else {
+            put(self, old);
+            self.say("Outro programa já usa esse", &format!("{c} não ficou livre. Tente outro"));
+        }
     }
     /// Cut something out of the screen.
     pub fn snip(&mut self, wait: bool) {

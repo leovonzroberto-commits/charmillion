@@ -560,6 +560,20 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
+            l.section("Seus atalhos");
+            for (what, title, sub, now) in [
+                (Shortcut::Snip, "Capturar tela", "Clique no atalho e aperte as teclas que quiser", cfg.general.snip_key),
+                (Shortcut::Speak, "Falar", "Abrir, procurar e fechar por voz", cfg.general.speak_key),
+            ] {
+                let on = st.recording == Some(what);
+                let words = if on { "Aperte as teclas…  Esc cancela".to_string() } else if now.key == 0 { "Escolher".into() } else { now.to_string() };
+                let w = l.ui.p.measure(&words, 13.0, 600) + 34.0;
+                if let Some(q) = l.row(title, sub, w) {
+                    let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
+                    l.ui.button(r, None, &words, if on { Kind::Primary } else { Kind::Normal }, Act::Record(what)).detail = title.into();
+                }
+            }
+            l.toggle("Print Screen também captura", "Se o Windows abrir a ferramenta dele, desligue lá em Acessibilidade, Teclado", cfg.general.print_key, |c| c.general.print_key ^= true);
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);

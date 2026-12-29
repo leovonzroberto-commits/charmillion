@@ -198,6 +198,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(0);
                 }
             }
+            // This key only tells when it is let go.
+            WM_KEYUP if w.0 as u16 == VK_SNAPSHOT.0 => push(Ev::Key(w.0 as u16)),
             WM_SYSCOMMAND | WM_CLOSE => return LRESULT(0),
             WM_IME_SETCONTEXT => {
                 // We draw the composition string inline; keep only the candidate list window.
@@ -308,17 +310,32 @@ fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
 pub const SPEAK: i32 = 3;
+pub const SNIP: i32 = 4;
+/// Print Screen, alone and with Ctrl.
+pub const PRINT: [i32; 2] = [1, 2];
+/// Have a combination of keys told to us wherever the user is; an empty one gives it back. `false`: it belongs to
+/// another program.
+pub fn hotkey(h: isize, n: i32, c: smooth_core::combo::Combo) -> bool {
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd(h)), n);
+        if c.key == 0 {
+            return true;
+        }
+        let mut m = MOD_NOREPEAT;
+        for (on, k) in [(c.ctrl, MOD_CONTROL), (c.alt, MOD_ALT), (c.shift, MOD_SHIFT), (c.win, MOD_WIN)] {
+            if on {
+                m |= k;
+            }
+        }
+        RegisterHotKey(Some(hwnd(h)), n, m, c.key as u32).is_ok()
+    }
+}
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
-        // Print Screen may belong to Windows or another program already; with Ctrl it hardly ever does.
-        let _ = RegisterHotKey(Some(h), 1, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32);
-        let _ = RegisterHotKey(Some(h), 2, MOD_CONTROL | MOD_NOREPEAT, VK_SNAPSHOT.0 as u32);
-        let _ = RegisterHotKey(Some(h), 4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_P.0 as u32);
-        let _ = RegisterHotKey(Some(h), SPEAK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F.0 as u32);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.

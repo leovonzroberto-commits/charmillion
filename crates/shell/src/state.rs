@@ -140,6 +140,12 @@ pub enum Field {
     Layout,
 }
 
+/// What a combination of keys of the user's own does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Snip,
+    Speak,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Desktop,
@@ -259,6 +265,8 @@ pub enum Act {
     FolderUndo(usize),
     /// Keep the bar as it looks now, under the name that was typed.
     SaveBar,
+    /// Wait for the keys that are to do this from now on.
+    Record(Shortcut),
     /// Take a picture of the screen.
     Snip,
     /// Show this folder in the file manager; empty: where it was last.
@@ -493,6 +501,8 @@ pub struct State {
     pub ear: u8,
     /// Files opened from a folder, in sight until their window is closed.
     pub using: Vec<(String, Instant)>,
+    /// The next keys are to be a shortcut for this.
+    pub recording: Option<Shortcut>,
     /// The microphone is on.
     pub listening: bool,
     /// What was heard last.
@@ -588,6 +598,7 @@ impl State {
             files: Files::default(),
             ear: 0,
             using: vec![],
+            recording: None,
             listening: false,
             heard: String::new(),
             carry: None,

@@ -105,7 +105,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::FOLDER, "Arquivos", Act::Files(String::new())),
-                i(g::CAMERA, "Capturar tela   Ctrl + Alt + P", Act::Snip),
+                i(g::CAMERA, &if st.cfg.general.snip_key.key == 0 { "Capturar tela".to_string() } else { format!("Capturar tela   {}", st.cfg.general.snip_key) }, Act::Snip),
                 i(g::MIC, "Falar", Act::Voice),
                 i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
                 i(g::APPS, "Organizar arquivos da tela", Act::ReadyFiles),

@@ -924,6 +924,10 @@ impl App {
     // The keyboard.
 
     fn key_down(&mut self, k: u16) {
+        if self.st.recording.is_some() {
+            let held = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN].map(win::held);
+            return self.record(k, [held[0], held[1], held[2], held[3] || win::held(VK_RWIN)]);
+        }
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if self.composing() {

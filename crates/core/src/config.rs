@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::combo::Combo;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -212,6 +213,11 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// What cuts something out of the screen, and what listens. Empty: nothing does.
+    pub snip_key: Combo,
+    pub speak_key: Combo,
+    /// The Print Screen key cuts too, if Windows lets go of it.
+    pub print_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -392,6 +398,9 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            snip_key: Combo::with(true, true, false, 0x50),
+            speak_key: Combo::with(true, true, false, 0x46),
+            print_key: true,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,

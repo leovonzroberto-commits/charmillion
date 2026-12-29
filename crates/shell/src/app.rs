@@ -355,6 +355,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.tuck();
+        a.hotkeys();
         jobs::explain_limits();
         jobs::learn_files();
         util::thread("themes", crate::themes::unpack);
@@ -768,6 +769,11 @@ impl App {
                     return;
                 }
                 self.active = on;
+                // The keys go elsewhere now, so no shortcut can be chosen.
+                if !on && self.st.recording.take().is_some() {
+                    self.hotkeys();
+                    self.dirty |= topic::VIEW;
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -1862,6 +1868,9 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        if self.st.recording.take().is_some() {
+            self.hotkeys();
+        }
         // The name of a folder belongs to the one that is still open.
         self.commit_field();
         let Some(p) = self.shown.panel.take() else { return };
@@ -2269,6 +2278,9 @@ impl App {
                 self.say("Eles vão ficar só mais claros", "O Windows está mostrando arquivos ocultos");
             }
             self.tuck();
+        }
+        if was.general.print_key != now.general.print_key {
+            self.hotkeys();
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
