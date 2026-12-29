@@ -60,9 +60,14 @@ fn side(s: FolderSize) -> usize {
         FolderSize::Huge => 4,
     }
 }
+/// How many icons side by side, and how many lines of them.
+fn grid(st: &State, f: &Folder) -> (usize, usize) {
+    let most = side(f.size);
+    if st.cfg.desk.fit { smooth_core::files::grid(f.items.len(), most) } else { (most, most) }
+}
 pub fn tile_size(st: &State, n: usize) -> (f32, f32) {
-    let (k, c) = get(st, n).map_or((3, PLAIN), |f| (side(f.size), cell(f)));
-    (k as f32 * c.0 + 2.0 * PAD, k as f32 * c.1 + 2.0 * PAD + NAME)
+    let ((cols, rows), c) = get(st, n).map_or(((3, 3), PLAIN), |f| (grid(st, f), cell(f)));
+    (cols as f32 * c.0 + 2.0 * PAD, rows as f32 * c.1 + 2.0 * PAD + NAME)
 }
 fn cell(f: &Folder) -> (f32, f32) {
     if f.items.iter().any(|i| is_file(i)) {
@@ -87,8 +92,10 @@ pub fn tile(ui: &mut Ui, n: usize) {
     s.glow = None;
     let mut a = all.inset(PAD, PAD);
     let foot = rect(a.x, all.bottom() - NAME - 6.0, a.w, NAME);
-    ui.center(&f.name, foot, 13.0, 600, c.text);
-    if !f.items.is_empty() {
+    // In a narrow one the name needs all of it; a click opens the search as well.
+    let find = !f.items.is_empty() && grid(st, f).0 > 2;
+    ui.center(&f.name, if find { foot.inset(28.0, 0.0) } else { foot }, 13.0, 600, c.text);
+    if find {
         // Opens it with the caret in the search.
         ui.icon_button(rect(foot.right() - 26.0, foot.cy() - 13.0, 26.0, 26.0), g::SEARCH, "Buscar nesta pasta", open.clone());
     }
@@ -101,14 +108,14 @@ pub fn tile(ui: &mut Ui, n: usize) {
         return;
     }
     // All of it is in there; what does not fit is a turn of the wheel away.
-    let lines = f.items.len().div_ceil(side(f.size)) as f32;
+    let lines = f.items.len().div_ceil(grid(st, f).0) as f32;
     ui.out.body = Some((rect(a.x, a.y, a.w + PAD - 3.0, a.h), lines * cell(f).1));
 }
 pub fn tile_body(ui: &mut Ui, n: usize) {
     let (st, c) = (ui.st, ui.c);
     let Some(f) = get(st, n) else { return };
     let a = ui.p.area();
-    let (k, (w, h)) = (side(f.size), cell(f));
+    let (k, (w, h)) = (grid(st, f).0, cell(f));
     let named = (w, h) == NAMED;
     let direct = st.cfg.desk.direct;
     // Between and below the icons it is still the folder.

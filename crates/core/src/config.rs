@@ -493,13 +493,15 @@ pub struct Desk {
     pub direct: bool,
     /// What appears on the desktop goes into the folder of its kind, if there is one.
     pub auto: bool,
+    /// Folders are only as large as what is in them, up to their size.
+    pub fit: bool,
     pub items: Vec<DeskItem>,
     pub folders: Vec<Folder>,
 }
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, fit: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
     }
 }
 impl Desk {

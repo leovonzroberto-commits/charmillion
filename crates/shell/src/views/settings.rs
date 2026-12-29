@@ -401,6 +401,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&f.name, &super::folder::count(f.items.len()), "Abrir", Act::Open(What::Folder(n)));
             }
             l.button("Organizar arquivos da tela", "Junta o que está solto em pastas: Planilhas, PDFs, Imagens…", "Organizar", Act::ReadyFiles);
+            l.toggle("Ajustar o tamanho das pastas", "Cada pasta fica só do tamanho do que tem dentro, até o tamanho escolhido nela", cfg.desk.fit, |c| c.desk.fit ^= true);
             l.toggle("Abrir o app direto", "Um clique no ícone abre o app, sem abrir a pasta antes", cfg.desk.direct, |c| c.desk.direct ^= true);
             l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Horizonte", cfg.desk.tuck, |c| c.desk.tuck ^= true);
             l.button("Mostrar tudo de volta", "Traz para a tela tudo o que estiver escondido. As pastas continuam", "Mostrar", Act::ShowAll);

@@ -42,6 +42,15 @@ pub fn rank(group: &str) -> usize {
         g => KINDS.iter().position(|k| k.0 == g).map_or(KINDS.len() + 1, |n| n + 1),
     }
 }
+/// How many side by side and how many lines a folder needs for `n` things, at most `most` of each: as little empty room as
+/// can be, then as square as can be. Never narrower than two, for its name.
+pub fn grid(n: usize, most: usize) -> (usize, usize) {
+    if n == 0 {
+        return (2, 2);
+    }
+    let n = n.min(most * most);
+    (2..=most.max(2)).map(|c| (c, n.div_ceil(c))).filter(|g| g.1 <= most.max(2)).min_by_key(|g| (g.0 * g.1 - n, g.0.abs_diff(g.1), g.1)).unwrap_or((most, most))
+}
 /// What a folder holds, by kind: only kinds there is more than one of. The rest had better stay where it is.
 pub fn split(items: &[String]) -> Vec<(&'static str, Vec<String>)> {
     let mut by: std::collections::BTreeMap<(usize, &'static str), Vec<String>> = Default::default();
@@ -92,6 +101,15 @@ pub fn words<'a>(names: impl Iterator<Item = &'a str>, max: usize) -> Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folders_are_as_large_as_they_need() {
+        let g = |most| (0..=10).map(|n| grid(n, most)).collect::<Vec<_>>();
+        assert_eq!(g(3), [(2, 2), (2, 1), (2, 1), (3, 1), (2, 2), (3, 2), (3, 2), (3, 3), (3, 3), (3, 3), (3, 3)]);
+        assert_eq!((grid(7, 4), grid(12, 4), grid(99, 4), grid(9, 2)), ((4, 2), (4, 3), (4, 4), (2, 2)));
+        for most in 2..5 {
+            assert!((1..50).all(|n| { let (c, r) = grid(n, most); c * r >= n.min(most * most) && c <= most && r <= most }));
+        }
+    }
     #[test]
     fn a_mixed_folder_comes_apart() {
         let v: Vec<String> = ["C:\\a\\1.xlsx", "C:\\a\\2.csv", "C:\\a\\x.pdf", "C:\\a\\App.lnk", "Chrome", "C:\\a\\estranho.zzz"].map(String::from).to_vec();
