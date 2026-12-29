@@ -21,6 +21,18 @@ macro_rules! looks {
 }
 
 pub const ALL: &[Look] = looks! {
+    "fluido", "Fluido", "Cores que se misturam, doca", true, "#ffb38a", 0.60, Doca;
+    "cristal", "Cristal", "Facetas em violeta, bolhas", true, "#f3b0ff", 0.62, Bolhas;
+    "cubos", "Cubos", "Blocos em 3D, moldura", true, "#8fe6cf", 0.64, Moldura;
+    "vidro", "Vidro", "Esferas claras, canto", false, "#6a4fc0", 0.72, Canto;
+    "feixe", "Feixe", "Luz colorida no preto, livre", true, "#9ecbff", 0.64, Livre;
+    "relevo", "Relevo", "Linhas de mapa, só letras", true, "#c2f57d", 0.66, Letras;
+    "cromo", "Cromo", "Metal líquido, faixa inteira", true, "#cfe0ff", 0.66, Faixa;
+    "grade", "Grade", "Anos 80, console", true, "#7fe9ff", 0.62, Console;
+    "cobre", "Cobre", "Anéis de metal, lateral", true, "#ffbd8f", 0.66, Lateral;
+    "matcha", "Matcha", "Verde claro, blocos", false, "#3b6b2c", 0.76, Blocos;
+    "algodao", "Algodão", "Nuvens suaves, aba", false, "#8c4a72", 0.76, Aba;
+    "pontos", "Pontos", "Laranja impresso, degrau", false, "#a2341f", 0.76, Degrau;
     "pomar-dia", "Pomar dia", "Estilo Mac, claro", false, "#0a64d8", 0.62, Pomar;
     "pomar-noite", "Pomar noite", "Estilo Mac, escuro", true, "#6db3ff", 0.50, Pomar;
     "aurora", "Aurora", "Verde e violeta, doca", true, "#8ff0c8", 0.60, Doca;

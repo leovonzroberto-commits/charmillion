@@ -128,11 +128,15 @@ pub fn topics(w: &What) -> u32 {
         What::Own(_, k) => {
             use smooth_core::own::Kind::*;
             VIEW | match k {
-                Ponteiros | Calendario | Contagem | Agua | Frase | Progresso => CLOCK,
+                Ponteiros | Calendario | Contagem | Agua | Frase | Progresso | Digital | Mundo | Lua | Habito | Expediente => CLOCK,
+                Clima | Sol => WEATHER | CLOCK,
+                Cotacao => WEATHER,
+                Desempenho => STATS,
+                Vinil => MEDIA,
                 Foto => ICONS,
                 Foco => TIMER,
                 Bateria => POWER,
-                Recado | Meta | Site => 0,
+                Recado | Meta | Site | Cofre | Sorteio => 0,
             }
         }
         What::Tile(_) => ICONS | APPS | VIEW,
@@ -142,7 +146,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(crate::state::Page::Voice) => VIEW | VOICE,
-        What::Settings(crate::state::Page::Library) => VIEW | EDIT | ICONS | CLOCK | POWER,
+        What::Settings(crate::state::Page::Library) => VIEW | EDIT | ICONS | CLOCK | POWER | WEATHER | MEDIA,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }

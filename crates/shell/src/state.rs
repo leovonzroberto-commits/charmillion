@@ -307,6 +307,8 @@ pub enum Act {
     OwnBump(u32, i64),
     OwnPhoto(u32),
     OwnFocus(i64),
+    /// Today's square of a habit.
+    OwnMark(u32),
     /// Look into a file, at another page or sheet of it, at the next file.
     Peek(String),
     PeekPage(u32),
@@ -623,6 +625,8 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
+    /// What foreign money is worth.
+    pub quotes: Vec<smooth_core::around::Quote>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -748,6 +752,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             weather: None,
+            quotes: vec![],
             towns: vec![],
             events: vec![],
             own: vec![],

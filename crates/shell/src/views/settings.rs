@@ -381,6 +381,12 @@ impl List<'_, '_, '_> {
                 if self.ui.p.sees(r) {
                     let mut o = Own::new(0, *k, today);
                     (o.size, o.count) = (Size::Pequeno, if *k == Kind::Meta { 13 } else { 0 });
+                    if *k == Kind::Habito {
+                        o.marks = (0..40).filter(|n| n % 7 != 3 && n % 11 != 5).map(|n| today.days() - n).collect();
+                    }
+                    if *k == Kind::Cofre {
+                        o.count = 640;
+                    }
                     if *k == Kind::Agua {
                         o.bump(3, today);
                     }
@@ -434,11 +440,17 @@ impl List<'_, '_, '_> {
                 }
             }
         }
-        if !matches!(o.kind, Kind::Ponteiros | Kind::Calendario | Kind::Frase | Kind::Progresso) {
+        if !matches!(o.kind, Kind::Ponteiros | Kind::Calendario | Kind::Frase | Kind::Progresso | Kind::Digital | Kind::Mundo | Kind::Clima | Kind::Sol | Kind::Lua | Kind::Desempenho | Kind::Vinil) {
             self.field(if o.kind == Kind::Foto { "Legenda" } else { "Nome" }, "", Field::OwnName, o.kind.title());
         }
         match o.kind {
             Kind::Recado => self.field("Recado", "Enter para salvar", Field::OwnText, "Escreva aqui"),
+            Kind::Mundo => self.field("Cidades", "Separe com vírgula, até cinco", Field::OwnText, "Nova York, Lisboa, Tóquio"),
+            Kind::Cotacao => self.field("Moedas", "Dólar, euro, libra, bitcoin, peso, yuan…", Field::OwnText, "Dólar, Euro"),
+            Kind::Expediente => self.field("Horário", "Ex.: 08:00-18:00", Field::OwnText, "08:00-18:00"),
+            Kind::Cofre => self.field("Objetivo", "Quanto quer juntar, em reais", Field::OwnGoal, "1000"),
+            Kind::Sorteio => self.field("Quantos números", "2 é cara ou coroa, 6 é um dado", Field::OwnGoal, "6"),
+            Kind::Clima | Kind::Sol => self.button("Cidade", "A mesma do clima do Horizonte", "Escolher", Act::Open(What::Settings(Page::Feeds))),
             Kind::Site => self.field("Endereço", "Ex.: mercadolivre.com.br", Field::OwnText, "Endereço do site"),
             Kind::Contagem => self.field("Data", "Dia/mês ou dia/mês/ano", Field::OwnDate, "25/12/2027"),
             Kind::Meta => self.field("Objetivo", "Até quanto somar", Field::OwnGoal, "20"),
@@ -447,7 +459,10 @@ impl List<'_, '_, '_> {
             Kind::Foto => self.button("Foto", "Do seu computador", "Escolher", Act::OwnPhoto(id)),
             _ => {}
         }
-        if o.kind == Kind::Meta {
+        if o.kind == Kind::Cotacao {
+            self.note("Os valores vêm da AwesomeAPI, pela internet, a cada dez minutos.");
+        }
+        if matches!(o.kind, Kind::Meta | Kind::Cofre) {
             self.button("Começar de novo", "Volta a conta para zero", "Zerar", Act::OwnBump(id, i64::MIN / 4));
         }
         self.button("Tirar da tela", "", "Tirar", Act::OwnDrop(id));

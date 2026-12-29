@@ -18,9 +18,21 @@ pub enum Kind {
     Progresso,
     Bateria,
     Site,
+    Digital,
+    Mundo,
+    Clima,
+    Sol,
+    Lua,
+    Habito,
+    Desempenho,
+    Cofre,
+    Sorteio,
+    Expediente,
+    Vinil,
+    Cotacao,
 }
 impl Kind {
-    pub const ALL: [Kind; 12] = [Kind::Ponteiros, Kind::Calendario, Kind::Contagem, Kind::Recado, Kind::Foto, Kind::Foco, Kind::Meta, Kind::Agua, Kind::Frase, Kind::Progresso, Kind::Bateria, Kind::Site];
+    pub const ALL: [Kind; 24] = [Kind::Digital, Kind::Ponteiros, Kind::Clima, Kind::Cotacao, Kind::Mundo, Kind::Calendario, Kind::Habito, Kind::Expediente, Kind::Cofre, Kind::Meta, Kind::Vinil, Kind::Desempenho, Kind::Sol, Kind::Lua, Kind::Contagem, Kind::Foco, Kind::Agua, Kind::Recado, Kind::Foto, Kind::Frase, Kind::Progresso, Kind::Bateria, Kind::Sorteio, Kind::Site];
     pub fn title(self) -> &'static str {
         match self {
             Kind::Ponteiros => "Ponteiros",
@@ -35,6 +47,18 @@ impl Kind {
             Kind::Progresso => "Progresso",
             Kind::Bateria => "Bateria",
             Kind::Site => "Site",
+            Kind::Digital => "Relógio digital",
+            Kind::Mundo => "Relógio mundial",
+            Kind::Clima => "Clima",
+            Kind::Sol => "Sol",
+            Kind::Lua => "Lua",
+            Kind::Habito => "Hábito",
+            Kind::Desempenho => "Desempenho",
+            Kind::Cofre => "Cofrinho",
+            Kind::Sorteio => "Sorteio",
+            Kind::Expediente => "Expediente",
+            Kind::Vinil => "Vinil",
+            Kind::Cotacao => "Cotação",
         }
     }
     pub fn about(self) -> &'static str {
@@ -51,6 +75,18 @@ impl Kind {
             Kind::Progresso => "Dia, mês e ano",
             Kind::Bateria => "Quanto resta",
             Kind::Site => "Abre com um clique",
+            Kind::Digital => "As horas em cartões",
+            Kind::Mundo => "A hora em outras cidades",
+            Kind::Clima => "Com o céu de agora",
+            Kind::Sol => "Nascer e pôr do sol",
+            Kind::Lua => "A fase de hoje",
+            Kind::Habito => "Um quadrinho por dia",
+            Kind::Desempenho => "O processador ao vivo",
+            Kind::Cofre => "Guarde até o objetivo",
+            Kind::Sorteio => "Dado ou cara e coroa",
+            Kind::Expediente => "Quanto falta para sair",
+            Kind::Vinil => "A música como um disco",
+            Kind::Cotacao => "Dólar, euro e bitcoin",
         }
     }
 }
@@ -99,6 +135,8 @@ pub struct Own {
     pub goal: i64,
     /// The day `count` belongs to, where it starts over every day.
     pub day: String,
+    /// The days a habit was kept.
+    pub marks: Vec<i64>,
     pub at: Option<(f32, f32)>,
 }
 impl Own {
@@ -117,6 +155,18 @@ impl Own {
             Kind::Progresso => ("", "", 0, Size::Largo, 0),
             Kind::Bateria => ("", "", 0, Size::Pequeno, 5),
             Kind::Site => ("Mercado Livre", "mercadolivre.com.br", 0, Size::Pequeno, 1),
+            Kind::Digital => ("", "", 0, Size::Largo, 0),
+            Kind::Mundo => ("", "Nova York, Lisboa, Tóquio", 0, Size::Largo, 3),
+            Kind::Clima => ("", "", 0, Size::Largo, 0),
+            Kind::Sol => ("", "", 0, Size::Largo, 1),
+            Kind::Lua => ("", "", 0, Size::Pequeno, 0),
+            Kind::Habito => ("Treino", "", 0, Size::Largo, 5),
+            Kind::Desempenho => ("", "", 0, Size::Largo, 2),
+            Kind::Cofre => ("Cofrinho", "", 1000, Size::Largo, 4),
+            Kind::Sorteio => ("", "", 6, Size::Pequeno, 7),
+            Kind::Expediente => ("Expediente", "08:00-18:00", 0, Size::Largo, 6),
+            Kind::Vinil => ("", "", 0, Size::Largo, 4),
+            Kind::Cotacao => ("", "Dólar, Euro", 0, Size::Largo, 5),
         };
         let date = if kind == Kind::Contagem { show(Date::new(today.y + 1, 1, 1)) } else { String::new() };
         Own { id, kind, size, tint, name: name.into(), text: text.into(), goal, date, ..Default::default() }
@@ -129,6 +179,27 @@ impl Own {
         let most = if self.kind == Kind::Agua { 30 } else { 1_000_000_000 };
         self.count = (self.counted(today) + by).clamp(0, most);
         self.day = today.key();
+    }
+    /// Today was a good day, or it was not after all.
+    pub fn mark(&mut self, today: Date) {
+        let d = today.days();
+        match self.marks.iter().position(|m| *m == d) {
+            Some(i) => {
+                self.marks.remove(i);
+            }
+            None => self.marks.push(d),
+        }
+        self.marks.sort_unstable();
+        self.marks.dedup();
+        // A year and a bit is more than anybody sees.
+        let old = self.marks.len().saturating_sub(400);
+        self.marks.drain(..old);
+    }
+    /// Days in a row until today, or until yesterday as long as today may still come.
+    pub fn streak(&self, today: Date) -> i64 {
+        let on = |d: i64| self.marks.contains(&d);
+        let end = if on(today.days()) { today.days() } else { today.days() - 1 };
+        (0..).take_while(|n| on(end - n)).count() as i64
     }
     pub fn part(&self, today: Date) -> f32 {
         if self.goal < 1 { 0.0 } else { (self.counted(today) as f32 / self.goal as f32).clamp(0.0, 1.0) }
@@ -250,6 +321,20 @@ mod tests {
         assert_eq!(m.counted(day()), 0);
         m.goal = 0;
         assert_eq!(m.part(day()), 0.0);
+    }
+    #[test]
+    fn habits_add_up() {
+        let mut o = Own::new(1, Kind::Habito, day());
+        for n in [-3, -2, -1] {
+            o.mark(day().add(n));
+        }
+        assert_eq!(o.streak(day()), 3);
+        o.mark(day());
+        assert_eq!(o.streak(day()), 4);
+        o.mark(day());
+        assert_eq!((o.streak(day()), o.streak(day().add(2))), (3, 0));
+        (0..900).for_each(|n| o.mark(day().add(n)));
+        assert_eq!(o.marks.len(), 400);
     }
     #[test]
     fn only_pages_are_opened() {

@@ -75,6 +75,7 @@ pub enum Msg {
     Peek(String, Vec<String>),
     Peeked(String, u32, crate::peek::Found),
     Arrive(smooth_platform::arrive::Arrive),
+    Quotes(Vec<smooth_core::around::Quote>),
     /// Windows shows a notification.
     Banner(()),
     Moment(Option<String>, smooth_core::moment::Moment),
@@ -363,6 +364,10 @@ pub fn weather(link: &Link, t: &Town) {
     );
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+}
+pub fn quotes(link: &Link, codes: &[&str]) {
+    let (url, link) = (smooth_core::around::quotes_url(codes), link.clone());
+    thread("quotes", move || link.send(Msg::Quotes(os::web::get(&url).map(|j| smooth_core::around::quotes(&j)).unwrap_or_default())));
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

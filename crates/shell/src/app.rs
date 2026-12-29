@@ -254,6 +254,8 @@ pub struct App {
     /// The window whose picture fell to dust last.
     pub parted: Option<(isize, Instant)>,
     poured: (isize, Instant),
+    /// Which money was asked for last, and when.
+    quoted: (Vec<&'static str>, Instant),
     /// Where on the desktop something was started from.
     pub origin: Option<(Rect, Instant)>,
     /// To be done when the menu it was chosen from is out of the way.
@@ -378,6 +380,7 @@ impl App {
             flew: false,
             parted: None,
             poured: (0, Instant::now()),
+            quoted: (vec![], Instant::now()),
             origin: None,
             doomed: vec![],
             sway: (0.0, 0.0),
@@ -567,7 +570,7 @@ impl App {
             _ => None,
         };
         // On the desktop a look every now and then is enough.
-        let desk = self.visible && !self.game && self.st.cfg.desk.shows(DeskItem::System);
+        let desk = self.visible && !self.game && (self.st.cfg.desk.shows(DeskItem::System) || self.st.cfg.desk.on && self.st.cfg.desk.own.iter().any(|o| o.kind == smooth_core::own::Kind::Desempenho));
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let bar_stats = bar && self.st.cfg.bar.order.iter().any(measured) || bar && self.st.cfg.bar.model == Model::Console;
         let stats = widget.is_some_and(|i| measured(&i)) || bar_stats || desk;
@@ -632,6 +635,7 @@ impl App {
                 self.tidy_new();
                 self.note_moment(None);
                 self.sweep_clock();
+                self.quote();
                 // Some programs save by writing a new file, which is in sight again.
                 self.tuck();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -1407,6 +1411,13 @@ impl App {
             Msg::OwnPhoto(id, path) => self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.text.clone_from(&path))),
             Msg::Parted(p) => self.parted(p),
             Msg::Arrive(a) => self.arrive(a),
+            Msg::Quotes(v) => {
+                // Without a network the last ones stay.
+                if !v.is_empty() && self.st.quotes != v {
+                    self.st.quotes = v;
+                    self.dirty |= topic::WEATHER;
+                }
+            }
             Msg::Banner(()) => self.to.notes(notify::Cmd::Look),
             Msg::Peek(p, all) => self.peek(p, all),
             Msg::Peeked(p, n, f) => self.peeked(p, n, f),
@@ -2344,6 +2355,18 @@ impl App {
             }
         }
         wins::minimize(h);
+    }
+    /// Ask what foreign money is worth, if a widget shows it: every ten minutes, or because it is about something else now.
+    pub fn quote(&mut self) {
+        use smooth_core::own::Kind;
+        let mut codes: Vec<&'static str> = self.st.cfg.desk.own.iter().filter(|o| o.kind == Kind::Cotacao).flat_map(|o| smooth_core::around::currencies(&o.text)).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        if codes.is_empty() || self.game || self.quoted.0 == codes && self.quoted.1.elapsed() < Duration::from_secs(if self.st.quotes.is_empty() { 55 } else { 595 }) {
+            return;
+        }
+        crate::jobs::quotes(&self.link, &codes);
+        self.quoted = (codes, Instant::now());
     }
     fn forms(&self) -> bool {
         let l = &self.st.cfg.look;

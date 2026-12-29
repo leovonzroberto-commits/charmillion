@@ -434,6 +434,7 @@ impl App {
                     c.desk.own.push(o);
                 });
                 self.tune(id, at.monitor);
+                self.quote();
             }
             Act::OwnEdit(id) => self.tune(id, at.monitor),
             Act::OwnCopy(id) => {
@@ -459,6 +460,11 @@ impl App {
             Act::OwnBump(id, by) => {
                 let today = self.st.today();
                 self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.bump(by, today)));
+                self.dirty |= topic::VIEW;
+            }
+            Act::OwnMark(id) => {
+                let today = self.st.today();
+                self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.mark(today)));
                 self.dirty |= topic::VIEW;
             }
             Act::OwnPhoto(id) => {
@@ -1444,6 +1450,7 @@ impl App {
                         _ => o.goal = t.parse::<i64>().unwrap_or(o.goal).clamp(1, if o.kind == smooth_core::own::Kind::Agua { 24 } else { 1_000_000 }),
                     })
                 });
+                self.quote();
                 self.dirty |= topic::VIEW;
             }
             Field::Font => self.set(|c| c.look.font = t),
