@@ -233,6 +233,26 @@ pub fn gemini_live(groups: &str, seen: i64) -> Option<Plan> {
     windows.sort_by_key(|w| (!w.label.is_empty(), w.length));
     (!windows.is_empty()).then(|| Plan { id: "gemini".into(), name: "Gemini".into(), maker: "Gemini".into(), windows, seen, spare: 0 })
 }
+/// The one limit of Grok, as `grok usage --json` prints it or, in earlier versions, as its agent answers to `_x.ai/billing`.
+/// Kept in the shape of the first.
+pub fn grok_rows(answer: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(answer.trim().trim_start_matches('\u{feff}')).ok()?;
+    let out = match v.pointer("/result/config") {
+        Some(c) => {
+            let kind = c.pointer("/currentPeriod/type").and_then(Value::as_str).unwrap_or_default();
+            serde_json::json!({ "usedPercent": c.get("creditUsagePercent"), "resetsAt": c.pointer("/currentPeriod/end"), "period": if kind.ends_with("MONTHLY") { "monthly" } else { "weekly" } })
+        }
+        None if v.get("status").and_then(Value::as_str) == Some("ok") => serde_json::json!({ "usedPercent": v.get("usedPercent"), "resetsAt": v.get("resetsAt"), "period": v.get("period") }),
+        None => return None,
+    };
+    grok_live(&out.to_string(), 0).map(|_| out.to_string())
+}
+pub fn grok_live(rows: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(rows).ok()?;
+    let length = if v.get("period").and_then(Value::as_str) == Some("monthly") { 30 * DAY } else { 7 * DAY };
+    let w = Window { label: String::new(), used: num(&v, &["usedPercent"])?.clamp(0.0, 100.0) as f32, resets_at: v.get("resetsAt").and_then(moment).unwrap_or(0), length };
+    Some(Plan { id: "grok".into(), name: "Grok".into(), maker: "Grok".into(), windows: vec![w], seen, spare: 0 })
+}
 /// Whether `claude --version` names one that answers with rows: 2.1.273 was the first.
 pub fn claude_answers(version: &str) -> bool {
     let mut n = version.trim().split(|c: char| !c.is_ascii_digit()).map(|x| x.parse::<u32>().unwrap_or(0));
@@ -412,6 +432,15 @@ mod tests {
         assert_eq!(p.windows.iter().map(|w| (w.label.as_str(), w.used, w.length)).collect::<Vec<_>>(), [("", 50.0, 18000), ("", 25.0, 7 * DAY), ("Claude and GPT, semana", 0.0, 7 * DAY)]);
         assert_eq!(p.windows[1].resets_at, 1798513200);
         assert!(gemini_rows("not signed in").is_none());
+        let two = [
+            r#"{"status":"ok","plan":"Premium","period":"weekly","usedPercent":47.3,"resetsAt":"2026-12-29T03:00:00Z","partialFailure":null}"#,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"config":{"creditUsagePercent":47.3,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-29T03:00:00.000+00:00"}}}}"#,
+        ];
+        for a in two {
+            let w = &grok_live(&grok_rows(a).unwrap(), 9).unwrap().windows[0];
+            assert_eq!((w.used, w.length, w.resets_at), (47.3, 7 * DAY, 1798513200));
+        }
+        assert!(grok_rows(r#"{"id":2,"error":{"code":-32000}}"#).is_none() && grok_rows(r#"{"status":"unavailable"}"#).is_none());
     }
     #[test]
     fn reads_the_claude_app() {

@@ -401,7 +401,7 @@ pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// What came of asking each of them.
-    pub live: [Live; 3],
+    pub live: [Live; 4],
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// Accounts in each source of one's own.
@@ -448,21 +448,22 @@ pub enum Maker {
     Claude,
     Codex,
     Gemini,
+    Grok,
 }
 impl Maker {
-    pub const ALL: [Maker; 3] = [Maker::Claude, Maker::Codex, Maker::Gemini];
+    pub const ALL: [Maker; 4] = [Maker::Claude, Maker::Codex, Maker::Gemini, Maker::Grok];
     pub fn name(self) -> &'static str {
-        ["Claude", "ChatGPT (Codex)", "Gemini (Antigravity)"][self as usize]
+        ["Claude", "ChatGPT (Codex)", "Gemini (Antigravity)", "Grok"][self as usize]
     }
     pub fn on(self, c: &smooth_core::config::Ai) -> bool {
-        [c.claude, c.codex, c.gemini][self as usize]
+        [c.claude, c.codex, c.gemini, c.grok][self as usize]
     }
     fn file(self) -> &'static str {
-        ["claude", "codex", "gemini"][self as usize]
+        ["claude", "codex", "gemini", "grok"][self as usize]
     }
 }
 /// How each stands, with the moment they were last asked.
-static LIVE: Mutex<([Live; 3], Option<Instant>)> = Mutex::new(([Live::Unasked; 3], None));
+static LIVE: Mutex<([Live; 4], Option<Instant>)> = Mutex::new(([Live::Unasked; 4], None));
 fn live_file(m: Maker) -> PathBuf {
     data_dir().join(format!("{}-ao-vivo.json", m.file()))
 }
@@ -484,6 +485,10 @@ fn tools(m: Maker) -> Vec<PathBuf> {
         v.extend([local.join("Programs\\OpenAI\\Codex\\bin\\codex.exe"), local.join("OpenAI\\Codex\\bin\\codex.exe")]);
         v.extend(path.iter().map(|d| d.join("codex.exe")));
         v.push(dir("APPDATA").join("npm\\codex.cmd"));
+    } else if m == Maker::Grok {
+        v.push(dir("USERPROFILE").join(".grok\\bin\\grok.exe"));
+        v.extend(path.iter().map(|d| d.join("grok.exe")));
+        v.push(dir("APPDATA").join("npm\\grok.cmd"));
     } else {
         v.push(local.join("agy\\bin\\agy.exe"));
         v.extend(path.iter().map(|d| d.join("agy.exe")));
@@ -502,6 +507,8 @@ fn claude_tools() -> Vec<PathBuf> {
         v.extend(own);
     }
     v.retain(|p| p.is_file());
+    let mut seen = vec![];
+    v.retain(|p| !seen.contains(p) && { seen.push(p.clone()); true });
     v
 }
 /// One of these tools, to be run out of sight in an empty folder, so nothing of a project is looked at.
@@ -558,16 +565,15 @@ fn ask(m: Maker) -> Live {
         Maker::Claude => ask_claude(),
         Maker::Codex => ask_codex(),
         Maker::Gemini => ask_gemini(),
+        Maker::Grok => ask_grok(),
     }
 }
-/// The app server of Codex is made for other programs to ask such things. It holds the sign-in; we never see it.
-fn ask_codex() -> Live {
+/// Talk to a tool that answers questions line by line: say `hello` (question 1), then `then` (its last question is 2), and hear
+/// the answer to that.
+fn tool_answers(tool: &std::path::Path, args: &[&str], hello: &str, then: &str) -> Option<String> {
     use std::io::{BufRead, Write};
-    let Some(tool) = tools(Maker::Codex).into_iter().next() else { return Live::Missing };
-    let Ok(mut p) = quietly(&tool, &["app-server"]).stdin(std::process::Stdio::piped()).spawn() else { return Live::Silent };
-    let (Some(mut to), Some(from)) = (p.stdin.take(), p.stdout.take()) else { return Live::Silent };
-    let hello = concat!(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"horizonte","title":"Horizonte","version":"1"}}}"#, "\n");
-    let then = concat!(r#"{"method":"initialized"}"#, "\n", r#"{"id":2,"method":"account/rateLimits/read"}"#, "\n");
+    let mut p = quietly(tool, args).stdin(std::process::Stdio::piped()).spawn().ok()?;
+    let (mut to, from) = (p.stdin.take()?, p.stdout.take()?);
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         for l in std::io::BufReader::new(from).lines().map_while(Result::ok) {
@@ -578,33 +584,61 @@ fn ask_codex() -> Live {
     });
     let _ = to.write_all(hello.as_bytes());
     let end = Instant::now() + Duration::from_secs(30);
-    let mut now = Live::Silent;
+    let mut said = None;
     while let Ok(l) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
         let v: serde_json::Value = serde_json::from_str(&l).unwrap_or_default();
         if v["id"] == 1 {
             let _ = to.write_all(then.as_bytes());
         } else if v["id"] == 2 {
-            let trouble = v["error"]["message"].as_str().unwrap_or_default().to_lowercase();
-            now = match usage::codex_rows(&l) {
-                Some(rows) => keep(Maker::Codex, rows),
-                None if trouble.contains("authentication") => signed_out(Maker::Codex),
-                None if trouble.contains("unknown") || v["error"]["code"] == -32601 => Live::Old,
-                None => Live::Silent,
-            };
+            said = Some(l);
             break;
         }
     }
     // It goes by itself once nobody talks to it.
     drop(to);
-    for _ in 0..30 {
+    for _ in 0..40 {
         if !matches!(p.try_wait(), Ok(None)) {
-            return now;
+            return said;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     let _ = p.kill();
     let _ = p.wait();
-    now
+    said
+}
+fn trouble(answer: &str) -> (i64, String) {
+    let v: serde_json::Value = serde_json::from_str(answer).unwrap_or_default();
+    (v["error"]["code"].as_i64().unwrap_or(0), v["error"]["message"].as_str().unwrap_or_default().to_lowercase())
+}
+/// The app server of Codex is made for other programs to ask such things. It holds the sign-in; we never see it.
+fn ask_codex() -> Live {
+    let Some(tool) = tools(Maker::Codex).into_iter().next() else { return Live::Missing };
+    let hello = concat!(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"horizonte","title":"Horizonte","version":"1"}}}"#, "\n");
+    let then = concat!(r#"{"method":"initialized"}"#, "\n", r#"{"id":2,"method":"account/rateLimits/read"}"#, "\n");
+    let Some(l) = tool_answers(&tool, &["app-server"], hello, then) else { return Live::Silent };
+    match (usage::codex_rows(&l), trouble(&l)) {
+        (Some(rows), _) => keep(Maker::Codex, rows),
+        (None, (_, t)) if t.contains("authentication") => signed_out(Maker::Codex),
+        (None, (n, t)) if n == -32601 || t.contains("unknown") => Live::Old,
+        _ => Live::Silent,
+    }
+}
+/// `grok usage --json`; versions where that does not work yet answer through their agent.
+fn ask_grok() -> Live {
+    let Some(tool) = tools(Maker::Grok).into_iter().next() else { return Live::Missing };
+    if let Some(rows) = tool_says(&tool, &["usage", "--json"], 30).and_then(|(s, _)| usage::grok_rows(&s)) {
+        return keep(Maker::Grok, rows);
+    }
+    let hello = concat!(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#, "\n");
+    let then = concat!(r#"{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}"#, "\n");
+    let l = tool_answers(&tool, &["agent", "--no-leader", "stdio"], hello, then).unwrap_or_default();
+    match usage::grok_rows(&l) {
+        Some(rows) => keep(Maker::Grok, rows),
+        None if trouble(&l).1.contains("authentication") => signed_out(Maker::Grok),
+        // It does not say why. If it never worked, signing in is the likeliest thing missing.
+        None if !live_file(Maker::Grok).exists() => Live::SignedOut,
+        None => Live::Silent,
+    }
 }
 fn ask_gemini() -> Live {
     let Some(tool) = tools(Maker::Gemini).into_iter().next() else { return Live::Missing };
@@ -680,8 +714,9 @@ pub fn connect(link: &Link, m: Maker) {
                 Maker::Claude => ("o Claude Code", "https://claude.ai/install.ps1", "$env:USERPROFILE\\.local\\bin\\claude.exe", "auth login"),
                 Maker::Codex => ("o Codex, da OpenAI,", "https://chatgpt.com/codex/install.ps1", "$env:LOCALAPPDATA\\Programs\\OpenAI\\Codex\\bin\\codex.exe", "login"),
                 Maker::Gemini => ("o Antigravity, do Google,", "https://antigravity.google/cli/install.ps1", "$env:LOCALAPPDATA\\agy\\bin\\agy.exe", "login"),
+                Maker::Grok => ("o Grok", "https://x.ai/cli/install.ps1", "$env:USERPROFILE\\.grok\\bin\\grok.exe", "login"),
             };
-            let name = ["claude", "codex", "agy"][m as usize];
+            let name = ["claude", "codex", "agy", "grok"][m as usize];
             // A process of its own: an installer may end the one it runs in.
             let get = format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -Command 'irm {page} | iex'; ");
             // The installer may have put it on a path this window does not know yet.
@@ -731,6 +766,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.gemini {
             all.extend(live(Maker::Gemini, usage::gemini_live));
         }
+        if cfg.grok {
+            all.extend(live(Maker::Grok, usage::grok_live));
+        }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
         if let Some(home) = &home {
@@ -762,7 +800,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             "claude" => 0,
             "codex" => 1,
             "gemini" => 2,
-            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "grok" => 3,
+            _ => 4 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {

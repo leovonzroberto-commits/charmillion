@@ -30,7 +30,7 @@ fn age(st: &State) -> Option<i64> {
 const OLD: i64 = 45 * 60;
 fn limits(st: &State) -> Vec<(String, Window, i64)> {
     let now = utc(st);
-    super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now), p.seen))).take(6).collect()
+    super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now), p.seen))).take(8).collect()
 }
 
 /// Where a folder is, by the names Windows itself uses: they hold wherever the user moved them.
@@ -46,7 +46,7 @@ pub fn name(i: DeskItem) -> (&'static str, &'static str, char) {
         DeskItem::Agenda => ("Agenda", "Os compromissos de hoje", g::CALENDAR),
         DeskItem::Todo => ("Tarefas", "Marque como feito com um clique", g::TODO),
         DeskItem::System => ("Computador", "Processador, memória e disco", g::SPEED),
-        DeskItem::Ai => ("Limites de IA", "Claude, ChatGPT e Gemini juntos", g::BOLT),
+        DeskItem::Ai => ("Limites de IA", "Claude, ChatGPT, Gemini e Grok juntos", g::BOLT),
         DeskItem::Notes => ("Notificações", "As últimas, com apagar e limpar tudo", g::BELL),
         DeskItem::Quick => ("Atalhos", "Arquivos, Documentos, Downloads e Imagens", g::FOLDER),
     }
@@ -225,7 +225,7 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             // Whoever does well with another one need not be told about this one all the time.
             let waits = st.cfg.ai.claude && live[0].waits() && (v.iter().any(|x| x.0 == "Claude") || !live.contains(&crate::jobs::Live::Good));
             if v.is_empty() {
-                return quiet(ui, all, g::BOLT, "Limites de IA", "Conecte Claude, ChatGPT ou Gemini", to);
+                return quiet(ui, all, g::BOLT, "Limites de IA", "Conecte Claude, ChatGPT, Gemini ou Grok", to);
             }
             let left = st.cfg.ai.count == Count::Left;
             heading(ui, &mut a, "Limites de IA", if left { "quanto resta" } else { "quanto usou" }, Act::Open(What::Widget(Island::Ai)));

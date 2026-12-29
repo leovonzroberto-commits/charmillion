@@ -558,6 +558,7 @@ impl App {
                     Maker::Claude => c.ai.claude = true,
                     Maker::Codex => c.ai.codex = true,
                     Maker::Gemini => c.ai.gemini = true,
+                    Maker::Grok => c.ai.grok = true,
                 });
                 self.say(&format!("Conectando: {}", m.name()), "Se abrir uma janela, siga o que ela pedir");
                 crate::jobs::connect(&self.link, m);

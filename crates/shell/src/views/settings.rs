@@ -643,6 +643,7 @@ fn rows(l: &mut List, p: Page) {
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             l.toggle("Gemini", "Pergunta ao Antigravity, do Google", cfg.ai.gemini, |c| c.ai.gemini ^= true);
+            l.toggle("Grok", "Pergunta ao programa do Grok", cfg.ai.grok, |c| c.ai.grok ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
