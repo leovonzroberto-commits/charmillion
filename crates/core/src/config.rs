@@ -24,8 +24,10 @@ choice!(
     /// `Degrau`: one piece whose middle is higher. `Topo`: the pill hangs from the other edge. `Moldura`: a frame around the
     /// screen. `Lateral`: upright, at one side. `Bolhas`: a bubble for each app. `Console`: tall, with names, music and gauges.
     /// `Canto`: all of it in one corner. `Letras`: names instead of icons. `Pomar`: a dock of large icons, and a thin bar with
-    /// a notch at the other edge.
-    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar }
+    /// a notch at the other edge. `Gotas`: three drops that hold on to each other. `Onda`: a band that swells under the islands.
+    /// `Berco`: a band with a hollow for the pill. `Arco`: its upper edge is one wide arch. `Cockpit`: three pieces with
+    /// slanting ends. `Contorno`: only lines of light. `Sobrado`: two rows in one piece. `Trilho`: islands on a rail.
+    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar, Gotas, Onda, Berco, Arco, Cockpit, Contorno, Sobrado, Trilho }
 );
 choice!(
     /// Where a bar that does not fill the screen goes. `Lateral` and `Canto` take `Center` for the left.
@@ -122,12 +124,17 @@ impl Model {
     }
     /// Dragging along the bar makes no sense where it does not lie flat, or has no icons.
     pub fn fixed(self) -> bool {
-        matches!(self, Model::Lateral | Model::Canto | Model::Letras)
+        matches!(self, Model::Lateral | Model::Canto | Model::Letras | Model::Sobrado)
     }
     /// The islands lie on one piece of glass.
     pub fn one_piece(self) -> bool {
         use Model::*;
-        matches!(self, Doca | Aba | Faixa | Degrau | Topo | Moldura | Lateral | Console | Canto | Pomar)
+        matches!(self, Doca | Aba | Faixa | Topo | Lateral | Console | Canto | Pomar | Sobrado) || self.drawn()
+    }
+    /// That piece is no rounded box.
+    pub fn drawn(self) -> bool {
+        use Model::*;
+        matches!(self, Degrau | Moldura | Gotas | Onda | Berco | Arco | Cockpit | Contorno)
     }
 }
 

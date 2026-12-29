@@ -383,7 +383,23 @@ impl Overlay {
         let (fill, line) = (st.pal.solid.alpha(if st.pal.dark { 0.86 } else { 0.90 }), st.pal.rim);
         l.paint(a.w, a.h, self.scale, |p| match f {
             layout::Figure::Rule { .. } => p.fill_gradient(p.area(), 0.0, &[(0.0, st.pal.dim.alpha(0.0)), (0.06, st.pal.dim.alpha(0.45)), (0.94, st.pal.dim.alpha(0.45)), (1.0, st.pal.dim.alpha(0.0))], true),
+            layout::Figure::Rail { s, .. } => {
+                for (l, r) in s.into_iter().filter(|s| s.1 - s.0 > 1.0) {
+                    p.fill(smooth_core::rect(l, 1.0, r - l, 2.0), 1.0, st.pal.accent.alpha(0.75));
+                }
+            }
+            layout::Figure::Trio { model: Model::Contorno, .. } => {
+                let v = f.outlines();
+                let v: Vec<_> = v.iter().map(|o| o.as_slice()).collect();
+                // Light spreads; dark enough inside for words on any picture.
+                for (w, a) in [(9.0, 0.10), (5.5, 0.16), (3.2, 0.28)] {
+                    p.outline(&v, st.pal.accent.alpha(0.0), st.pal.accent.alpha(a), w);
+                }
+                p.outline(&v, st.pal.solid.alpha(if st.pal.dark { 0.46 } else { 0.62 }), st.pal.accent, 1.8);
+            }
             _ => {
+                // The edges of a cockpit are lit.
+                let line = if matches!(f, layout::Figure::Trio { model: Model::Cockpit, .. }) { st.pal.accent.alpha(0.80) } else { line };
                 let v = f.outlines();
                 p.outline(&v.iter().map(|o| o.as_slice()).collect::<Vec<_>>(), fill, line, if st.cfg.look.rim { 1.6 } else { 1.0 });
             }
@@ -924,7 +940,7 @@ impl Overlay {
             None => {}
         }
         // Something else lies between it and the edge.
-        if st.cfg.bar.model == Model::Canto && i != Island::Apps {
+        if matches!(st.cfg.bar.model, Model::Canto | Model::Sobrado) && i != Island::Apps {
             return r;
         }
         match layout::edge(st, i) {

@@ -156,6 +156,58 @@ fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent
             ui.p.fill(rect(pic.x + 9.0, pic.bottom() - 21.0, 18.0, 4.0), 2.0, accent);
             dots(pic.x + 11.0, pic.bottom() - 9.0);
         }
+        Model::Gotas | Model::Onda | Model::Berco | Model::Arco | Model::Cockpit | Model::Contorno => {
+            // The real thing, only smaller.
+            const WIDE: f32 = 560.0;
+            let k = pic.w / WIDE;
+            let s = match m {
+                Model::Gotas => [(74.0, 196.0), (262.0, 336.0), (402.0, 486.0)],
+                _ => [(18.0, 128.0), (232.0, 328.0), (442.0, 542.0)],
+            };
+            let put = |x: f32, y: f32| (pic.x + (x * k).clamp(0.5, pic.w - 0.5), pic.bottom() - ((112.0 - y) * k).clamp(0.5, pic.h));
+            let v: Vec<Vec<smooth_compose::Pen>> = crate::layout::trio(m, s, WIDE)
+                .into_iter()
+                .map(|o| {
+                    o.into_iter()
+                        .map(|p| match p {
+                            smooth_compose::Pen::Line(x, y) => {
+                                let a = put(x, y);
+                                smooth_compose::Pen::Line(a.0, a.1)
+                            }
+                            smooth_compose::Pen::Curve(a, b, c, d, x, y) => {
+                                let (p, q, r) = (put(a, b), put(c, d), put(x, y));
+                                smooth_compose::Pen::Curve(p.0, p.1, q.0, q.1, r.0, r.1)
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let v: Vec<_> = v.iter().map(|o| o.as_slice()).collect();
+            ui.p.outline(&v, if m == Model::Contorno { glass.alpha(0.35) } else { glass }, if m == Model::Contorno { accent } else { glass }, if m == Model::Contorno { 1.4 } else { 0.5 });
+            let up = match m {
+                Model::Gotas | Model::Contorno => 34.0,
+                _ => 29.0,
+            } * k;
+            dots(pic.x + (s[0].0 + 14.0) * k, pic.bottom() - up);
+            let q = rect(pic.x + s[1].0 * k, pic.bottom() - if m == Model::Berco { 80.0 } else { 40.0 } * k, (s[1].1 - s[1].0) * k, 9.0);
+            if m == Model::Berco {
+                ui.p.fill(rect(q.x, q.y - 1.0, q.w, 12.0), 6.0, glass);
+            }
+            ui.p.fill(rect(q.cx() - 8.0, q.cy() - 1.0, 16.0, 3.0), 1.5, accent);
+        }
+        Model::Sobrado => {
+            ui.p.fill(rect(pic.cx() - 38.0, y - 17.0, 76.0, 26.0), 7.0, glass);
+            ui.p.fill(rect(pic.cx() - 30.0, y - 11.0, 20.0, 4.0), 2.0, accent);
+            ui.p.fill(rect(pic.cx() + 12.0, y - 11.0, 18.0, 4.0), 2.0, smooth_core::color::Color::WHITE.alpha(0.6));
+            dots(pic.cx() - 11.0, y + 1.0);
+        }
+        Model::Trilho => {
+            ui.p.fill(rect(pic.x, y + 3.5, pic.w, 1.2), 0.0, accent.alpha(0.8));
+            for (x, w) in ends {
+                ui.p.fill(rect(x, y, w, 8.0), 4.0, glass);
+            }
+            dots(pic.x + 14.0, y + 4.0);
+        }
         Model::Letras => {
             let ink = smooth_core::color::Color::WHITE.alpha(0.75);
             ui.p.fill(rect(pic.x + 10.0, y - 3.0, pic.w - 20.0, 1.0), 0.0, ink.alpha(0.4));
@@ -268,7 +320,15 @@ impl List<'_, '_, '_> {
     /// The gallery: a small picture of each theme, with its bar.
     /// The models of the bar, to choose from by their looks.
     fn models(&mut self) {
-        const ALL: [(Model, &str, &str); 17] = [
+        const ALL: [(Model, &str, &str); 25] = [
+            (Model::Gotas, "Gotas", "Três gotas que se seguram"),
+            (Model::Onda, "Onda", "A borda sobe e desce"),
+            (Model::Berco, "Berço", "Relógio flutua num vão"),
+            (Model::Arco, "Arco", "Curva de ponta a ponta"),
+            (Model::Cockpit, "Cockpit", "Painel de corrida"),
+            (Model::Contorno, "Contorno", "Só linhas de luz"),
+            (Model::Sobrado, "Sobrado", "Dois andares no meio"),
+            (Model::Trilho, "Trilho", "Ilhas presas num fio"),
             (Model::Pomar, "Pomar", "Estilo Mac: doca e barra no topo"),
             (Model::Degrau, "Degrau", "Relógio mais alto no meio"),
             (Model::Topo, "Topo", "Ilha pendurada em cima"),
@@ -653,14 +713,14 @@ fn rows(l: &mut List, p: Page) {
             l.section("Modelo");
             l.models();
             l.section("Monte a sua");
-            if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console) {
+            if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Sobrado) {
                 l.pick("Alinhamento", "", picks!(cfg.bar.align, bar.align; "Esquerda" => Align::Left, "Centro" => Align::Center, "Direita" => Align::Right));
             }
             if matches!(cfg.bar.model, Model::Lateral | Model::Canto) {
                 let right = cfg.bar.align == Align::Right;
                 l.pick("Lado da tela", "", &[("Esquerda", !right, Rc::new(|c: &mut Config| c.bar.align = Align::Left) as Change), ("Direita", right, Rc::new(|c: &mut Config| c.bar.align = Align::Right) as Change)]);
             }
-            if !matches!(cfg.bar.model, Model::Faixa | Model::Moldura | Model::Degrau) {
+            if cfg.bar.model != Model::Faixa && !cfg.bar.model.drawn() {
                 l.pick("Cantos", "", picks!(cfg.bar.corners, bar.corners; "Do layout" => Corners::Auto, "Retos" => Corners::Square, "Suaves" => Corners::Soft, "Redondos" => Corners::Round));
             }
             l.pick("Cor do vidro", "Mistura a cor do tema no vidro", picks!(cfg.look.hue, look.hue; "Neutra" => Hue::Neutral, "Leve" => Hue::Light, "Forte" => Hue::Strong));

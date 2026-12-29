@@ -83,18 +83,19 @@ pub fn first(st: &State) -> f32 {
 }
 /// The window in use has its name next to its icon.
 fn titled(m: Model) -> bool {
-    !matches!(m, Model::Horizonte | Model::Console | Model::Letras | Model::Lateral | Model::Canto | Model::Pomar)
+    !matches!(m, Model::Horizonte | Model::Console | Model::Letras | Model::Lateral | Model::Canto | Model::Pomar | Model::Sobrado)
 }
 /// The pill shows the time by itself, so the status does not say it again.
 fn timed(m: Model) -> bool {
-    matches!(m, Model::Degrau | Model::Topo | Model::Console | Model::Canto)
+    matches!(m, Model::Degrau | Model::Topo | Model::Console | Model::Canto | Model::Sobrado | Model::Onda | Model::Berco | Model::Arco | Model::Cockpit)
 }
 /// How high an island is when nothing has grown out of it.
 pub fn rest(st: &State, i: Island) -> f32 {
     match (st.cfg.bar.model, i) {
         (Model::Horizonte, Island::Pill) => REST.1,
-        (Model::Degrau, Island::Pill) => 64.0,
-        (Model::Canto, Island::Pill) => 50.0,
+        (Model::Degrau | Model::Onda | Model::Arco | Model::Cockpit, Island::Pill) => 64.0,
+        (Model::Berco, Island::Pill) => 62.0,
+        (Model::Canto | Model::Sobrado, Island::Pill) => 50.0,
         (Model::Console, Island::Pill | Island::Status | Island::Ai) => 70.0,
         (Model::Console, Island::Apps) => 78.0,
         (Model::Pomar, Island::Pill) => 32.0,
@@ -129,6 +130,8 @@ pub fn bare(st: &State, i: Island) -> bool {
     match st.cfg.bar.model {
         Model::Horizonte | Model::Livre => i != Island::Pill,
         Model::Bolhas => i == Island::Apps,
+        // It floats above its hollow.
+        Model::Berco => i != Island::Pill,
         Model::Pomar => i != Island::Pill || st.pill() == Pill::Idle,
         Model::Letras => i != Island::Pill || st.pill() == Pill::Idle,
         Model::Lateral => i != Island::Pill || st.pill() == Pill::Idle,
@@ -966,7 +969,7 @@ fn pill(f: &mut Flow, st: &State) {
                     f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                     f.gap(18.0);
                 }
-                Model::Canto => {
+                Model::Canto | Model::Sobrado => {
                     f.sized(&time, "20:00", 36.0, 600, c.text);
                     f.gap(12.0);
                     let name = smooth_core::i18n::capital(smooth_core::i18n::weekday(day.weekday()));

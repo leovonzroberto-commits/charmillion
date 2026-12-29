@@ -21,16 +21,16 @@ macro_rules! looks {
 }
 
 pub const ALL: &[Look] = looks! {
-    "fluido", "Fluido", "Cores que se misturam, doca", true, "#ffb38a", 0.60, Doca;
+    "fluido", "Fluido", "Cores que se misturam, gotas", true, "#ffb38a", 0.60, Gotas;
     "cristal", "Cristal", "Facetas em violeta, bolhas", true, "#f3b0ff", 0.62, Bolhas;
-    "cubos", "Cubos", "Blocos em 3D, moldura", true, "#8fe6cf", 0.64, Moldura;
-    "vidro", "Vidro", "Esferas claras, canto", false, "#6a4fc0", 0.72, Canto;
-    "feixe", "Feixe", "Luz colorida no preto, livre", true, "#9ecbff", 0.64, Livre;
+    "cubos", "Cubos", "Blocos em 3D, trilho", true, "#8fe6cf", 0.64, Trilho;
+    "vidro", "Vidro", "Esferas claras, berço", false, "#6a4fc0", 0.72, Berco;
+    "feixe", "Feixe", "Luz colorida no preto, contorno", true, "#9ecbff", 0.64, Contorno;
     "relevo", "Relevo", "Linhas de mapa, só letras", true, "#c2f57d", 0.66, Letras;
-    "cromo", "Cromo", "Metal líquido, faixa inteira", true, "#cfe0ff", 0.66, Faixa;
-    "grade", "Grade", "Anos 80, console", true, "#7fe9ff", 0.62, Console;
-    "cobre", "Cobre", "Anéis de metal, lateral", true, "#ffbd8f", 0.66, Lateral;
-    "matcha", "Matcha", "Verde claro, blocos", false, "#3b6b2c", 0.76, Blocos;
+    "cromo", "Cromo", "Metal líquido, onda", true, "#cfe0ff", 0.66, Onda;
+    "grade", "Grade", "Anos 80, cockpit", true, "#7fe9ff", 0.62, Cockpit;
+    "cobre", "Cobre", "Anéis de metal, arco", true, "#ffbd8f", 0.66, Arco;
+    "matcha", "Matcha", "Verde claro, sobrado", false, "#3b6b2c", 0.76, Sobrado;
     "algodao", "Algodão", "Nuvens suaves, aba", false, "#8c4a72", 0.76, Aba;
     "pontos", "Pontos", "Laranja impresso, degrau", false, "#a2341f", 0.76, Degrau;
     "pomar-dia", "Pomar dia", "Estilo Mac, claro", false, "#0a64d8", 0.62, Pomar;
