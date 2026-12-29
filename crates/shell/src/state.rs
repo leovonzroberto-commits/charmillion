@@ -107,6 +107,7 @@ pub enum Page {
     Library,
     Moments,
     Sweep,
+    Texts,
     Look,
     Bar,
     Home,
@@ -120,7 +121,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 17] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 18] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -163,6 +164,9 @@ pub enum Field {
     OwnText,
     OwnDate,
     OwnGoal,
+    /// A short name, and the text it stands for.
+    ShortName,
+    ShortText,
 }
 
 /// What a combination of keys of the user's own does.
@@ -171,6 +175,8 @@ pub enum Shortcut {
     Snip,
     Speak,
     Map,
+    Words,
+    Film,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -309,6 +315,15 @@ pub enum Act {
     OwnFocus(i64),
     /// Today's square of a habit.
     OwnMark(u32),
+    /// Copy the words in a part of the screen; film one, or stop filming.
+    Words,
+    Film,
+    Tool(crate::tools::Tool, String),
+    /// The texts with short names: keep what is written, change one, forget one, take what was copied.
+    ShortSave,
+    ShortEdit(usize),
+    ShortDrop(usize),
+    ShortPaste,
     /// Look into a file, at another page or sheet of it, at the next file.
     Peek(String),
     PeekPage(u32),
@@ -498,6 +513,10 @@ pub struct Toast {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
+    /// Where this file is.
+    Show(String),
+    /// Start this file.
+    Play(String),
     /// Go on where one was.
     Moment,
     /// The page about the downloads.
@@ -662,6 +681,9 @@ pub struct State {
     /// A folder on the pointer: which, and where its corner is.
     pub carry: Option<(What, f32, f32)>,
     pub peek: Option<Peek>,
+    pub filming: bool,
+    /// Which short text is being changed.
+    pub short: Option<usize>,
     pub moments: smooth_core::moment::Moments,
     pub swept: Swept,
     /// The widget that is being changed in the library.
@@ -776,6 +798,8 @@ impl State {
             heard: String::new(),
             carry: None,
             peek: None,
+            filming: false,
+            short: None,
             moments: Default::default(),
             swept: Default::default(),
             tuning: None,

@@ -23,14 +23,14 @@ const DRAG: i32 = 5;
 const GOLD: COLORREF = COLORREF(0x00a6cde8);
 
 /// A picture GDI can copy from.
-struct Bits {
-    dc: HDC,
+pub struct Bits {
+    pub dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
-    data: *mut u8,
+    pub data: *mut u8,
 }
 impl Bits {
-    fn new(w: i32, h: i32) -> Option<Bits> {
+    pub fn new(w: i32, h: i32) -> Option<Bits> {
         unsafe {
             let head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
             let mut data = std::ptr::null_mut();
@@ -51,6 +51,18 @@ impl Drop for Bits {
     }
 }
 
+/// What becomes of the part that is chosen.
+#[derive(Clone, Copy, PartialEq)]
+pub enum For {
+    /// Kept as a picture.
+    Picture,
+    /// The same, after somebody has drawn on it.
+    Drawing,
+    /// Only the words in it.
+    Words,
+    /// It is filmed.
+    Film,
+}
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
     Arrow,
@@ -64,6 +76,8 @@ enum Button {
     Color(usize),
     Gap,
     Undo,
+    /// Take the words out of it instead.
+    Read,
     Cancel,
     Done,
 }
@@ -109,9 +123,10 @@ struct Job {
     /// For what is written on the picture.
     pen: HFONT,
     scale: f32,
-    annotate: bool,
+    what: For,
     edit: Option<Edit>,
-    done: Option<Pixels>,
+    /// The picture, and where on it that was.
+    done: Option<(Pixels, RECT)>,
 }
 thread_local!(static JOB: RefCell<Option<Job>> = const { RefCell::new(None) });
 
@@ -160,12 +175,12 @@ impl Job {
         if r.right - r.left < 3 || r.bottom - r.top < 3 {
             return true;
         }
-        if self.annotate {
+        if self.what == For::Drawing {
             self.edit = Some(Edit { r, marks: vec![], tool: Tool::Arrow, color: 0, drawing: false, typing: false });
             return false;
         }
         let n = self.size.0 as usize * self.size.1 as usize * 4;
-        self.done = Some(cut(unsafe { std::slice::from_raw_parts(self.clear.data, n) }, self.size.0 as usize, r));
+        self.done = Some((cut(unsafe { std::slice::from_raw_parts(self.clear.data, n) }, self.size.0 as usize, r), r));
         true
     }
     /// The picture as it will be kept, put together on the page.
@@ -219,6 +234,7 @@ impl Job {
             (Button::Color(3), "", '\0', 36.0),
             (Button::Gap, "", '\0', 17.0),
             (Button::Undo, "", '\u{E7A7}', 46.0),
+            (Button::Read, "Copiar texto", '\u{E8C8}', 146.0),
             (Button::Cancel, "", '\u{E711}', 46.0),
             (Button::Done, "Salvar", '\u{E73E}', 104.0),
         ];
@@ -271,6 +287,12 @@ impl Job {
         match hit {
             Some(Button::Done) => return self.finish(),
             Some(Button::Cancel) => return true,
+            Some(Button::Read) => {
+                let r = e.r;
+                self.edit = None;
+                self.what = For::Words;
+                return self.choose(r);
+            }
             Some(Button::Undo) => e.undo(),
             Some(Button::Color(c)) => {
                 e.color = c;
@@ -296,7 +318,7 @@ impl Job {
             e.written();
             self.compose(&e, true);
             let n = self.size.0 as usize * self.size.1 as usize * 4;
-            self.done = Some(cut(unsafe { std::slice::from_raw_parts(self.page.data, n) }, self.size.0 as usize, e.r));
+            self.done = Some((cut(unsafe { std::slice::from_raw_parts(self.page.data, n) }, self.size.0 as usize, e.r), e.r));
         }
         true
     }
@@ -389,7 +411,12 @@ impl Job {
             let old = SelectObject(dc, self.font.into());
             SetBkMode(dc, TRANSPARENT);
             let s = self.screen();
-            self.label(dc, "Arraste para recortar    ·    Clique pega a janela    ·    Enter pega a tela toda    ·    Esc cancela", ((s.left + s.right) / 2, s.top + 28), true);
+            let hint = match self.what {
+                For::Words => "Arraste em volta do texto para copiar    ·    Enter lê a tela toda    ·    Esc cancela",
+                For::Film => "Arraste a área para gravar    ·    Clique grava a janela    ·    Enter grava a tela toda    ·    Esc cancela",
+                _ => "Arraste para recortar    ·    Clique pega a janela    ·    Enter pega a tela toda    ·    Esc cancela",
+            };
+            self.label(dc, hint, ((s.left + s.right) / 2, s.top + 28), true);
             if self.area {
                 let y = if r.top > 44 { r.top - 40 } else { r.top + 8 };
                 self.label(dc, &format!("{} × {}", r.right - r.left, r.bottom - r.top), (r.left, y), false);
@@ -537,7 +564,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 /// Let the user choose. `windows`: from the front to the back.
-fn choose(windows: Vec<isize>, annotate: bool) -> Option<Pixels> {
+/// The place it returns is one of the desktop. Which of the uses it was in the end may have changed.
+fn choose(windows: Vec<isize>, what: For) -> Option<(Pixels, RECT, For)> {
     unsafe {
         let m = |i| GetSystemMetrics(i);
         let (x, y, w, h) = (m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN), m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN));
@@ -569,7 +597,7 @@ fn choose(windows: Vec<isize>, annotate: bool) -> Option<Pixels> {
         let icons = CreateFontW((-18.0 * scale) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe Fluent Icons"));
         let pen = CreateFontW((-24.0 * scale) as i32, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
         let (cx, cy) = util::cursor();
-        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, annotate, edit: None, done: None }));
+        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, what, edit: None, done: None }));
 
         let hi = GetModuleHandleW(None).ok()?;
         let name = w!("HorizonteSnip");
@@ -590,7 +618,8 @@ fn choose(windows: Vec<isize>, annotate: bool) -> Option<Pixels> {
         let _ = DeleteObject(job.font.into());
         let _ = DeleteObject(job.pen.into());
         let _ = DeleteObject(job.icons.into());
-        job.done
+        let (p, r) = job.done?;
+        Some((p, RECT { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y }, job.what))
     }
 }
 /// Part of a picture. The screen has no transparency, whatever its fourth byte says.
@@ -617,8 +646,8 @@ pub fn busy() -> bool {
     BUSY.load(SeqCst)
 }
 /// `wait`: something of ours is still on its way out of the picture.
-/// `annotate`: let the user draw on it before it is kept.
-pub fn start(link: &Link, windows: Vec<isize>, wait: bool, annotate: bool) {
+/// `sound`: for a film, that of the computer and that of the microphone.
+pub fn start(link: &Link, windows: Vec<isize>, wait: bool, what: For, sound: (bool, bool)) {
     if BUSY.swap(true, SeqCst) {
         return;
     }
@@ -627,9 +656,14 @@ pub fn start(link: &Link, windows: Vec<isize>, wait: bool, annotate: bool) {
         if wait {
             std::thread::sleep(std::time::Duration::from_millis(320));
         }
-        let p = choose(windows, annotate);
+        let p = choose(windows, what);
         BUSY.store(false, SeqCst);
-        let Some(p) = p else { return };
+        let Some((p, place, what)) = p else { return };
+        match what {
+            For::Words => return link.send(Msg::Words(smooth_platform::ocr::read(&p))),
+            For::Film => return crate::film::start(&link, place, sound.0, sound.1),
+            _ => {}
+        }
         let dir = folder();
         let path = dir.join(format!("Captura {}.png", date::stamp(util::local_now())));
         let saved = std::fs::create_dir_all(&dir).is_ok() && smooth_platform::image::save_png(&path, &p).is_ok();

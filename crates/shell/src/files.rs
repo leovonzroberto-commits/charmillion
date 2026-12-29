@@ -74,6 +74,10 @@ fn operate(what: u32, from: &[String], to: Option<&str>) {
     }
 }
 
+/// A name nobody has yet: `x.zip`, `x (2).zip`.
+pub fn unused(dir: &std::path::Path, stem: &str, ending: &str) -> std::path::PathBuf {
+    (1..1000).map(|n| dir.join(if n == 1 { format!("{stem}{ending}") } else { format!("{stem} ({n}){ending}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(format!("{stem}{ending}")))
+}
 /// Into the recycle bin with them.
 pub fn to_bin(v: &[String]) {
     operate(FO_DELETE, v, None);
@@ -185,7 +189,7 @@ impl App {
             }
         }
     }
-    fn look_into(&self) {
+    pub fn look_into(&self) {
         let (dir, tell) = (self.st.files.dir.clone(), self.link_files());
         util::thread("files", move || {
             let v = read(&dir);
@@ -324,9 +328,8 @@ impl App {
             tell(Msg::Listed(dir, v, stats::disks()));
         });
     }
-    /// A name nobody has yet: `x.zip`, `x (2).zip`.
     fn unused(dir: &std::path::Path, stem: &str, ending: &str) -> std::path::PathBuf {
-        (1..1000).map(|n| dir.join(if n == 1 { format!("{stem}{ending}") } else { format!("{stem} ({n}){ending}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(format!("{stem}{ending}")))
+        unused(dir, stem, ending)
     }
     pub fn pack(&mut self, path: String) {
         let p = std::path::Path::new(&path);

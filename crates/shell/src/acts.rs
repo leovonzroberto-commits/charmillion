@@ -556,6 +556,19 @@ impl App {
                 self.close(false);
                 self.snip(true);
             }
+            Act::Words => {
+                self.close(false);
+                self.mark(true, crate::snip::For::Words);
+            }
+            Act::Film => {
+                self.close(false);
+                self.film(true);
+            }
+            Act::Tool(t, p) => self.tool(t, p),
+            Act::ShortSave => self.short_save(),
+            Act::ShortEdit(n) => self.short_edit(n),
+            Act::ShortDrop(n) => self.short_drop(n),
+            Act::ShortPaste => self.short_paste(),
             Act::Voice => {
                 if self.st.ear == 2 && self.st.cfg.general.dictation {
                     self.dictate();
@@ -977,7 +990,7 @@ impl App {
     }
     /// Tell Windows which keys are ours. While new ones are being chosen none are, or they would do what they did before.
     /// Says for each of them whether it is free.
-    pub fn hotkeys(&self) -> [bool; 3] {
+    pub fn hotkeys(&self) -> [bool; 5] {
         use crate::win;
         use smooth_core::combo::Combo;
         let g = &self.st.cfg.general;
@@ -985,7 +998,7 @@ impl App {
         let print = |ctrl| on(if g.print_key { Combo::with(ctrl, false, false, 0x2C) } else { Combo::default() });
         let h = self.link_host();
         // Whoever asked for something of their own comes before what is there by default.
-        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key)), win::hotkey(h, win::MAP, on(g.map_key))];
+        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key)), win::hotkey(h, win::MAP, on(g.map_key)), win::hotkey(h, win::WORDS, on(g.words_key)), win::hotkey(h, win::FILM, on(g.film_key))];
         for (n, ctrl) in win::PRINT.into_iter().zip([false, true]) {
             win::hotkey(h, n, print(ctrl));
         }
@@ -1003,7 +1016,7 @@ impl App {
         let [ctrl, alt, shift, win] = held;
         let c = Combo { ctrl, alt, shift, win, key };
         let g = self.st.cfg.general.clone();
-        let all = [g.snip_key, g.speak_key, g.map_key];
+        let all = [g.snip_key, g.speak_key, g.map_key, g.words_key, g.film_key];
         let old = all[what as usize];
         let taken = all.iter().enumerate().any(|(n, o)| n != what as usize && *o == c);
         if key == 0x1B && !ctrl && !alt && !win {
@@ -1023,6 +1036,8 @@ impl App {
                 Shortcut::Snip => cfg.general.snip_key = c,
                 Shortcut::Speak => cfg.general.speak_key = c,
                 Shortcut::Map => cfg.general.map_key = c,
+                Shortcut::Words => cfg.general.words_key = c,
+                Shortcut::Film => cfg.general.film_key = c,
             });
             a.hotkeys()[what as usize]
         };
@@ -1035,9 +1050,18 @@ impl App {
     }
     /// Cut something out of the screen.
     pub fn snip(&mut self, wait: bool) {
+        let what = if self.st.cfg.general.snip_edit { crate::snip::For::Drawing } else { crate::snip::For::Picture };
+        self.mark(wait, what);
+    }
+    /// Film a part of the screen, or be done with it.
+    pub fn film(&mut self, wait: bool) {
+        if crate::film::on() { crate::film::stop() } else { self.mark(wait, crate::snip::For::Film) }
+    }
+    pub fn mark(&mut self, wait: bool, what: crate::snip::For) {
         if !self.run.hands_off {
             let windows = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
-            crate::snip::start(&self.link, windows, wait, self.st.cfg.general.snip_edit);
+            let g = &self.st.cfg.general;
+            crate::snip::start(&self.link, windows, wait, what, (g.film_sound, g.film_voice));
         }
     }
     /// Listen in the way that works here.
@@ -1418,6 +1442,8 @@ impl App {
                 }
             }
             Field::File => self.rename_done(true),
+            Field::ShortName => self.set_field(Some(Field::ShortText)),
+            Field::ShortText => self.short_save(),
             Field::Subject | Field::OwnName | Field::OwnText | Field::OwnDate | Field::OwnGoal => self.set_field(None),
             Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }

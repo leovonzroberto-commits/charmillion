@@ -1,4 +1,8 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
+pub mod film;
+pub mod pdf;
+pub mod reading;
+pub mod typed;
 pub mod around;
 pub mod agents;
 pub mod annotate;

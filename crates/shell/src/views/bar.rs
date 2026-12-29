@@ -298,6 +298,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
                         To::Moment => Act::MomentOpen(None),
+                        To::Show(p) => Act::Reveal(p.clone()),
+                        To::Play(p) => Act::Url(p.clone()),
                         To::Sweep => Act::Open(What::Settings(Page::Sweep)),
                     },
                 )

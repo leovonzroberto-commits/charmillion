@@ -200,6 +200,14 @@ impl Island {
     }
 }
 
+/// `;pix` and what comes instead.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Text {
+    pub name: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -213,6 +221,8 @@ pub struct Config {
     pub games: Games,
     pub desk: Desk,
     /// The subjects of the map.
+    /// Short names for long texts.
+    pub texts: Vec<Text>,
     pub map: Vec<Subject>,
     pub feeds: Feeds,
     pub ai: Ai,
@@ -233,6 +243,12 @@ pub struct General {
     pub clips_key: bool,
     /// What cuts something out of the screen, and what listens. Empty: nothing does.
     pub snip_key: Combo,
+    /// The words of a part of the screen, and a film of it.
+    pub words_key: Combo,
+    pub film_key: Combo,
+    /// What is heard in a film: the computer, the microphone.
+    pub film_sound: bool,
+    pub film_voice: bool,
     pub speak_key: Combo,
     pub map_key: Combo,
     /// Top left, top right, bottom left, bottom right.
@@ -445,6 +461,10 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             snip_key: Combo::with(true, true, false, 0x50),
+            words_key: Combo::with(true, true, false, 0x54),
+            film_key: Combo::with(true, true, false, 0x47),
+            film_sound: true,
+            film_voice: false,
             speak_key: Combo::with(true, true, false, 0x46),
             map_key: Combo::with(true, true, false, 0x4D),
             corners: [Corner::Mapa, Corner::Nada, Corner::Nada, Corner::Tela],
@@ -730,6 +750,7 @@ impl Config {
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
+            texts: t.get("texts").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.clone().try_into().ok()).collect(),
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
@@ -795,6 +816,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn texts_are_kept() {
+        let one = |a: &str, b: &str| Text { name: a.into(), text: b.into() };
+        let c = Config { texts: vec![one("pix", "minha \"chave\"\né a@b.c"), one("end", "Rua A, 1")], ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let c = Config::parse("texts = [3, { name = \"a\", text = \"b\" }]");
+        assert_eq!(c.texts, [one("a", "b")]);
+        assert!(Config::parse("texts = 3").texts.is_empty());
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

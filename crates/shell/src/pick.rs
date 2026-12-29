@@ -27,6 +27,30 @@ pub fn file(pictures: bool) -> Option<String> {
     }
 }
 
+/// Several files of one kind, beginning in the folder of `near`. Blocks too. Empty: nobody chose anything.
+pub fn files(title: &str, kinds: &str, near: &str) -> Vec<String> {
+    let ask = || -> Result<Vec<String>> {
+        unsafe {
+            CoUninitialize();
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            let (title, kinds, name) = (HSTRING::from(title), HSTRING::from(kinds), HSTRING::from("Arquivos"));
+            d.SetTitle(&title)?;
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(kinds.as_ptr()) }])?;
+            d.SetOptions(d.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
+            if let Some(dir) = std::path::Path::new(near).parent() {
+                if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None) {
+                    let _ = d.SetFolder(&i);
+                }
+            }
+            d.Show(None)?;
+            let v = d.GetResults()?;
+            (0..v.GetCount()?).map(|n| v.GetItemAt(n)?.GetDisplayName(SIGDN_FILESYSPATH).map(smooth_platform::util::take)).collect()
+        }
+    };
+    ask().unwrap_or_default()
+}
+
 /// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);
 static STATE: AtomicU8 = AtomicU8::new(IDLE);

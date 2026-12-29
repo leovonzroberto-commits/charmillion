@@ -75,6 +75,11 @@ pub enum Msg {
     Peek(String, Vec<String>),
     Peeked(String, u32, crate::peek::Found),
     Arrive(smooth_platform::arrive::Arrive),
+    Words(smooth_platform::ocr::Read),
+    Filming,
+    Filmed(crate::film::Filmed),
+    /// A tool is done: the new file and what to say, or why not.
+    Made(Result<(String, String), String>),
     Quotes(Vec<smooth_core::around::Quote>),
     /// Windows shows a notification.
     Banner(()),

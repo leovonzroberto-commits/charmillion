@@ -35,6 +35,8 @@ pub enum Key {
     Mute,
     /// Space over files in Explorer.
     Peek,
+    /// The short name of a text was typed: which one, and how many letters of it are on the screen.
+    Text(usize, usize),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -50,6 +52,8 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 /// Explorer or the desktop is in front, where Space shows a file.
 pub static PEEK: AtomicBool = AtomicBool::new(false);
+/// The short names, without their sign.
+pub static NAMES: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When a key other than Space was pressed last: in the middle of a name Space belongs to the name.
 static TYPED: AtomicU32 = AtomicU32::new(0);
@@ -319,6 +323,7 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
 }
 
 thread_local! {
+    static LETTERS: RefCell<smooth_core::typed::Typed> = RefCell::default();
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
 
@@ -348,6 +353,69 @@ pub fn paste() {
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+}
+
+/// Follow what is being typed, as long as there are short names to look for.
+fn letter(k: &KBDLLHOOKSTRUCT) -> Option<(usize, usize)> {
+    let names = NAMES.try_read().ok().filter(|n| !n.is_empty())?;
+    let v = VIRTUAL_KEY(k.vkCode as u16);
+    let held = |v: VIRTUAL_KEY| unsafe { GetAsyncKeyState(v.0 as i32) } < 0;
+    LETTERS.with_borrow_mut(|t| {
+        match v {
+            VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CAPITAL | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU => return None,
+            VK_BACK if !held(VK_CONTROL) => {
+                t.back();
+                return None;
+            }
+            _ => {}
+        }
+        // Both together are AltGr, which types.
+        let (ctrl, alt) = (held(VK_CONTROL), held(VK_MENU));
+        if ctrl != alt || held(VK_LWIN) || held(VK_RWIN) {
+            t.clear();
+            return None;
+        }
+        let mut keys = [0u8; 256];
+        for (v, on) in [(VK_SHIFT, held(VK_SHIFT)), (VK_CONTROL, ctrl), (VK_MENU, alt)] {
+            keys[v.0 as usize] = if on { 0x80 } else { 0 };
+        }
+        let mut out = [0u16; 8];
+        let n = unsafe {
+            let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None));
+            // 4: without a trace, or accents would be lost for whoever is typing them.
+            ToUnicodeEx(k.vkCode, k.scanCode, &keys, &mut out, 4, Some(layout))
+        };
+        let c = if n == 1 { char::from_u32(out[0] as u32) } else { None };
+        match c.filter(|c| !c.is_control() || matches!(c, '\r' | '\t')) {
+            Some(c) => t.put(c, k.time, &names),
+            None => {
+                t.clear();
+                None
+            }
+        }
+    })
+}
+/// Take back `erase` letters and type this instead. Not on the thread of the interface.
+pub fn write(erase: usize, text: &str) {
+    let one = |c: u16, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: c, dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } };
+    let mut v = vec![];
+    if unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0 {
+        v.push(press(VK_SHIFT, true));
+    }
+    (0..erase).for_each(|_| v.extend([press(VK_BACK, false), press(VK_BACK, true)]));
+    for c in text.replace("\r\n", "\n").encode_utf16() {
+        if c == b'\n' as u16 {
+            // In a chat Enter alone would send it.
+            v.extend([press(VK_SHIFT, false), press(VK_RETURN, false), press(VK_RETURN, true), press(VK_SHIFT, true)]);
+        } else {
+            v.extend([one(c, false), one(c, true)]);
+        }
+    }
+    // Some programs lose letters that come all at once.
+    for part in v.chunks(64) {
+        unsafe { SendInput(part, size_of::<INPUT>() as i32) };
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
 }
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -392,7 +460,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
-                    let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
+                    let mut v = m.step(k.vkCode as u16, down, &on, k.time, injected);
+                    if down && !injected && !v.swallow {
+                        if let Some((n, shown)) = letter(k) {
+                            // The last letter stays away, and so does its release.
+                            m.eaten[k.vkCode as usize & 255] = true;
+                            v = Verdict { swallow: true, mask: false, key: Some(Key::Text(n, shown)) };
+                        }
+                    }
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }

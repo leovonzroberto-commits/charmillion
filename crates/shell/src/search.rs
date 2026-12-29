@@ -121,7 +121,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 22] = [
+    let commands: [(&'static str, char, Act); 25] = [
+        ("Copiar texto da tela", g::COPY, Act::Words),
+        ("Gravar a tela", g::SCREEN, Act::Film),
+        ("Textos prontos", g::EDIT, Act::Open(What::Settings(Page::Texts))),
         ("Meus widgets", g::ADD, Act::OwnLibrary),
         ("Continuar de onde parei", g::BACK, Act::Open(What::Settings(Page::Moments))),
         ("Faxina nos Downloads", g::DOWNLOAD, Act::Open(What::Settings(Page::Sweep))),

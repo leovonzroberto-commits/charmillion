@@ -148,6 +148,83 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
     }
 }
 
+/// Another size of the same picture.
+pub fn grown(p: &Pixels, k: f32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let b = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
+        let (w, h) = (((p.w as f32 * k) as u32).max(1), ((p.h as f32 * k) as u32).max(1));
+        let s = f.CreateBitmapScaler()?;
+        s.Initialize(&b, w, h, WICBitmapInterpolationModeCubic)?;
+        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        s.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
+        Ok(Pixels { w, h, bgra })
+    }
+}
+/// A photo the right way up: cameras only write down how they were held.
+pub fn photo(path: &str, max: u32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let fr = d.GetFrame(0)?;
+        let held = fr.GetMetadataQueryReader().ok().and_then(|q| {
+            let mut v = windows::Win32::System::Com::StructuredStorage::PROPVARIANT::default();
+            q.GetMetadataByName(w!("/app1/ifd/{ushort=274}"), &mut v).ok()?;
+            u16::try_from(&v).ok()
+        });
+        let turn = match held.unwrap_or(1) {
+            2 => WICBitmapTransformFlipHorizontal,
+            3 => WICBitmapTransformRotate180,
+            4 => WICBitmapTransformFlipVertical,
+            5 => WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0),
+            6 => WICBitmapTransformRotate90,
+            7 => WICBitmapTransformOptions(WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0),
+            8 => WICBitmapTransformRotate270,
+            _ => return copy_out(&f, &fr.cast()?, max),
+        };
+        let small = copy_out(&f, &fr.cast()?, max)?;
+        let b = f.CreateBitmapFromMemory(small.w, small.h, &GUID_WICPixelFormat32bppPBGRA, small.w * 4, &small.bgra)?;
+        let r = f.CreateBitmapFlipRotator()?;
+        r.Initialize(&b, turn)?;
+        copy_out(&f, &r.cast()?, 0)
+    }
+}
+/// As a JPEG file. What was transparent becomes white. `quality`: 0 to 1.
+pub fn jpeg(p: &Pixels, quality: f32) -> Result<Vec<u8>> {
+    // Premultiplied, so white only has to fill up what is missing.
+    let bgr: Vec<u8> = p.bgra.as_chunks::<4>().0.iter().flat_map(|q| [q[0].saturating_add(255 - q[3]), q[1].saturating_add(255 - q[3]), q[2].saturating_add(255 - q[3])]).collect();
+    unsafe {
+        let f = wic()?;
+        let s = windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal(Default::default(), true)?;
+        let e = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+        e.Initialize(&s, WICBitmapEncoderNoCache)?;
+        let (mut fr, mut bag) = (None, None);
+        e.CreateNewFrame(&mut fr, &mut bag)?;
+        let fr = fr.ok_or(Error::from(E_FAIL))?;
+        if let Some(b) = &bag {
+            let mut name = HSTRING::from("ImageQuality").to_vec();
+            name.push(0);
+            let o = windows::Win32::System::Com::StructuredStorage::PROPBAG2 { pstrName: PWSTR(name.as_mut_ptr()), ..Default::default() };
+            let _ = b.Write(1, &o, &windows::Win32::System::Variant::VARIANT::from(quality));
+        }
+        fr.Initialize(bag.as_ref())?;
+        fr.SetSize(p.w, p.h)?;
+        let mut fmt = GUID_WICPixelFormat24bppBGR;
+        fr.SetPixelFormat(&mut fmt)?;
+        fr.WritePixels(p.h, p.w * 3, &bgr)?;
+        fr.Commit()?;
+        e.Commit()?;
+        let mut end = 0u64;
+        s.Seek(0, windows::Win32::System::Com::STREAM_SEEK_CUR, Some(&mut end))?;
+        s.Seek(0, windows::Win32::System::Com::STREAM_SEEK_SET, None)?;
+        let mut v = vec![0u8; end as usize];
+        let mut got = 0;
+        s.Read(v.as_mut_ptr() as _, v.len() as u32, Some(&mut got)).ok()?;
+        v.truncate(got as usize);
+        Ok(v)
+    }
+}
+
 /// Pixels of a GDI bitmap. Frees nothing.
 pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
     unsafe {

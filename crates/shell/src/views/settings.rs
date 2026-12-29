@@ -24,6 +24,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Library => (g::ADD, "Meus widgets"),
         Page::Moments => (g::BACK, "Continuar"),
         Page::Sweep => (g::DOWNLOAD, "Faxina"),
+        Page::Texts => (g::EDIT, "Textos prontos"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
@@ -621,6 +622,27 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Lembrar o que está aberto", "Anota uma vez por minuto, só neste computador, e oferece continuar quando você ligar", cfg.general.moments, |c| c.general.moments ^= true);
             l.note("O navegador volta com as abas se a opção “Continuar de onde parou” estiver ligada nele. O que não foi salvo dentro de um programa não volta.");
         }
+        Page::Texts => {
+            use smooth_core::typed::name;
+            l.note("Digite ponto e vírgula e o atalho, em qualquer programa, e o texto aparece no lugar. Ex.: ;pix");
+            let was = st.short.and_then(|n| cfg.texts.get(n));
+            l.section(&was.map_or("Novo texto".to_string(), |t| format!("Mudar ;{}", t.name)));
+            l.field("Atalho", &{
+                let n = name(st.draft(Field::ShortName));
+                if n.is_empty() { "Só letras e números, sem espaço".to_string() } else { format!("Você vai digitar ;{n}") }
+            }, Field::ShortName, "pix");
+            l.field("Texto", "Para pular linha, escreva \\n", Field::ShortText, "Minha chave Pix é…");
+            l.button("Usar o que copiei", "Põe aqui o último texto copiado, com as linhas dele", "Colar", Act::ShortPaste);
+            l.button("Salvar", "Com {data}, {hora} ou {saudação} no texto, entra o valor do momento", if was.is_some() { "Salvar mudança" } else { "Salvar" }, Act::ShortSave);
+            l.section("Seus textos");
+            if cfg.texts.is_empty() {
+                l.note("Nenhum ainda.");
+            }
+            for (n, t) in cfg.texts.iter().enumerate() {
+                l.pair(&format!(";{}", t.name), &t.text.replace('\n', "  "), "Mudar", Act::ShortEdit(n), Act::ShortDrop(n));
+            }
+            l.note("Não guarde senhas aqui: os textos ficam salvos sem proteção neste computador. O que você digita não é gravado.");
+        }
         Page::Sweep => {
             let s = &st.swept;
             let count = |n: usize| if n == 1 { "1 arquivo".to_string() } else { format!("{n} arquivos") };
@@ -840,6 +862,8 @@ fn rows(l: &mut List, p: Page) {
             l.section("Seus atalhos");
             for (what, title, sub, now) in [
                 (Shortcut::Snip, "Capturar tela", "Clique no atalho e aperte as teclas que quiser", cfg.general.snip_key),
+                (Shortcut::Words, "Copiar texto da tela", "Marque uma área e cole o que está escrito nela", cfg.general.words_key),
+                (Shortcut::Film, "Gravar a tela", "O mesmo atalho começa e para", cfg.general.film_key),
                 (Shortcut::Map, "Mapa", "Suas janelas por assunto", cfg.general.map_key),
                 (Shortcut::Speak, "Falar", "Abrir, procurar e fechar por voz", cfg.general.speak_key),
             ] {
@@ -851,6 +875,10 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.button(r, None, &words, if on { Kind::Primary } else { Kind::Normal }, Act::Record(what)).detail = title.into();
                 }
             }
+            l.section("Gravação da tela");
+            l.toggle("Som do computador", "Músicas, vídeos e chamadas entram na gravação", cfg.general.film_sound, |c| c.general.film_sound ^= true);
+            l.toggle("Microfone", "Sua voz entra na gravação", cfg.general.film_voice, |c| c.general.film_voice ^= true);
+            l.note("Os vídeos ficam em Vídeos, na pasta Gravações Horizonte. Em chamadas, avise as pessoas antes de gravar.");
             l.section("Cantos da tela");
             for (n, title) in ["Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito"].into_iter().enumerate() {
                 use smooth_core::config::Corner::*;

@@ -904,7 +904,12 @@ impl App {
                 }
             }
             Ev::Hotkey(n) => {
-                if n == win::MAP {
+                if n == win::WORDS {
+                    self.close(false);
+                    self.mark(false, crate::snip::For::Words);
+                } else if n == win::FILM {
+                    self.film(false);
+                } else if n == win::MAP {
                     let there = self.panel() == Some(&What::Map);
                     if there { self.close(true) } else { self.open(What::Map, Some(self.here()), None) }
                 } else if n == win::SPEAK {
@@ -1411,6 +1416,34 @@ impl App {
             Msg::OwnPhoto(id, path) => self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.text.clone_from(&path))),
             Msg::Parted(p) => self.parted(p),
             Msg::Arrive(a) => self.arrive(a),
+            Msg::Words(w) => {
+                use smooth_platform::ocr::Read;
+                match w {
+                    Read::Text(t) => {
+                        let short: String = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
+                        if self.copy(&t) { self.say("Texto copiado", &short) } else { self.say("Não consegui copiar", "Tente de novo") }
+                    }
+                    Read::Nothing => self.say("Não achei texto aí", "Tente marcar uma área maior"),
+                    Read::Language => self.say("Falta o leitor de texto do Windows", "Instale o idioma português em Configurações, Hora e idioma"),
+                    Read::Failed(e) => self.say("Não consegui ler o texto", &format!("Código {e}")),
+                }
+            }
+            Msg::Filming => {
+                self.st.filming = true;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Filmed(f) => {
+                use crate::film::Filmed;
+                self.st.filming = false;
+                self.dirty |= topic::VIEW;
+                match f {
+                    Filmed::Saved(p, true) => self.say_to("Gravação salva", "Clique para assistir", To::Play(p)),
+                    Filmed::Saved(p, false) => self.say_to("Gravação salva, mas faltou um dos sons", "Clique para assistir", To::Play(p)),
+                    Filmed::Unable => self.say("Este Windows não grava vídeo", "Falta o Media Feature Pack, em Recursos opcionais"),
+                    Filmed::Failed(e) => self.say("A gravação não funcionou", &format!("Código {e}")),
+                }
+            }
+            Msg::Made(m) => self.made(m),
             Msg::Quotes(v) => {
                 // Without a network the last ones stay.
                 if !v.is_empty() && self.st.quotes != v {
@@ -1602,7 +1635,10 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.peek) {
+        let names: Vec<String> = if on { self.st.cfg.texts.iter().map(|t| t.name.clone()).collect() } else { vec![] };
+        let texts = !names.is_empty();
+        *keys::NAMES.write().unwrap_or_else(|e| e.into_inner()) = names;
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.peek || texts) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2866,6 +2902,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        crate::film::finish();
         self.screen_time();
         self.save();
         if !self.run.hands_off {

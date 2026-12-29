@@ -1272,6 +1272,7 @@ impl App {
         };
         match k {
             Key::Peek => self.peek_there(),
+            Key::Text(n, shown) => self.expand(n, shown),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),

@@ -125,6 +125,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::FOLDER, "Arquivos", Act::Files(String::new())),
                 i(g::WINDOW, &if st.cfg.general.map_key.key == 0 { "Mapa".to_string() } else { format!("Mapa   {}", st.cfg.general.map_key) }, Act::Open(What::Map)),
                 i(g::CAMERA, &if st.cfg.general.snip_key.key == 0 { "Capturar tela".to_string() } else { format!("Capturar tela   {}", st.cfg.general.snip_key) }, Act::Snip),
+                i(g::COPY, &if st.cfg.general.words_key.key == 0 { "Copiar texto da tela".to_string() } else { format!("Copiar texto da tela   {}", st.cfg.general.words_key) }, Act::Words),
+                i(if st.filming { g::STOP } else { g::SCREEN }, &format!("{}{}", if st.filming { "Parar gravação" } else { "Gravar a tela" }, if st.cfg.general.film_key.key == 0 { String::new() } else { format!("   {}", st.cfg.general.film_key) }), Act::Film),
                 i(g::MIC, "Falar", Act::Voice),
                 i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
                 i(g::APPS, "Organizar arquivos da tela", Act::ReadyFiles),
@@ -171,6 +173,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(g::WINDOW, tr("Open"), super::folder::go(x))];
             if super::folder::is_file(x) {
                 v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(x.clone())));
+                v.extend(crate::tools::of(x).into_iter().map(|(t, name)| i(if t == crate::tools::Tool::Join { g::ADD } else { g::PICTURE }, name, Act::Tool(t, x.clone()))));
                 v.push(i(g::INFO, "Propriedades", Act::Shell("properties", x.clone())));
                 v.push(i(g::MORE, "Mais opções do Windows…", Act::Shell("menu", x.clone())));
             }
@@ -224,6 +227,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 if zip { i(g::DOWNLOAD, "Extrair tudo", Act::Unpack(p())) } else { i(g::DOWNLOAD, "Compactar em ZIP", Act::Pack(p())) },
             ]);
+            for (t, name) in crate::tools::of(path).into_iter().filter(|_| !*folder) {
+                v.push(i(if t == crate::tools::Tool::Join { g::ADD } else { g::PICTURE }, name, Act::Tool(t, p())));
+            }
             if *folder {
                 v.push(i(g::CODE, "Abrir no Terminal", Act::Terminal(p())));
                 v.push(i(g::PIN, "Fixar no Acesso rápido", Act::Shell("pintohome", p())));
