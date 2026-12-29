@@ -131,6 +131,10 @@ pub fn spoken(name: &str) -> Vec<String> {
     v.retain(|s| !s.is_empty());
     v
 }
+/// The shortest of these, for where there is little room.
+pub fn short(name: &str) -> String {
+    spoken(name).pop().unwrap_or_else(|| name.into())
+}
 /// Every sentence the listener on this computer is to know: how people ask for these names, and at most this many.
 pub fn sentences<'a>(names: impl Iterator<Item = &'a str>, most: usize) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
@@ -153,6 +157,7 @@ mod tests {
         assert_eq!(spoken("Microsoft 365 (Office)"), ["Microsoft"]);
         assert_eq!(spoken("Adobe Photoshop 2025"), ["Adobe Photoshop", "Photoshop"]);
         assert_eq!(spoken("Busca XML — Buscador"), ["Busca XML Buscador"]);
+        assert_eq!((short("Outlook (classic)"), short("Google Chrome"), short("WPS Office")), ("Outlook".into(), "Chrome".into(), "WPS Office".into()));
         let s = sentences(["Google Chrome", "Chrome", "Excel"].into_iter(), 100);
         assert_eq!(s.len(), 12);
         assert!(s.contains(&"abre Chrome".to_string()) && sentences(["A", "B"].into_iter(), 5).len() == 4);

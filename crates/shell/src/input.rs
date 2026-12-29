@@ -1249,6 +1249,7 @@ impl App {
             VK_G => "ms-gamebar:",
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",
+            VK_E if self.st.cfg.desk.files => return self.files_at(None, false),
             VK_E => "explorer.exe",
             VK_R => {
                 self.close(false);

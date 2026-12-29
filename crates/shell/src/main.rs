@@ -68,7 +68,7 @@ fn main() {
         // The copy before this one is still putting things back.
         "--after" => {
             guard::ended(arg(1).parse().unwrap_or(0), Duration::from_secs(20));
-            run(install::beside())
+            run(arg(2) == "--try" || install::beside())
         }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {

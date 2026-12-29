@@ -23,7 +23,7 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-/// Kept with the entry in Installed apps: 1 in place of the taskbar, otherwise beside it.
+/// Kept with the entry in Installed apps. Whatever is not `BESIDE_MODE` is in place of the taskbar.
 const MODE: &str = "Mode";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Horizonte";
 
@@ -65,18 +65,24 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Horizonte.lnk")
 }
 
+const BESIDE_MODE: u32 = 2;
+fn mode(full: bool) -> u32 {
+    if full { 1 } else { BESIDE_MODE }
+}
 /// Whether this is the installed copy.
 pub fn installed() -> bool {
     exe() == home().join("horizonte.exe")
 }
 /// The installed copy may stay beside the taskbar of Windows instead of taking its place.
 pub fn beside() -> bool {
-    installed() && util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) != Some(1)
+    installed() && util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) == Some(BESIDE_MODE)
 }
 /// Take the place of the taskbar from the next start on, or stay beside it. The next start is now: whoever calls this ends.
 pub fn set_full(on: bool) -> Done {
-    util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, MODE, on as u32)?;
-    Command::new(exe()).args(["--after", &std::process::id().to_string()]).spawn().map(drop).map_err(wrong)
+    if installed() {
+        util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, MODE, mode(on))?;
+    }
+    Command::new(exe()).args(["--after", &std::process::id().to_string()]).args((!on).then_some("--try")).spawn().map(drop).map_err(wrong)
 }
 /// The file that people download is called that way, and asks before it does anything.
 pub fn is_setup() -> bool {
@@ -89,7 +95,7 @@ pub fn setup() -> Done {
     const BESIDE: i32 = 201;
     const FULL: i32 = 202;
     let there = home().join("horizonte.exe").is_file() && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some();
-    let full = there && util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) == Some(1);
+    let full = !there || util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) != Some(BESIDE_MODE);
     let auto = !there || autostart();
     let button = |id, text| TASKDIALOG_BUTTON { nButtonID: id, pszButtonText: text };
     let mut buttons = vec![button(GO, if there { w!("Atualizar") } else { w!("Instalar") })];
@@ -97,8 +103,8 @@ pub fn setup() -> Done {
         buttons.push(button(GONE, w!("Desinstalar")));
     }
     let radios = [
-        button(BESIDE, w!("Junto com a barra do Windows (recomendado para começar)")),
-        button(FULL, w!("No lugar da barra do Windows, com a tecla Win e o Alt + Tab")),
+        button(FULL, w!("Só o Horizonte, no lugar da barra do Windows")),
+        button(BESIDE, w!("Junto com a barra do Windows")),
     ];
     let mut config = TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
@@ -109,7 +115,7 @@ pub fn setup() -> Done {
         pszContent: if there {
             w!("Suas pastas, temas e configurações continuam como estão.")
         } else {
-            w!("Ele fica só no seu usuário do Windows, sem pedir senha de administrador. Dá para tirar quando quiser, em Aplicativos instalados.\n\nComo ele deve aparecer?")
+            w!("Ele fica só no seu usuário do Windows, sem pedir senha de administrador. A barra do Windows volta quando você fecha o Horizonte.\n\nComo ele deve aparecer?")
         },
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
@@ -121,7 +127,7 @@ pub fn setup() -> Done {
         ..Default::default()
     };
     config.Anonymous1.pszMainIcon = PCWSTR(TD_SHIELD_ICON.0);
-    let (mut pressed, mut radio, mut start) = (0, BESIDE, windows::core::BOOL(0));
+    let (mut pressed, mut radio, mut start) = (0, FULL, windows::core::BOOL(0));
     unsafe { TaskDialogIndirect(&config, Some(&mut pressed), Some(&mut radio), Some(&mut start))? };
     match pressed {
         GO => {}
@@ -180,7 +186,7 @@ fn install_as(full: Option<bool>, auto: Option<bool>) -> Done {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
     if let Some(full) = full {
-        util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, MODE, full as u32)?;
+        util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, MODE, mode(full))?;
     }
     if let Some(auto) = auto {
         start_with_windows(auto, &to)?;

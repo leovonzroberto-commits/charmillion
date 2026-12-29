@@ -566,8 +566,7 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
-    /// The installed copy, and whether it is in place of the taskbar.
-    pub installed: bool,
+    /// In place of the taskbar of Windows.
     pub full: bool,
 }
 
@@ -663,7 +662,6 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
-            installed: false,
             full: false,
         }
     }

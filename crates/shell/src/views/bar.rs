@@ -90,7 +90,7 @@ pub fn rest(st: &State, i: Island) -> f32 {
         (Model::Horizonte, Island::Pill) => REST.1,
         (Model::Degrau, Island::Pill) => 64.0,
         (Model::Canto, Island::Pill) => 50.0,
-        (Model::Console, Island::Pill | Island::Status) => 70.0,
+        (Model::Console, Island::Pill | Island::Status | Island::Ai) => 70.0,
         (Model::Console, Island::Apps) => 78.0,
         (_, Island::Pill) => PILL_H,
         _ => H,
@@ -545,6 +545,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
             }
         }
+        Island::Ai if st.cfg.bar.model == Model::Console && on_bar(st).next().is_some() => {
+            // Like the gauges beside it.
+            f.gap(4.0);
+            for (p, w) in on_bar(st) {
+                let v = w.used / 100.0;
+                let shown = st.cfg.ai.shown(v);
+                f.add(56.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.y + 25.0, 19.0, 4.0, shown, load_color(&c, v), load_track(&c, v));
+                    ui.center(&format!("{:.0}", shown * 100.0), rect(r.x, r.y + 16.0, r.w, 18.0), 12.0, 600, c.text);
+                    ui.center(&p.name, rect(r.x, r.y + 50.0, r.w, 16.0), 11.0, 400, c.dim);
+                });
+            }
+            f.gap(4.0);
+        }
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
@@ -795,7 +809,8 @@ fn shelf(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(r.inset(3.0, 0.0), 16.0, c.raised.alpha(c.raised.a * 0.55));
             }
             app(ui, st, t, place(r), r.inset(3.0, 0.0), icon, false);
-            under(ui, r, &st.app_name(&t.id), on);
+            let name = if t.id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) { "Arquivos".to_string() } else { smooth_core::voice::short(&st.app_name(&t.id)) };
+            under(ui, r, &name, on);
             if !t.windows.is_empty() {
                 let w = if on { 16.0 } else { 5.0 };
                 ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 3.0, w, 3.0), draw: Drawn::Dot(if st.alert(t) { c.bad } else if on { c.accent } else { c.dim }), magnify: false });
