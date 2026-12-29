@@ -19,8 +19,13 @@ pub struct Dust {
     w: usize,
     h: usize,
     cell: usize,
-    pad: usize,
+    /// Room to the left, above, to the right and below.
+    pad: [usize; 4],
+    /// Everything runs to this place, seen from the picture, instead of blowing away.
+    to: Option<(f32, f32)>,
     src: Vec<u8>,
+    /// Only what flies is shown: the rest is there already, for real.
+    pub loose: bool,
     grains: Vec<Grain>,
 }
 
@@ -44,7 +49,7 @@ impl Dust {
     /// starts at, 0 or 1 each way.
     pub fn new(w: usize, h: usize, src: Vec<u8>, cell: usize, k: f32, from: (f32, f32), seed: u32) -> Dust {
         let cell = cell.max(1);
-        let pad = (58.0 * k) as usize;
+        let pad = [(58.0 * k) as usize; 4];
         let s = (seed % 97) as f32 * 0.7;
         let long = (w + h).max(1) as f32;
         let mut grains = vec![];
@@ -58,7 +63,8 @@ impl Dust {
                 let way = ((fx - from.0 * w as f32).abs() + (fy - from.1 * h as f32).abs()) / long;
                 let start = SWEEP * (way * 0.80 + 0.10 + 0.10 * wave(u * 1.3, v * 1.3, s) + 0.05 * (chance(x, y, 1) - 0.5)).clamp(0.0, 1.0);
                 // Ahead of the front and upwards, turning with the place.
-                let base = if from.0 > 0.5 { std::f32::consts::PI * 1.22 } else { -std::f32::consts::PI * 0.22 };
+                // From the right it is blown back over what is gone already.
+                let base = if from.0 > 0.5 && from.1 > 0.5 { std::f32::consts::PI * 1.22 } else { -std::f32::consts::PI * 0.22 };
                 let turn = base + 1.15 * wave(u * 0.9 + 3.0, v * 0.9, s + 1.3);
                 let far = (22.0 + 26.0 * chance(x, y, 2)) * k;
                 grains.push(Grain {
@@ -73,14 +79,37 @@ impl Dust {
                 });
             }
         }
-        Dust { w, h, cell, pad, src, grains }
+        Dust { w, h, cell, pad, src, to: None, loose: false, grains }
+    }
+    /// The same, but all of it runs to one place: `to`, seen from the picture.
+    pub fn pour(w: usize, h: usize, src: Vec<u8>, cell: usize, k: f32, to: (f32, f32), seed: u32) -> Dust {
+        let mut d = Dust::new(w, h, src, cell, k, (1.0, 0.0), seed);
+        let s = (seed % 97) as f32 * 0.7;
+        let room = 26.0 * k;
+        let side = |v: f32| (v + room).max(room) as usize;
+        d.pad = [side(-to.0), side(-to.1), side(to.0 - w as f32), side(to.1 - h as f32)];
+        d.to = Some(to);
+        for g in &mut d.grains {
+            let (x, y) = (g.x as f32, g.y as f32);
+            let n = chance(g.x as usize, g.y as usize, 6);
+            g.start *= 0.92;
+            g.life = 0.34 + 0.17 * n;
+            // Neighbours run side by side, on a bow of their own.
+            let bow = wave(x / (170.0 * k), y / (170.0 * k), s) * 46.0 * k + (n - 0.5) * 26.0 * k;
+            let (dx, dy) = (to.0 - x, to.1 - y);
+            let far = dx.hypot(dy).max(1.0);
+            g.to = (-dy / far * bow, dx / far * bow);
+            // Not all to the same point.
+            g.wild = (g.wild.0 * 0.7, g.wild.1 * 0.7);
+        }
+        d
     }
     /// How far around the picture there is dust.
-    pub fn pad(&self) -> usize {
-        self.pad
+    pub fn pad(&self) -> (usize, usize) {
+        (self.pad[0], self.pad[1])
     }
     pub fn size(&self) -> (usize, usize) {
-        (self.w + 2 * self.pad, self.h + 2 * self.pad)
+        (self.w + self.pad[0] + self.pad[2], self.h + self.pad[1] + self.pad[3])
     }
     /// How it looks at `t`, from 0 to 1. `out` is premultiplied BGRA.
     pub fn frame(&self, t: f32, out: &mut Vec<u8>) {
@@ -89,11 +118,14 @@ impl Dust {
         out.resize(w * h * 4, 0);
         for g in &self.grains {
             let (x, y) = (g.x as usize, g.y as usize);
+            if t < g.start && self.loose {
+                continue;
+            }
             if t < g.start {
                 // Still part of the picture, with all its detail.
                 let n = self.cell.min(self.w - x) * 4;
                 for row in y..(y + self.cell).min(self.h) {
-                    let (from, to) = ((row * self.w + x) * 4, ((row + self.pad) * w + x + self.pad) * 4);
+                    let (from, to) = ((row * self.w + x) * 4, ((row + self.pad[1]) * w + x + self.pad[0]) * 4);
                     out[to..to + n].copy_from_slice(&self.src[from..from + n]);
                 }
                 continue;
@@ -104,13 +136,21 @@ impl Dust {
             }
             // It comes loose slowly and is carried off faster and faster.
             let (far, wild) = (u.powf(1.5), u.sqrt() * (0.25 + 0.75 * u));
-            let px = x as f32 + self.pad as f32 + g.to.0 * far + g.wild.0 * wild;
-            let py = y as f32 + self.pad as f32 + g.to.1 * far + g.wild.1 * wild;
+            let (dx, dy) = match self.to {
+                None => (g.to.0 * far + g.wild.0 * wild, g.to.1 * far + g.wild.1 * wild),
+                Some(to) => {
+                    let run = u * u * (1.6 - 0.6 * u);
+                    let bow = (u * std::f32::consts::PI).sin();
+                    ((to.0 - x as f32) * run + g.to.0 * bow + g.wild.0 * wild, (to.1 - y as f32) * run + g.to.1 * bow + g.wild.1 * wild)
+                }
+            };
+            let px = x as f32 + self.pad[0] as f32 + dx;
+            let py = y as f32 + self.pad[1] as f32 + dy;
             if px < 0.0 || py < 0.0 {
                 continue;
             }
             // A grain is smaller than the piece it was, which leaves gaps, and glints a little.
-            let a = if u < 0.5 { 1.0 } else { (1.0 - u) * 2.0 };
+            let a = if self.to.is_some() { ((1.0 - u) * 5.0).min(1.0) } else if u < 0.5 { 1.0 } else { (1.0 - u) * 2.0 };
             let lift = 0.26 * (1.0 - u * 0.5);
             let n = if u < 0.12 { self.cell } else { (self.cell * 2 / 3).max(1) };
             let top = g.col[3] * a;
@@ -151,9 +191,24 @@ mod tests {
         let d = plain(300, 80);
         let mut v = vec![];
         d.frame(0.30, &mut v);
-        let (w, p) = (d.size().0, d.pad());
+        let (w, p) = (d.size().0, d.pad().0);
         let solid = |from: usize, to: usize| (p..p + 80).flat_map(|y| (from + p..to + p).map(move |x| (y * w + x) * 4 + 3)).filter(|i| v[*i] == 255).count();
         assert!(solid(0, 60) > 4 * solid(240, 300).max(1));
+    }
+    #[test]
+    fn it_runs_to_a_place() {
+        for to in [(150.0, 400.0), (-90.0, -50.0), (700.0, 40.0)] {
+            let d = Dust::pour(300, 80, [200, 180, 160, 255].repeat(300 * 80), 2, 1.0, to, 7);
+            let (mut v, (w, h), (l, t)) = (vec![], d.size(), d.pad());
+            assert!(to.0 + l as f32 >= 0.0 && to.0 + (l as f32) < w as f32 && to.1 + t as f32 >= 0.0 && to.1 + (t as f32) < h as f32);
+            let near = |v: &[u8]| (0..w * h).filter(|i| v[i * 4 + 3] > 0 && ((i % w) as f32 - l as f32 - to.0).hypot((i / w) as f32 - t as f32 - to.1) < 40.0).count();
+            d.frame(0.0, &mut v);
+            assert!(near(&v) == 0 && full(&v) > 300 * 80 * 95 / 100);
+            d.frame(0.6, &mut v);
+            assert!(near(&v) > 100, "{to:?} {}", near(&v));
+            d.frame(1.0, &mut v);
+            assert_eq!(full(&v), 0);
+        }
     }
     #[test]
     fn odd_sizes_and_clear_places_are_fine() {

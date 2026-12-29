@@ -57,6 +57,10 @@ choice!(
     FileView { Grade, Lista, Compacta, Galeria, Tipos, Datas }
 );
 choice!(FileSort { Name, Date, Size, Kind });
+choice!(
+    /// What the pointer does in a corner of the screen.
+    Corner { Nada, Mapa, Arquivos, Tela, Iniciar, Continuar }
+);
 // What turns into dust when it is closed.
 choice!(Dust { Tudo, Janelas, Nada });
 choice!(
@@ -224,6 +228,15 @@ pub struct General {
     pub snip_key: Combo,
     pub speak_key: Combo,
     pub map_key: Combo,
+    /// Top left, top right, bottom left, bottom right.
+    pub corners: [Corner; 4],
+    /// Space over a file in Explorer shows what is in it.
+    pub peek: bool,
+    /// Remember what is open, to go on there after the next start.
+    pub moments: bool,
+    /// Sort the downloads by kind, and tell of files that are there twice.
+    pub sweep: bool,
+    pub twins: bool,
     /// The Print Screen key cuts too, if Windows lets go of it.
     pub print_key: bool,
     /// The voice typing of Windows, with a window of its own, takes over when ours does not understand.
@@ -256,6 +269,8 @@ pub struct Look {
     /// What is behind a menu or an open folder is out of focus.
     pub veil: bool,
     pub dust: Dust,
+    /// What opens comes together out of dust.
+    pub gather: bool,
     pub marquee: bool,
     pub album_colour: bool,
     /// The edge of the glass in the accent colour.
@@ -423,6 +438,11 @@ impl Default for General {
             snip_key: Combo::with(true, true, false, 0x50),
             speak_key: Combo::with(true, true, false, 0x46),
             map_key: Combo::with(true, true, false, 0x4D),
+            corners: [Corner::Mapa, Corner::Nada, Corner::Nada, Corner::Tela],
+            peek: true,
+            moments: true,
+            sweep: false,
+            twins: true,
             print_key: true,
             snip_edit: true,
             dictation: false,
@@ -449,6 +469,7 @@ impl Default for Look {
             liquid: false,
             veil: true,
             dust: Dust::Tudo,
+            gather: true,
             marquee: true,
             album_colour: true,
             rim: false,

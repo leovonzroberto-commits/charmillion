@@ -14,6 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub struct Parting {
     /// `None` for a tab: its window is still there.
     pub window: Option<isize>,
+    /// Not closed, only minimised.
+    pub away: bool,
     /// On the desktop.
     pub r: Rect,
     /// Opaque BGRA.
@@ -23,9 +25,10 @@ pub static ON: AtomicBool = AtomicBool::new(false);
 /// A window we close ourselves.
 static NEXT: Mutex<Option<(isize, Rect, Vec<u8>)>> = Mutex::new(None);
 /// Take the picture of a window right now, because it is told to close next.
-pub fn expect(h: isize, r: Rect) {
+pub fn expect(h: isize, r: Rect) -> bool {
     let p = picture(r).map(|px| (h, r, px));
     *NEXT.lock().unwrap_or_else(|e| e.into_inner()) = p;
+    ON.load(Relaxed) && NEXT.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 /// The upper edge of a window, where its buttons and tabs are.
@@ -53,6 +56,9 @@ fn picture(r: Rect) -> Option<Vec<u8>> {
 }
 fn down(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) as u16 & 0x8000 != 0 }
+}
+fn small(h: isize) -> bool {
+    unsafe { IsIconic(util::hwnd(h)).as_bool() }
 }
 fn gone(h: isize) -> bool {
     let w = util::hwnd(h);
@@ -103,10 +109,10 @@ pub fn watch(post: Post<Parting>) {
             }
             let near = shot.is_some() || there.is_some();
             std::thread::sleep(Duration::from_millis(if near { 14 } else { 45 }));
-            if shot.as_ref().is_some_and(|s| gone(s.h)) {
+            if shot.as_ref().is_some_and(|s| gone(s.h) || small(s.h)) {
                 let s = shot.take().unwrap();
                 there = None;
-                post(Parting { window: Some(s.h), r: s.r, px: s.px });
+                post(Parting { window: Some(s.h), away: small(s.h), r: s.r, px: s.px });
                 continue;
             }
             if shot.as_ref().is_some_and(|s| s.at.elapsed() > Duration::from_secs(9)) {
@@ -156,7 +162,7 @@ pub fn watch(post: Post<Parting>) {
             if let_go.0 || let_go.1 {
                 let hit = there.take().filter(|t| (x - t.at.0).abs() < 14 && (y - t.at.1).abs() < 14 && (let_go.1 || t.close.is_some_and(|c| c.contains(fx, fy))));
                 if let Some(t) = hit {
-                    post(Parting { window: None, r: t.r, px: t.px });
+                    post(Parting { window: None, away: false, r: t.r, px: t.px });
                 }
                 asked = (0, 0);
             }

@@ -33,6 +33,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Space over files in Explorer.
+    Peek,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -46,7 +48,11 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// Explorer or the desktop is in front, where Space shows a file.
+pub static PEEK: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// When a key other than Space was pressed last: in the middle of a name Space belongs to the name.
+static TYPED: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
 
@@ -367,6 +373,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let v = VIRTUAL_KEY(k.vkCode as u16);
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
+                    }
+                    if down && !injected {
+                        if v != VK_SPACE {
+                            TYPED.store(k.time, Relaxed);
+                        } else if PEEK.load(Relaxed) && k.time.wrapping_sub(TYPED.load(Relaxed)) > 900 && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_SPACE].into_iter().any(held) {
+                            // Explorer gets it too; there it changes nothing.
+                            if let Some(p) = post.as_ref() {
+                                p(Key::Peek);
+                            }
+                        }
                     }
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
                     if on.switching && !m.alt && !held(VK_MENU) {

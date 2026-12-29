@@ -60,6 +60,10 @@ pub fn to_local(utc: i64) -> i64 {
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
 }
+/// When Windows was started, in seconds of UTC.
+pub fn boot() -> i64 {
+    now() - (unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000) as i64
+}
 pub fn local_now() -> i64 {
     to_local(now())
 }

@@ -67,6 +67,10 @@ pub enum Tick {
     /// What is carried hangs straight again.
     Sway,
     Doom,
+    /// Offer to go on where one was.
+    Resume,
+    /// New windows are to be seen by now.
+    Gather,
     Apps,
     Files,
     Towns,
@@ -229,8 +233,15 @@ pub struct App {
     /// Where every window was seen last, and whether it was maximised.
     frames: HashMap<isize, (Rect, bool)>,
     level_at: Option<Instant>,
+    /// Windows that are being opened again, and where they belong.
+    pub seats: Vec<crate::moments::Seat>,
+    pub noted: Vec<(isize, smooth_core::moment::Seen)>,
+    /// The hour the downloads were looked at last, and the day.
+    pub swept_at: (i64, i64),
+    /// Windows that have just appeared.
+    fresh: Vec<(isize, Option<Rect>)>,
     /// The window whose picture fell to dust last.
-    parted: Option<(isize, Instant)>,
+    pub parted: Option<(isize, Instant)>,
     /// Where on the desktop something was started from.
     pub origin: Option<(Rect, Instant)>,
     /// To be done when the menu it was chosen from is out of the way.
@@ -344,6 +355,10 @@ impl App {
             shots: Default::default(),
             frames: HashMap::new(),
             level_at: None,
+            seats: vec![],
+            noted: vec![],
+            swept_at: (0, 0),
+            fresh: vec![],
             parted: None,
             origin: None,
             doomed: vec![],
@@ -372,6 +387,9 @@ impl App {
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         smooth_platform::parting::watch(a.link.post(Msg::Parted));
+        smooth_platform::corners::watch(a.link.post(Msg::Corner));
+        a.wake_moments();
+        a.mind_front();
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -591,6 +609,8 @@ impl App {
                 self.power();
                 self.screen_time();
                 self.tidy_new();
+                self.note_moment(None);
+                self.sweep_clock();
                 // Some programs save by writing a new file, which is in sight again.
                 self.tuck();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -676,6 +696,7 @@ impl App {
                 self.look_around();
                 self.resized();
                 self.mind_parting();
+                self.mind_front();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -699,6 +720,8 @@ impl App {
                     self.carry_out(a, at);
                 }
             }
+            Tick::Resume => self.offer_moment(),
+            Tick::Gather => self.gather(),
             Tick::Sway => {
                 if let crate::input::Grab::App(id, _) = &self.grab {
                     let id = id.clone();
@@ -1106,6 +1129,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.mind_front();
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1342,6 +1366,11 @@ impl App {
             ),
             Msg::OwnPhoto(id, path) => self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.text.clone_from(&path))),
             Msg::Parted(p) => self.parted(p),
+            Msg::Peek(p, all) => self.peek(p, all),
+            Msg::Peeked(p, n, f) => self.peeked(p, n, f),
+            Msg::Moment(n, m) => self.moment_noted(n, m),
+            Msg::Swept(s, said) => self.swept(s, said),
+            Msg::Corner((n, m)) => self.corner(n, m),
             Msg::FolderFile(n, path) => self.set(|c| c.desk.add(n, [path])),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -1520,7 +1549,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.peek) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1648,6 +1677,7 @@ impl App {
         let (before, owned) = (std::mem::replace(&mut st.wins, list), std::mem::replace(&mut st.owner, owner));
         st.tasks = tasks;
         self.stream(&before, &owned);
+        self.seat(&new);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -2149,9 +2179,13 @@ impl App {
         }
         for w in self.st.wins.iter().filter(|w| !w.minimized && !was.contains_key(&w.hwnd) && !before.iter().any(|o| o.hwnd == w.hwnd)) {
             ways.push((w.hwnd, self.st.owner.get(&w.hwnd).cloned(), Way::Out));
+            if self.st.cfg.look.gather && self.st.cfg.look.dust != smooth_core::config::Dust::Nada && self.fresh.len() < 3 {
+                self.fresh.push((w.hwnd, None));
+            }
         }
         let mut origin = if ways.iter().any(|w| matches!(w.2, Way::Out)) { self.origin.take().filter(|o| o.1.elapsed() < Duration::from_secs(8)).map(|o| o.0) } else { None };
         let (motion, col) = (self.motion, self.st.pal.accent);
+        let dusty = self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         for (h, id, way) in ways.into_iter().take(6) {
             let Some((r, _)) = self.frames.get(&h).or(was.get(&h)).copied() else { continue };
             let Some(s) = self.screens.iter_mut().find(|s| r.cx() >= s.m.x as f32 && r.cx() < (s.m.x + s.m.w) as f32 && r.cy() >= s.m.y as f32 && r.cy() < (s.m.y + s.m.h) as f32) else { continue };
@@ -2161,7 +2195,15 @@ impl App {
             let face = id.as_ref().and_then(|i| self.st.icons.borrow().get(i).cloned().flatten().or_else(|| s.icon_picture(i)));
             let away = !matches!(way, Way::Out);
             match (way, icon) {
-                (Way::In, Some(q)) => s.flow(motion, (r, 10.0), (q, 12.0), face.as_deref(), col),
+                (Way::In, _) if self.parted.take_if(|p| p.0 == h && p.1.elapsed() < Duration::from_secs(3)).is_some() => {}
+                (Way::In, Some(q)) => {
+                    if !dusty || !s.pour(motion, r, None, q, col, false) {
+                        s.flow(motion, (r, 10.0), (q, 12.0), face.as_deref(), col);
+                    }
+                }
+                // New ones gather their dust from all around.
+                (Way::Out, _) if self.fresh.iter().any(|f| f.0 == h) => {}
+                (Way::Out, Some(q)) if dusty && self.st.cfg.look.gather && self.fresh.len() < 3 => self.fresh.push((h, Some(q))),
                 (Way::Out, Some(q)) => s.flow(motion, (q, 12.0), (r, 10.0), face.as_deref(), col),
                 (Way::Gone, icon) => {
                     // With a picture of it that is done already.
@@ -2180,6 +2222,10 @@ impl App {
                 self.poke(&i, if away { Poke::Dip } else { Poke::Hop(STEP) });
             }
         }
+        if !self.fresh.is_empty() {
+            self.cancel(Tick::Gather);
+            self.later(Tick::Gather, 150);
+        }
     }
     /// Something was closed that there is a picture of.
     fn parted(&mut self, p: smooth_platform::parting::Parting) {
@@ -2190,8 +2236,59 @@ impl App {
         if let Some(h) = p.window {
             self.parted = Some((h, Instant::now()));
         }
+        if p.away {
+            let icon = p.window.and_then(|h| self.st.owner.get(&h)).and_then(|i| s.icon(i)).map(|q| q.offset(s.m.x as f32, s.m.y as f32));
+            // Without a bar it goes where the bar would be.
+            let icon = icon.unwrap_or_else(|| rect(s.m.x as f32 + s.m.w as f32 / 2.0, (s.m.y + s.m.h) as f32 - 20.0, 1.0, 1.0));
+            s.pour(self.motion, p.r, Some(p.px), icon, self.st.pal.accent, false);
+            return;
+        }
         let (corner, slow) = if p.window.is_some() { (8.0, 0.85) } else { (7.0, 0.7) };
         s.part(self.motion, p.r, p.px, corner * s.scale, slow);
+    }
+    /// What depends on the window in front, and on the settings.
+    fn mind_front(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let g = &self.st.cfg.general;
+        let on = !self.run.hands_off && !self.game;
+        keys::PEEK.store(on && g.peek && wins::has_files(wins::foreground()), Relaxed);
+        let bits = g.corners.iter().enumerate().filter(|c| *c.1 != smooth_core::config::Corner::Nada).fold(0, |b, c| b | 1 << c.0);
+        smooth_platform::corners::ON.store(if on { bits } else { 0 }, Relaxed);
+    }
+    /// The pointer was pushed into a corner.
+    fn corner(&mut self, n: u8, monitor: isize) {
+        use smooth_core::config::Corner;
+        if self.game || crate::snip::busy() || !matches!(self.grab, crate::input::Grab::None) || wins::fullscreen(wins::foreground()).is_some() {
+            return;
+        }
+        let what = match self.st.cfg.general.corners[n as usize & 3] {
+            Corner::Nada => return,
+            Corner::Tela => return self.show_desktop(),
+            Corner::Mapa => What::Map,
+            Corner::Arquivos if self.panel() != Some(&What::Files) => return self.files_at(None, false),
+            Corner::Arquivos => What::Files,
+            Corner::Iniciar => What::Start,
+            Corner::Continuar => What::Settings(crate::state::Page::Moments),
+        };
+        if self.panel() == Some(&what) { self.close(true) } else { self.open(what, Some(monitor), None) }
+    }
+    /// Dust from all around lands on windows that have just appeared.
+    fn gather(&mut self) {
+        let motion = self.motion;
+        for (h, icon) in std::mem::take(&mut self.fresh) {
+            let Some((r, _)) = wins::frame(h).filter(|_| wins::foreground() == h) else { continue };
+            if let Some(s) = self.screens.iter_mut().find(|s| r.cx() >= s.m.x as f32 && r.cx() < (s.m.x + s.m.w) as f32 && r.cy() >= s.m.y as f32 && r.cy() < (s.m.y + s.m.h) as f32) {
+                match icon {
+                    Some(q) => {
+                        let r = r.clip(rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32));
+                        let r = rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc());
+                        let px = wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
+                        s.pour(motion, r, px, q, self.st.pal.accent, true);
+                    }
+                    None => s.settle(motion, r),
+                }
+            }
+        }
     }
     /// Pictures of what may be closed are only taken when somebody will see them.
     fn mind_parting(&self) {
@@ -2244,8 +2341,12 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
+        self.say_to(title, body, To::Sender)
+    }
+    /// The same, and a click on it leads somewhere.
+    pub fn say_to(&mut self, title: &str, body: &str, to: To) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }

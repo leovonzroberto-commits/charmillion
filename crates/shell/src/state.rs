@@ -36,6 +36,8 @@ pub enum What {
     Switcher,
     /// Every subject with its windows.
     Map,
+    /// What is in a file.
+    Peek,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -103,6 +105,8 @@ pub enum Page {
     Themes,
     Desk,
     Library,
+    Moments,
+    Sweep,
     Look,
     Bar,
     Home,
@@ -116,7 +120,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 17] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -303,6 +307,19 @@ pub enum Act {
     OwnBump(u32, i64),
     OwnPhoto(u32),
     OwnFocus(i64),
+    /// Look into a file, at another page or sheet of it, at the next file.
+    Peek(String),
+    PeekPage(u32),
+    PeekNext(isize),
+    /// Keep what is open; open again what was, before Windows was started (`None`) or what was kept; forget that.
+    MomentKeep,
+    MomentOpen(Option<usize>),
+    MomentDrop(usize),
+    /// The downloads: look, sort, put back, copies away.
+    SweepLook,
+    SweepSort,
+    SweepUndo,
+    SweepTwins,
     /// Put our own window away, or make it larger and small again.
     Park(What),
     Wide,
@@ -420,6 +437,42 @@ pub struct Hit {
     pub score: i32,
 }
 
+/// What is to be seen of a file.
+pub enum Look {
+    Wait,
+    Picture(Rc<Bitmap>),
+    Text(String),
+    Sheet(smooth_core::office::Table),
+    /// What is in a folder or an archive.
+    List(Vec<String>),
+    Nothing(String),
+}
+pub struct Peek {
+    pub path: String,
+    pub name: String,
+    pub folder: bool,
+    pub size: u64,
+    /// Last changed, local seconds.
+    pub time: i64,
+    pub page: u32,
+    pub pages: u32,
+    pub look: Look,
+    /// Our window it was found in, which comes back afterwards.
+    pub from: Option<What>,
+    /// The files to go through.
+    pub all: Vec<String>,
+}
+/// What there is to be done about the downloads.
+#[derive(Clone, Debug, Default)]
+pub struct Swept {
+    pub looked: bool,
+    pub busy: bool,
+    /// Kind, how many, how large.
+    pub kinds: Vec<(&'static str, usize, u64)>,
+    pub twins: Vec<Vec<smooth_core::tidy::Item>>,
+    pub log: smooth_core::tidy::Log,
+}
+
 #[derive(Clone, Debug)]
 pub struct Timer {
     pub total: i64,
@@ -443,6 +496,10 @@ pub struct Toast {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
+    /// Go on where one was.
+    Moment,
+    /// The page about the downloads.
+    Sweep,
     /// Whoever sent it.
     Sender,
     /// A thread of T3 Code.
@@ -600,6 +657,9 @@ pub struct State {
     pub heard: String,
     /// A folder on the pointer: which, and where its corner is.
     pub carry: Option<(What, f32, f32)>,
+    pub peek: Option<Peek>,
+    pub moments: smooth_core::moment::Moments,
+    pub swept: Swept,
     /// The widget that is being changed in the library.
     pub tuning: Option<u32>,
     /// Our own window that was put away, and whether ours are large.
@@ -710,6 +770,9 @@ impl State {
             listening: false,
             heard: String::new(),
             carry: None,
+            peek: None,
+            moments: Default::default(),
+            swept: Default::default(),
             tuning: None,
             parked: None,
             wide: false,

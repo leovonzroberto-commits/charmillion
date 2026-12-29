@@ -59,6 +59,10 @@ fn cloaked(h: HWND) -> bool {
     }
     v != 0
 }
+/// A window with files, or the desktop.
+pub fn has_files(h: isize) -> bool {
+    is_desktop(h) || class(hwnd(h)) == "CabinetWClass"
+}
 /// The window with the icons of the desktop.
 pub fn is_desktop(h: isize) -> bool {
     matches!(class(hwnd(h)).as_str(), "Progman" | "WorkerW")
@@ -396,6 +400,30 @@ pub fn resize(h: isize, up: bool) {
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+    }
+}
+/// Where a window belongs while it is not maximised, and whether it is maximised or minimised.
+pub fn seat(h: isize) -> Option<([i32; 4], bool, bool)> {
+    unsafe {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(hwnd(h), &mut p).ok()?;
+        let r = p.rcNormalPosition;
+        let away = IsIconic(hwnd(h)).as_bool();
+        Some(([r.left, r.top, r.right, r.bottom], IsZoomed(hwnd(h)).as_bool() || away && p.flags.contains(WPF_RESTORETOMAXIMIZED), away))
+    }
+}
+/// Put it back there. Windows itself sees to it that it is on some screen.
+pub fn set_seat(h: isize, r: [i32; 4], large: bool, away: bool) {
+    if r[2] - r[0] < 40 || r[3] - r[1] < 40 {
+        return;
+    }
+    let show = if away { SW_SHOWMINNOACTIVE } else if large { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE };
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, flags: WPF_ASYNCWINDOWPLACEMENT, showCmd: show.0 as u32, rcNormalPosition: RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] }, ..Default::default() };
+    if large && away {
+        p.flags |= WPF_RESTORETOMAXIMIZED;
+    }
+    unsafe {
+        let _ = SetWindowPlacement(hwnd(h), &p);
     }
 }
 /// As large as the screen, or back to its own size.

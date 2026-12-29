@@ -969,6 +969,51 @@ impl App {
         }
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        if self.panel() == Some(&What::Peek) && !menu {
+            let pages = self.st.peek.as_ref().map_or((0, 1), |p| (p.page, p.pages));
+            let sheet = self.st.peek.as_ref().is_some_and(|p| matches!(p.look, Look::Sheet(_)));
+            match k {
+                VK_SPACE | VK_ESCAPE => {
+                    self.key_used = true;
+                    return self.peek_close();
+                }
+                VK_RETURN => {
+                    let Some(p) = &self.st.peek else { return };
+                    let act = if p.folder { Act::Files(p.path.clone()) } else { Act::Url(p.path.clone()) };
+                    self.key_used = true;
+                    return self.act(act, self.keyboard());
+                }
+                VK_LEFT => return self.peek_next(-1),
+                VK_RIGHT => return self.peek_next(1),
+                VK_UP | VK_PRIOR if pages.1 > 1 && !sheet => return self.peek_page(pages.0.saturating_sub(1)),
+                VK_DOWN | VK_NEXT if pages.1 > 1 && !sheet => return self.peek_page(pages.0 + 1),
+                VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT => {
+                    let by = match k {
+                        VK_UP => -81.0,
+                        VK_DOWN => 81.0,
+                        VK_PRIOR => -480.0,
+                        _ => 480.0,
+                    };
+                    if let Some((n, slot)) = self.front() {
+                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &What::Peek, by));
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // A look at what the pointer is on, unless somebody is writing.
+        if k == VK_SPACE && !menu && !ctrl && self.st.cfg.general.peek && matches!(self.panel(), Some(What::Files | What::Folder(_))) {
+            let writing = match self.st.field {
+                None => false,
+                Some(Field::Find) => !self.st.draft(Field::Find).is_empty(),
+                Some(_) => true,
+            };
+            if !writing && self.peek_here() {
+                self.key_used = true;
+                return;
+            }
+        }
         // On the map a number is enough.
         if self.panel() == Some(&What::Map) && self.st.field.is_none() && !menu && !ctrl {
             let digit = match k.0 {
@@ -1226,6 +1271,7 @@ impl App {
             }
         };
         match k {
+            Key::Peek => self.peek_there(),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),

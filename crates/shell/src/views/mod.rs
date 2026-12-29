@@ -7,6 +7,7 @@ pub mod folder;
 pub mod home;
 pub mod map;
 pub mod own;
+pub mod peek;
 pub mod menu;
 pub mod quick;
 pub mod settings;
@@ -73,6 +74,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Map => "Mapa".into(),
+        What::Peek => st.peek.as_ref().map_or("Espiar".into(), |p| p.name.clone()),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
@@ -105,6 +107,7 @@ pub fn topics(w: &What) -> u32 {
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Map => VIEW | ICONS | EDIT | APPS,
+        What::Peek => VIEW | ICONS,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
         What::Desk(i) => {
@@ -192,6 +195,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}{:?}", st.tuning.filter(|_| *p == crate::state::Page::Library))),
         What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, if st.sorting { format!("sort{}", st.staying.len()) } else { st.draft(Field::Find).to_string() })),
+        What::Peek => ("peek".into(), st.peek.as_ref().map_or(String::new(), |p| format!("{}|{}|{}", p.path, p.page, matches!(p.look, crate::state::Look::Wait)))),
         What::Files => ("files".into(), format!("{}{}|{}|{}|{:?}{:?}", st.files.renaming.is_some(), st.files.dir, st.draft(Field::Find), st.files.list.len(), st.cfg.desk.view, st.cfg.desk.sort)),
         w => (format!("{w:?}"), String::new()),
     };
@@ -200,7 +204,7 @@ pub fn key(st: &State, w: &What) -> Key {
 
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
-    if st.wide && matches!(w, What::Files | What::Settings(_) | What::Map | What::Folder(_)) {
+    if st.wide && matches!(w, What::Files | What::Settings(_) | What::Map | What::Folder(_) | What::Peek) {
         return (ctx.w - 28.0, ctx.h - 104.0);
     }
     match w {
@@ -213,6 +217,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Map => map::size(ctx),
+        What::Peek => peek::size(ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -261,6 +266,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Map => map::draw(ui),
+        What::Peek => peek::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Desk(i) => desk::draw(ui, *i),
@@ -291,6 +297,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Folder(n) => folder::body(ui, *n),
         What::Tile(n) => folder::tile_body(ui, *n),
         What::Files => files::body(ui),
+        What::Peek => peek::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

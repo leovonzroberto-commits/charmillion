@@ -71,6 +71,13 @@ pub enum Msg {
     ChosenIcon(String, String),
     FolderFile(usize, String),
     OwnPhoto(u32, String),
+    /// Look into this file, with these to go on to; and what was found.
+    Peek(String, Vec<String>),
+    Peeked(String, u32, crate::peek::Found),
+    Moment(Option<String>, smooth_core::moment::Moment),
+    Swept(crate::state::Swept, Option<(String, String)>),
+    /// The pointer rests in a corner of a screen.
+    Corner((u8, isize)),
     /// A window or a tab was closed, and what it looked like.
     Parted(os::parting::Parting),
     Snipped(Pixels, Option<Copied>),

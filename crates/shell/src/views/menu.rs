@@ -129,6 +129,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
                 i(g::APPS, "Organizar arquivos da tela", Act::ReadyFiles),
                 i(g::ADD, "Meus widgets", Act::OwnLibrary),
+                i(g::BACK, "Continuar de onde parei", Act::Open(What::Settings(Page::Moments))),
                 i(g::SCREEN, "Widgets e pastas", Act::Open(What::Settings(Page::Desk))),
                 i(g::PICTURE, "Temas", Act::Open(What::Settings(Page::Themes))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
@@ -210,7 +211,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let p = || path.clone();
             let open = if *folder { Act::Files(p()) } else { Act::Url(p()) };
             let zip = path.to_lowercase().ends_with(".zip");
-            let mut v = vec![i(g::WINDOW, tr("Open"), open)];
+            let mut v = vec![i(g::WINDOW, tr("Open"), open), i(g::PICTURE, "Espiar   Espaço", Act::Peek(p()))];
             if !*folder {
                 v.push(i(g::APPS, "Abrir com…", Act::Shell("openwith", p())));
             }

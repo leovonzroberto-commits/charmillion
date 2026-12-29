@@ -22,6 +22,8 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Themes => (g::PICTURE, "Temas"),
         Page::Desk => (g::SCREEN, "Área de trabalho"),
         Page::Library => (g::ADD, "Meus widgets"),
+        Page::Moments => (g::BACK, "Continuar"),
+        Page::Sweep => (g::DOWNLOAD, "Faxina"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
@@ -241,6 +243,18 @@ impl List<'_, '_, '_> {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
+    }
+    /// A button, and another one that takes the thing off the list.
+    fn pair(&mut self, title: &str, sub: &str, label: &str, act: Act, drop: Act) {
+        let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        if let Some(q) = self.row(title, sub, w + 40.0) {
+            self.ui.icon_button(rect(q.right() - 32.0, q.cy() - 16.0, 32.0, 32.0), g::DELETE, "Apagar", drop).detail = title.into();
+            self.ui.button(rect(q.right() - 40.0 - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail = title.into();
+        }
+    }
+    /// Only to be read.
+    fn line(&mut self, title: &str, sub: &str) {
+        self.card(title, sub, 0.0);
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
@@ -507,6 +521,67 @@ fn rows(l: &mut List, p: Page) {
             Some(o) => l.tune(o),
             None => l.library(),
         },
+        Page::Moments => {
+            use smooth_core::moment::summary;
+            let when = |at: i64| {
+                let d = smooth_core::date::Date::of(at);
+                format!("{:02}/{:02} às {}", d.d, d.m, st.clock(smooth_core::date::minutes(at)))
+            };
+            let before = &st.moments.before;
+            l.button("Salvar como está agora", "Guarda os programas, os arquivos abertos e o lugar de cada janela", "Salvar", Act::MomentKeep);
+            l.section("Antes de ligar o computador");
+            if before.seen.is_empty() {
+                l.note("Depois que o computador reiniciar, o que estava aberto aparece aqui.");
+            } else {
+                l.button(&when(before.at), &summary(before), "Continuar", Act::MomentOpen(None));
+            }
+            l.section("Seus momentos");
+            if st.moments.kept.is_empty() {
+                l.note("Nenhum salvo ainda. Monte sua mesa de trabalho e clique em Salvar.");
+            }
+            for (n, m) in st.moments.kept.iter().enumerate() {
+                l.pair(&m.name, &summary(m), "Abrir", Act::MomentOpen(Some(n)), Act::MomentDrop(n));
+            }
+            l.section("Automático");
+            l.toggle("Lembrar o que está aberto", "Anota uma vez por minuto, só neste computador, e oferece continuar quando você ligar", cfg.general.moments, |c| c.general.moments ^= true);
+            l.note("O navegador volta com as abas se a opção “Continuar de onde parou” estiver ligada nele. O que não foi salvo dentro de um programa não volta.");
+        }
+        Page::Sweep => {
+            let s = &st.swept;
+            let count = |n: usize| if n == 1 { "1 arquivo".to_string() } else { format!("{n} arquivos") };
+            let n: usize = s.kinds.iter().map(|k| k.1).sum();
+            l.button("Olhar a pasta Downloads", if s.busy { "Olhando…" } else if s.looked { "Olhar de novo" } else { "Nada muda até você mandar" }, "Olhar", Act::SweepLook);
+            if s.looked {
+                l.section("Separar por tipo");
+                if n == 0 {
+                    l.note("Não há arquivos soltos para separar.");
+                } else {
+                    let list: Vec<String> = s.kinds.iter().map(|k| format!("{} {}", k.1, k.0)).collect();
+                    l.button(&format!("{} soltos", count(n)), &list.join(", "), "Separar", Act::SweepSort);
+                }
+                if !s.log.moved.is_empty() {
+                    l.button("Desfazer a última faxina", &format!("Volta {} para onde estavam", count(s.log.moved.len())), "Desfazer", Act::SweepUndo);
+                }
+                l.section("Arquivos repetidos");
+                let copies: usize = s.twins.iter().map(|g| g.len() - 1).sum();
+                if copies == 0 {
+                    l.note("Nenhum arquivo repetido.");
+                } else {
+                    let room: u64 = s.twins.iter().map(|g| g[0].size * (g.len() as u64 - 1)).sum();
+                    l.button(&format!("{copies} {} a mais", if copies == 1 { "cópia" } else { "cópias" }), &format!("Ocupam {}. Vão para a Lixeira, e o original de cada um fica", bytes(room)), "Apagar cópias", Act::SweepTwins);
+                    for g in s.twins.iter().take(30) {
+                        let rest: Vec<&str> = g[1..].iter().map(|i| i.name.as_str()).collect();
+                        l.line(&format!("Fica: {}", g[0].name), &format!("Sai: {}", rest.join(", ")));
+                    }
+                    if s.twins.len() > 30 {
+                        l.note(&format!("E mais {}.", count(s.twins.len() - 30)));
+                    }
+                }
+            }
+            l.section("Automático");
+            l.toggle("Separar sozinho", "Depois de um dia em Downloads, cada arquivo vai para a pasta do seu tipo", cfg.general.sweep, |c| c.general.sweep ^= true);
+            l.toggle("Avisar sobre repetidos", "Uma vez por dia, se houver mais de dois", cfg.general.twins, |c| c.general.twins ^= true);
+        }
         Page::Desk => {
             l.toggle("Mostrar na área de trabalho", "Widgets e pastas ficam atrás das janelas", cfg.desk.on, |c| c.desk.on ^= true);
             l.section("Pastas");
@@ -551,6 +626,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Vidro líquido", "Borda grossa que pega a luz, brilho em cima e um reflexo que segue o mouse", cfg.look.liquid, |c| c.look.liquid ^= true);
             l.toggle("Desfocar o fundo", "Ao abrir um menu ou uma pasta, o resto da tela sai de foco", cfg.look.veil, |c| c.look.veil ^= true);
             l.pick("Virar poeira ao fechar", "Janelas, abas, painéis e o que você excluir", picks!(cfg.look.dust, look.dust; "Tudo" => Dust::Tudo, "Menos painéis" => Dust::Janelas, "Nada" => Dust::Nada));
+            l.toggle("Juntar a poeira ao abrir", "Janelas e painéis se formam a partir da poeira", cfg.look.gather, |c| c.look.gather ^= true);
             l.toggle("Mais animações", "O que é excluído vira poeira, janelas e pastas saem do ícone, ondas no clique e listas elásticas", cfg.look.lively, |c| c.look.lively ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
@@ -699,6 +775,15 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.button(r, None, &words, if on { Kind::Primary } else { Kind::Normal }, Act::Record(what)).detail = title.into();
                 }
             }
+            l.section("Cantos da tela");
+            for (n, title) in ["Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito"].into_iter().enumerate() {
+                use smooth_core::config::Corner::*;
+                let items: Vec<_> = [("Nada", Nada), ("Mapa", Mapa), ("Arquivos", Arquivos), ("Tela", Tela), ("Iniciar", Iniciar), ("Continuar", Continuar)].into_iter().map(|(s, w)| (s.to_string(), cfg.general.corners[n] == w, Act::Set(Rc::new(move |c: &mut Config| c.general.corners[n] = w)))).collect();
+                l.choose(title, "", &items);
+            }
+            l.note("Encoste o mouse no canto e espere um instante. Não funciona em tela cheia nem em jogos.");
+            l.section("Mais");
+            l.toggle("Espiar com a barra de espaço", "No Explorer, na área de trabalho e no Arquivos: mostra o arquivo sem abrir", cfg.general.peek, |c| c.general.peek ^= true);
             l.toggle("Anotar antes de salvar", "Seta, texto, destaque e borrão logo depois de recortar", cfg.general.snip_edit, |c| c.general.snip_edit ^= true);
             l.toggle("Print Screen também captura", "Se o Windows abrir a ferramenta dele, desligue lá em Acessibilidade, Teclado", cfg.general.print_key, |c| c.general.print_key ^= true);
             l.section(tr("Taken over from Windows"));

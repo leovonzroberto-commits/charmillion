@@ -17,6 +17,8 @@ pub struct Puff {
     began: Instant,
     time: Duration,
     out: Vec<u8>,
+    /// It comes together instead.
+    back: bool,
 }
 /// How soon the next picture of it is wanted.
 const NEXT: Duration = Duration::from_millis(12);
@@ -31,16 +33,37 @@ impl Puff {
             0..700_000 => (1.6 * k).round().max(1.0) as usize,
             _ => 3,
         };
-        // What is wide goes from its right side, what is tall from below on the left.
-        let from = if r.w > r.h * 1.6 { (1.0, 1.0) } else { (0.0, 1.0) };
-        let dust = Dust::new(w, h, px, cell, k / step as f32, from, (r.x + r.y * 3.0) as u32);
+        let dust = |k| Dust::new(w, h, px, cell, k, (1.0, 0.0), (r.x + r.y * 3.0) as u32);
+        Puff::with(gfx, host, r, dust(k / step as f32), step, time)
+    }
+    /// It runs to `to`, in pixels of the host; `back`: it comes from there, over what is to be seen already.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pour(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration, to: (f32, f32), back: bool) -> Result<Puff> {
+        let (w, h, s) = ((r.w as usize / step).max(1), (r.h as usize / step).max(1), step as f32);
+        let cell = if w * h > 700_000 { 3 } else if step > 2 { 1 } else { 2 };
+        let mut dust = Dust::pour(w, h, px, cell, k / s, ((to.0 - r.x) / s, (to.1 - r.y) / s), (r.x + r.y * 3.0) as u32);
+        dust.loose = back;
+        let mut p = Puff::with(gfx, host, r, dust, step, time)?;
+        p.back = back;
+        Ok(p)
+    }
+    fn with(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, dust: Dust, step: usize, time: Duration) -> Result<Puff> {
+        // From the upper right corner to the lower left one.
         let layer = gfx.layer()?;
-        let pad = (dust.pad() * step) as f32;
-        layer.visual.SetOffset(Vector3 { X: r.x.round() - pad, Y: r.y.round() - pad, Z: 0.0 })?;
-        let mut p = Puff { host: host.clone(), layer, dust, step, began: Instant::now(), time, out: vec![] };
+        let pad = ((dust.pad().0 * step) as f32, (dust.pad().1 * step) as f32);
+        layer.visual.SetOffset(Vector3 { X: r.x.round() - pad.0, Y: r.y.round() - pad.1, Z: 0.0 })?;
+        let mut p = Puff { host: host.clone(), layer, dust, step, began: Instant::now(), time, out: vec![], back: false };
         // There at once, so that nobody sees it missing.
         p.paint(0.0)?;
         p.host.Children()?.InsertAtTop(&p.layer.visual)?;
+        Ok(p)
+    }
+    #[allow(clippy::too_many_arguments)]
+    /// Dust from all around becomes the picture. `loose`: what it is a picture of is to be seen already.
+    pub fn gather(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration, loose: bool) -> Result<Puff> {
+        let mut p = Puff::new(gfx, host, r, px, step, k, time)?;
+        (p.back, p.dust.loose) = (true, loose);
+        p.paint(1.0)?;
         Ok(p)
     }
     fn paint(&mut self, t: f32) -> Result<()> {
@@ -57,6 +80,11 @@ impl Puff {
     /// The next picture; `None` when there is nothing left of it.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let t = now.saturating_duration_since(self.began).as_secs_f32() / self.time.as_secs_f32().max(0.01);
+        if self.back {
+            // Quick at first, then every grain finds its place. At last only the real thing is left.
+            let _ = self.layer.visual.SetOpacity(if self.dust.loose { 1.0 } else { ((1.0 - t) / 0.16).clamp(0.0, 1.0) });
+            return (t < 1.0 && self.paint((1.0 - t).powf(1.35) * 0.92).is_ok()).then(|| now + NEXT);
+        }
         (t < 1.0 && self.paint(t).is_ok()).then(|| now + NEXT)
     }
 }

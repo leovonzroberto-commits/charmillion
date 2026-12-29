@@ -74,7 +74,18 @@ fn operate(what: u32, from: &[String], to: Option<&str>) {
     }
 }
 
+/// Into the recycle bin with them.
+pub fn to_bin(v: &[String]) {
+    operate(FO_DELETE, v, None);
+}
+
 impl App {
+    pub fn places(&mut self) -> Vec<(Place, String)> {
+        if self.st.files.places.is_empty() {
+            self.st.files.places = known();
+        }
+        self.st.files.places.clone()
+    }
     /// The folder this leads to, if ours is to show it.
     pub fn folder_of(&self, to: &str) -> Option<String> {
         if !self.st.cfg.desk.files {

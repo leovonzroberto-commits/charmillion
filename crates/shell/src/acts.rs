@@ -84,6 +84,10 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(What::Settings(Page::Sweep)) if !self.st.swept.looked && !self.st.swept.busy => {
+                self.sweep_look();
+                self.open(What::Settings(Page::Sweep), Some(at.monitor), None);
+            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -96,6 +100,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if self.panel() == Some(&What::Peek) => self.peek_close(),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
@@ -143,7 +148,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
-                    self.keep_picture(h);
+                    self.keep_picture(h, false);
                     wins::close(h);
                 }
             }
@@ -167,7 +172,7 @@ impl App {
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
-                self.keep_picture(h);
+                self.keep_picture(h, false);
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
@@ -393,6 +398,28 @@ impl App {
                 self.st.naming = None;
                 self.dirty |= topic::VIEW;
             }
+            Act::Peek(p) => self.peek(p, vec![]),
+            Act::PeekPage(n) => self.peek_page(n),
+            Act::PeekNext(by) => self.peek_next(by),
+            Act::MomentKeep => {
+                let name = self.moment_name();
+                self.note_moment(Some(name));
+            }
+            Act::MomentOpen(n) => {
+                let m = match n {
+                    None => Some(self.st.moments.before.clone()),
+                    Some(n) => self.st.moments.kept.get(n).cloned(),
+                };
+                if let Some(m) = m {
+                    self.st.toast = None;
+                    self.resume(m);
+                }
+            }
+            Act::MomentDrop(n) => self.forget_moment(n),
+            Act::SweepLook => self.sweep_look(),
+            Act::SweepSort => self.sweep_sort(0, false),
+            Act::SweepUndo => self.sweep_undo(),
+            Act::SweepTwins => self.sweep_twins(),
             Act::OwnLibrary => {
                 self.set_field(None);
                 self.st.tuning = None;
@@ -457,6 +484,7 @@ impl App {
             }
             Act::MinWindow(h) => {
                 self.close(false);
+                self.keep_picture(h, true);
                 wins::minimize(h);
             }
             Act::WideWindow(h) => {
@@ -847,16 +875,19 @@ impl App {
         self.open(What::Settings(Page::Library), Some(monitor), None);
     }
     /// A window that is about to be closed by us is still to be seen, if it is the one in front.
-    fn keep_picture(&mut self, h: isize) {
+    fn keep_picture(&mut self, h: isize, away: bool) {
         let on = self.motion.rich() && !self.game && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         if on && self.st.active == h {
             if let Some((r, _)) = wins::frame(h) {
-                smooth_platform::parting::expect(h, r);
+                if smooth_platform::parting::expect(h, r) && away {
+                    self.parted = Some((h, std::time::Instant::now()));
+                }
             }
         }
     }
     /// Our own window flows into the bar.
     fn put_away(&mut self, w: &What, monitor: isize) {
+        let dusty = self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         let (motion, col) = (self.motion, self.st.pal.accent);
         let Some(s) = self.screens.iter_mut().find(|s| s.m.id == monitor) else { return };
         let (k, x, y) = (s.scale, s.m.x as f32, s.m.y as f32);
@@ -865,7 +896,11 @@ impl App {
         let icon = s.icon(smooth_core::tasks::EXPLORER).filter(|_| *w == What::Files).map(|r| r.offset(x, y));
         let to = icon.or_else(|| s.surface(Slot::Bar(smooth_core::config::Island::Pill)).map(|s| out(s.rect)));
         if let Some(to) = to {
-            s.flow(motion, (from, 28.0), (to, 14.0), None, col);
+            let from = smooth_core::rect(from.x.trunc(), from.y.trunc(), from.w.trunc(), from.h.trunc());
+            let px = if dusty { wins::grab(from.x as i32, from.y as i32, from.w as i32, from.h as i32) } else { None };
+            if px.is_none() || !s.pour(motion, from, px, to, col, false) {
+                s.flow(motion, (from, 28.0), (to, 14.0), None, col);
+            }
         }
     }
     /// Work on a subject. Its windows come back, those of the others get out of the way, and what has none stays.
@@ -1203,6 +1238,7 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
+                self.keep_picture(w[i], true);
                 wins::minimize(w[i]);
             }
             Some(_) => {

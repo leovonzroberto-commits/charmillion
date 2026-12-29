@@ -73,7 +73,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Map | What::Folder(_) | What::Files)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Map | What::Peek | What::Folder(_) | What::Files)
 }
 
 /// How much of the bar a screen shows.
@@ -617,13 +617,22 @@ impl Overlay {
         let (mut parting, m) = (vec![], self.m.clone());
         let parked = st.parked.clone();
         let falls = |s: &Surface| {
-            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_));
+            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_));
             if light || !motion.rich() || st.cfg.look.dust != smooth_core::config::Dust::Tudo || parked.as_ref() == Some(&s.what) || crate::snip::busy() {
                 return None;
             }
             let r = px(s.rect, k).clip(rect(0.0, 0.0, m.w as f32, m.h as f32));
             let r = rect((m.x as f32 + r.x).trunc(), (m.y as f32 + r.y).trunc(), r.w.trunc(), r.h.trunc());
             smooth_platform::wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32).map(|p| (r, p))
+        };
+        let mut rising = vec![];
+        let gfx = self.gfx.clone();
+        let rises = |w: &What, r: Rect| {
+            let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Map | What::Welcome(_));
+            if light || !motion.rich() || !st.cfg.look.gather || st.cfg.look.dust != smooth_core::config::Dust::Tudo {
+                return None;
+            }
+            crate::render::portrait(&gfx, st, cx.ctx, w, r, k)
         };
         let slots = [(&mut self.pop, floating(&panel, false), pop_foot), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
         for (slot, want, anchor) in slots {
@@ -653,6 +662,12 @@ impl Overlay {
                         s.glass.show()?;
                         s.glass.move_to(full, motion.panel())?;
                         s.page.unfold(&cx, part)?;
+                    } else if let Some(px) = rises(&p.what, r) {
+                        // Dust comes together, and what it was all along appears under it.
+                        let slow = motion.dust().mul_f32(if in_the_middle(&p.what) { 0.44 } else { 0.34 });
+                        s.glass.show()?;
+                        smooth_compose::glass::fade(&s.glass.root, Some(0.0), 1.0, slow.mul_f32(0.34), slow.mul_f32(0.56))?;
+                        rising.push((r, px, views::radius(&p.what, r.h) * k, slow));
                     } else if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
                         s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
                     } else {
@@ -675,6 +690,12 @@ impl Overlay {
                 }
                 (None, None) => {}
             }
+        }
+        for (r, mut p, q, time) in rising {
+            let r = px(r, k);
+            let r = rect(r.x, r.y, (r.w).trunc(), (r.h).trunc());
+            crate::puff::round(&mut p, r.w as usize, r.h as usize, q);
+            self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 1, k, time, false));
         }
         for (r, p, q, slow) in parting {
             self.part(motion, r, p, q, slow);
@@ -1218,6 +1239,53 @@ impl Overlay {
         let px = if step == 2 { crate::puff::half(&px, w, h) } else { px };
         let r = r.offset(-self.m.x as f32, -self.m.y as f32);
         self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, px, step, self.scale, motion.dust().mul_f32(slow)));
+    }
+    /// Dust lands on a window that is there already.
+    pub fn settle(&mut self, motion: Motion, r: Rect) {
+        let all = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
+        let r = r.clip(all);
+        let r = rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc());
+        if !motion.rich() || r.w < 60.0 || r.h < 60.0 || self.puffs.len() > 2 || self.side == Side::Gone || crate::snip::busy() {
+            return;
+        }
+        let Some(px) = smooth_platform::wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32) else { return };
+        let (w, h) = (r.w as usize, r.h as usize);
+        let step = if w * h > 1_300_000 { 2 } else { 1 };
+        let px = if step == 2 { crate::puff::half(&px, w, h) } else { px };
+        self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r.offset(-all.x, -all.y), px, step, self.scale, motion.dust().mul_f32(0.55), true));
+    }
+    /// A window becomes dust that runs into its icon, or comes back out of it. Both in pixels of the desktop.
+    /// Without a picture it is glass that does.
+    pub fn pour(&mut self, motion: Motion, r: Rect, px: Option<Vec<u8>>, icon: Rect, col: smooth_core::color::Color, back: bool) -> bool {
+        let all = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
+        if !motion.rich() || r.w < 60.0 || r.h < 60.0 || self.puffs.len() > 3 || self.side == Side::Gone || crate::snip::busy() {
+            return false;
+        }
+        let (mut r, mut px) = (rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc()), px);
+        if px.is_none() || r.x < all.x || r.y < all.y || r.right() > all.right() || r.bottom() > all.bottom() {
+            // Only what is on this screen.
+            let q = r.clip(all);
+            let q = rect(q.x.trunc(), q.y.trunc(), q.w.trunc(), q.h.trunc());
+            px = px.filter(|p| p.len() == (r.w * r.h) as usize * 4).map(|p| {
+                let (w, x, y) = (r.w as usize, (q.x - r.x) as usize, (q.y - r.y) as usize);
+                (y..y + q.h as usize).flat_map(|v| p[(v * w + x) * 4..(v * w + x + q.w as usize) * 4].iter().copied()).collect()
+            });
+            r = q;
+        }
+        let (w, h) = (r.w as usize, r.h as usize);
+        if w < 60 || h < 60 {
+            return false;
+        }
+        let (step, px) = match px.filter(|p| p.len() == w * h * 4) {
+            Some(mut p) => {
+                crate::puff::round(&mut p, w, h, 8.0 * self.scale);
+                (2, crate::puff::half(&p, w, h))
+            }
+            None => (3, crate::puff::pane(w / 3, h / 3, col)),
+        };
+        let to = (icon.cx() - all.x, icon.cy() - all.y);
+        self.puffs.extend(crate::puff::Puff::pour(&self.gfx, &self.panels, r.offset(-all.x, -all.y), px, step, self.scale, motion.dust().mul_f32(if back { 0.5 } else { 0.62 }), to, back));
+        true
     }
     /// A window was here, in pixels of the desktop: a pane of glass in its place falls to dust.
     pub fn shatter(&mut self, motion: Motion, r: Rect, col: smooth_core::color::Color) {

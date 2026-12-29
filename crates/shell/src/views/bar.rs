@@ -294,6 +294,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Moment => Act::MomentOpen(None),
+                        To::Sweep => Act::Open(What::Settings(Page::Sweep)),
                     },
                 )
             }
