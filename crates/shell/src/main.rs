@@ -62,7 +62,14 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" if install::is_setup() => end(install::setup()),
+        "" => run(install::beside()),
+        "--try" => run(true),
+        // The copy before this one is still putting things back.
+        "--after" => {
+            guard::ended(arg(1).parse().unwrap_or(0), Duration::from_secs(20));
+            run(install::beside())
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -70,10 +77,12 @@ fn main() {
             }
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
+        "--guard-desk" => guard::detach_desk(arg(1).parse().unwrap_or(0)),
+        "--watch-desk" => guard::watch_desk(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => {
-            tuck::release();
+            tuck::release_alone();
             taskbar::restore()
         }
         "--quit" => {
@@ -110,8 +119,8 @@ fn run(trial: bool) {
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
-        guard::start();
     }
+    guard::start(trial);
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());

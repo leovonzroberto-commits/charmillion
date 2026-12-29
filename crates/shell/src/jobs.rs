@@ -74,7 +74,12 @@ pub enum Msg {
     /// So many things on the desktop could not be hidden.
     Tucked(usize),
     Listed(String, Result<Vec<crate::state::Entry>, String>, Vec<os::stats::Disk>),
-    Heard(smooth_platform::voice::Heard),
+Heard(os::voice::Heard, f32),
+    /// So many hidden things are in sight again.
+    Shown(usize),
+    /// How loud it is at the microphone.
+    Loud(f32),
+    Microphones(Vec<os::audio::Device>, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -925,7 +930,48 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     });
 }
 
-/// Let the user choose a picture for an app.
+/// Tell how loud it is at the microphone until what is returned is called, or for that long. That tells the loudest it was.
+fn ears(link: &Link, most: Option<Duration>) -> impl FnOnce() -> f32 {
+    let (on, top) = (Arc::new(AtomicBool::new(true)), Arc::new(Mutex::new(0f32)));
+    let (go, loudest, link) = (on.clone(), top.clone(), link.clone());
+    thread("ears", move || {
+        let since = Instant::now();
+        let mut soft = 0f32;
+        let done = os::audio::loudness(|v| {
+            let mut t = loudest.lock().unwrap();
+            *t = t.max(v);
+            // Up at once, down slowly, and what is quiet still shows.
+            soft = v.sqrt().max(soft * 0.72);
+            link.send(Msg::Loud(soft));
+            go.load(SeqCst) && most.is_none_or(|m| since.elapsed() < m)
+        });
+        if done.is_err() {
+            // Nobody knows, which is not the same as silence.
+            *loudest.lock().unwrap() = -1.0;
+        }
+        link.send(Msg::Loud(0.0));
+    });
+    move || {
+        on.store(false, SeqCst);
+        *top.lock().unwrap()
+    }
+}
+/// Only show how loud it is, for trying a microphone.
+pub fn try_microphone(link: &Link) {
+    drop(ears(link, Some(Duration::from_secs(12))));
+}
+/// Use this microphone from now on, if any is given, and tell which there are.
+pub fn microphones(link: &Link, id: Option<String>) {
+    let link = link.clone();
+    thread("microphones", move || {
+        if let Some(id) = id {
+            os::audio::use_microphone(&id);
+        }
+        let (v, now) = os::audio::microphones();
+        link.send(Msg::Microphones(v, now));
+    });
+}
+/// Listen for one sentence.
 pub fn listen(link: &Link, way: u8, words: Vec<String>) {
     let link = link.clone();
     thread("voice", move || {
@@ -933,11 +979,13 @@ pub fn listen(link: &Link, way: u8, words: Vec<String>) {
         if way == 1 {
             words.extend(NAMES.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
         }
+        let ears = ears(&link, None);
         let h = smooth_platform::voice::listen(way, &words);
+        let loud = ears();
         // Something to look at when it does not work on some computer.
-        let line = format!("{} caminho {way}: {}\n", date::stamp(os::util::local_now()), if let os::voice::Heard::Text(_) = h { "ok".into() } else { format!("{h:?}") });
+        let line = format!("{} caminho {way}, volume {:.3}: {}\n", date::stamp(os::util::local_now()), loud, if let os::voice::Heard::Text(_) = h { "ok".into() } else { format!("{h:?}") });
         let _ = std::fs::write(data_dir().join("voz.txt"), std::fs::read_to_string(data_dir().join("voz.txt")).unwrap_or_default().lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().map(|l| format!("{l}\n")).collect::<String>() + &line);
-        link.send(Msg::Heard(h));
+        link.send(Msg::Heard(h, loud));
         if way == 1 {
             learn();
         }

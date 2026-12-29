@@ -98,13 +98,14 @@ pub enum Page {
     Search,
     Alerts,
     Keys,
+    Voice,
     Ai,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 13] = [Page::General, Page::Themes, Page::Desk, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 14] = [Page::General, Page::Themes, Page::Desk, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -265,6 +266,19 @@ pub enum Act {
     FolderUndo(usize),
     /// Keep the bar as it looks now, under the name that was typed.
     SaveBar,
+    /// Listen with this microphone from now on, or just show how loud it is.
+    Mic(String),
+    MicTry,
+    /// Nothing on the desktop stays hidden.
+    ShowAll,
+    /// In place of the taskbar of Windows, or beside it.
+    Full(bool),
+    /// Show how the open folder could be split up; leave a kind out of that; do it; take it back.
+    Split,
+    SplitOpen(usize),
+    SortKeep(&'static str),
+    SortNow(usize),
+    SortUndo,
     /// Wait for the keys that are to do this from now on.
     Record(Shortcut),
     /// Have one of the makers tell the limits: sign in first if need be. Or ask all again.
@@ -506,6 +520,15 @@ pub struct State {
     pub using: Vec<(String, Instant)>,
     /// The next keys are to be a shortcut for this.
     pub recording: Option<Shortcut>,
+    /// The folder panel shows how its things could be split up; these kinds are to stay.
+    pub sorting: bool,
+    pub staying: Vec<&'static str>,
+    /// The folders before they were split up last.
+    pub unsorted: Option<Vec<smooth_core::config::Folder>>,
+    /// How loud it is at the microphone, 0 to 1.
+    pub loud: f32,
+    pub mics: Vec<smooth_platform::audio::Device>,
+    pub mic: String,
     /// The microphone is on.
     pub listening: bool,
     /// What was heard last.
@@ -543,6 +566,9 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The installed copy, and whether it is in place of the taskbar.
+    pub installed: bool,
+    pub full: bool,
 }
 
 impl State {
@@ -602,6 +628,12 @@ impl State {
             ear: 0,
             using: vec![],
             recording: None,
+            sorting: false,
+            staying: vec![],
+            unsorted: None,
+            loud: 0.0,
+            mics: vec![],
+            mic: String::new(),
             listening: false,
             heard: String::new(),
             carry: None,
@@ -631,6 +663,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            installed: false,
+            full: false,
         }
     }
     pub fn today(&self) -> Date {

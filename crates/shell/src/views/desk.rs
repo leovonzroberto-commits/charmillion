@@ -116,7 +116,11 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
         }
         DeskItem::Voice if st.listening => {
             ui.p.fill_gradient(all, 22.0, &[(0.0, c.accent.alpha(0.30)), (1.0, c.accent.alpha(0.06))], true);
-            quiet(ui, all, g::MIC, "Ouvindo…", "Pode falar", Act::Voice)
+            // How loud it is, along the bottom.
+            let line = rect(all.x + 22.0, all.bottom() - 9.0, all.w - 44.0, 4.0);
+            ui.p.fill(line, 2.0, c.track);
+            ui.p.fill(rect(line.x, line.y, (line.w * st.loud.min(1.0)).max(4.0), 4.0), 2.0, c.accent);
+            quiet(ui, all, g::MIC, "Ouvindo…", if st.loud > 0.2 { "Estou ouvindo você" } else { "Pode falar" }, Act::Voice)
         }
         DeskItem::Voice => {
             let sub = if st.heard.is_empty() { "“abrir Chrome”, “procurar contrato”".to_string() } else { format!("“{}”", st.heard) };

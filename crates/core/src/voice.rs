@@ -116,9 +116,47 @@ pub fn understand(said: &str) -> Order {
     }
 }
 
+/// What people call an app: its name, and the same without the maker in front and whatever is in brackets or a version behind it.
+pub fn spoken(name: &str) -> Vec<String> {
+    const MAKERS: [&str; 8] = ["google", "microsoft", "adobe", "mozilla", "autodesk", "corel", "apple", "windows"];
+    let bare: String = name.split(['(', '[']).next().unwrap_or("").chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '-' { c } else { ' ' }).collect();
+    let mut w: Vec<&str> = bare.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).collect();
+    while w.len() > 1 && w.last().is_some_and(|l| l.chars().all(|c| c.is_ascii_digit() || c == '.')) {
+        w.pop();
+    }
+    let mut v = vec![w.join(" ")];
+    if w.len() > 1 && MAKERS.contains(&plain(w[0]).as_str()) {
+        v.push(w[1..].join(" "));
+    }
+    v.retain(|s| !s.is_empty());
+    v
+}
+/// Every sentence the listener on this computer is to know: how people ask for these names, and at most this many.
+pub fn sentences<'a>(names: impl Iterator<Item = &'a str>, most: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut v = vec![];
+    for n in names.flat_map(spoken) {
+        if v.len() + 4 > most || !seen.insert(plain(&n)) {
+            continue;
+        }
+        v.extend([format!("abrir {n}"), format!("abre {n}"), format!("abrir o {n}"), format!("fechar {n}")]);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn apps_go_by_their_short_name() {
+        assert_eq!(spoken("Google Chrome"), ["Google Chrome", "Chrome"]);
+        assert_eq!(spoken("Microsoft 365 (Office)"), ["Microsoft"]);
+        assert_eq!(spoken("Adobe Photoshop 2025"), ["Adobe Photoshop", "Photoshop"]);
+        assert_eq!(spoken("Busca XML — Buscador"), ["Busca XML Buscador"]);
+        let s = sentences(["Google Chrome", "Chrome", "Excel"].into_iter(), 100);
+        assert_eq!(s.len(), 12);
+        assert!(s.contains(&"abre Chrome".to_string()) && sentences(["A", "B"].into_iter(), 5).len() == 4);
+    }
     #[test]
     fn a_search_may_be_an_order() {
         assert_eq!(subject("abrir Google Chrome"), "Google Chrome");

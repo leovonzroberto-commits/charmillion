@@ -10,11 +10,12 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use windows::core::{w, Error, HSTRING};
+use windows::core::{w, Error, HSTRING, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Done = windows::core::Result<()>;
@@ -22,6 +23,8 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+/// Kept with the entry in Installed apps: 1 in place of the taskbar, otherwise beside it.
+const MODE: &str = "Mode";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Horizonte";
 
 fn exe() -> PathBuf {
@@ -36,9 +39,16 @@ pub fn autostart() -> bool {
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
+    if on && is_setup() {
+        // Windows would open the installer every time.
+        return Err(wrong("Para abrir junto com o Windows, instale antes: abra o arquivo Instalar Horizonte"));
+    }
+    start_with_windows(on, &exe())
+}
+fn start_with_windows(on: bool, exe: &Path) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe.display()))
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
@@ -55,10 +65,82 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Horizonte.lnk")
 }
 
-/// Ask the running copy to leave, and wait until its file is free.
+/// Whether this is the installed copy.
+pub fn installed() -> bool {
+    exe() == home().join("horizonte.exe")
+}
+/// The installed copy may stay beside the taskbar of Windows instead of taking its place.
+pub fn beside() -> bool {
+    installed() && util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) != Some(1)
+}
+/// Take the place of the taskbar from the next start on, or stay beside it. The next start is now: whoever calls this ends.
+pub fn set_full(on: bool) -> Done {
+    util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, MODE, on as u32)?;
+    Command::new(exe()).args(["--after", &std::process::id().to_string()]).spawn().map(drop).map_err(wrong)
+}
+/// The file that people download is called that way, and asks before it does anything.
+pub fn is_setup() -> bool {
+    exe().file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("instalar"))
+}
+/// The window of the installer.
+pub fn setup() -> Done {
+    const GO: i32 = 101;
+    const GONE: i32 = 102;
+    const BESIDE: i32 = 201;
+    const FULL: i32 = 202;
+    let there = home().join("horizonte.exe").is_file() && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some();
+    let full = there && util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) == Some(1);
+    let auto = !there || autostart();
+    let button = |id, text| TASKDIALOG_BUTTON { nButtonID: id, pszButtonText: text };
+    let mut buttons = vec![button(GO, if there { w!("Atualizar") } else { w!("Instalar") })];
+    if there {
+        buttons.push(button(GONE, w!("Desinstalar")));
+    }
+    let radios = [
+        button(BESIDE, w!("Junto com a barra do Windows (recomendado para começar)")),
+        button(FULL, w!("No lugar da barra do Windows, com a tecla Win e o Alt + Tab")),
+    ];
+    let mut config = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | if auto { TDF_VERIFICATION_FLAG_CHECKED } else { TASKDIALOG_FLAGS(0) },
+        dwCommonButtons: TDCBF_CANCEL_BUTTON,
+        pszWindowTitle: w!("Horizonte"),
+        pszMainInstruction: if there { w!("Atualizar o Horizonte") } else { w!("Instalar o Horizonte") },
+        pszContent: if there {
+            w!("Suas pastas, temas e configurações continuam como estão.")
+        } else {
+            w!("Ele fica só no seu usuário do Windows, sem pedir senha de administrador. Dá para tirar quando quiser, em Aplicativos instalados.\n\nComo ele deve aparecer?")
+        },
+        cButtons: buttons.len() as u32,
+        pButtons: buttons.as_ptr(),
+        nDefaultButton: GO,
+        cRadioButtons: 2,
+        pRadioButtons: radios.as_ptr(),
+        nDefaultRadioButton: if full { FULL } else { BESIDE },
+        pszVerificationText: w!("Abrir junto com o Windows"),
+        ..Default::default()
+    };
+    config.Anonymous1.pszMainIcon = PCWSTR(TD_SHIELD_ICON.0);
+    let (mut pressed, mut radio, mut start) = (0, BESIDE, windows::core::BOOL(0));
+    unsafe { TaskDialogIndirect(&config, Some(&mut pressed), Some(&mut radio), Some(&mut start))? };
+    match pressed {
+        GO => {}
+        GONE => return uninstall(),
+        _ => return Ok(()),
+    }
+    install_as(Some(radio == FULL), Some(start.as_bool()))?;
+    let done = if there { "Atualizado. O Horizonte já está aberto." } else { "Instalado. O Horizonte já está aberto, e fica também no menu Iniciar.\n\nO arquivo que você baixou pode ser apagado." };
+    unsafe { MessageBoxW(None, &HSTRING::from(done), w!("Horizonte"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    Ok(())
+}
+
+/// Ask the running copy to leave, wherever it was started from, and wait until its file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
-    for _ in 0..60 {
+    if let Some(pid) = call(Call::Quit) {
+        crate::guard::ended(pid, Duration::from_secs(12));
+    }
+    // Its guard needs a moment more.
+    for _ in 0..100 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
         }
@@ -69,6 +151,10 @@ fn stop(file: &Path) -> Done {
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
+    install_as(None, None)
+}
+/// `full`: in place of the taskbar of Windows. `auto`: start with it. `None`: as it was.
+fn install_as(full: Option<bool>, auto: Option<bool>) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("horizonte.exe"));
@@ -92,6 +178,12 @@ pub fn install() -> Done {
     }
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
+    }
+    if let Some(full) = full {
+        util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, MODE, full as u32)?;
+    }
+    if let Some(auto) = auto {
+        start_with_windows(auto, &to)?;
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
@@ -121,9 +213,13 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     let to = home().join("horizonte.exe");
-    call(Call::Quit);
+    if let Some(pid) = call(Call::Quit) {
+        crate::guard::ended(pid, Duration::from_secs(12));
+    }
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
+    // Before the list of what was hidden goes too.
+    crate::tuck::release_alone();
     if claude_undo().is_ok() {
         // Both were only there to give the status line back.
         for f in [earlier_line(), before_us(&claude_settings())] {

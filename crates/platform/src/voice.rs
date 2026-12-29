@@ -6,6 +6,8 @@ use windows::Media::SpeechRecognition::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     Text(String),
+    /// It sounded a little like this.
+    Unsure(String),
     Silence,
     /// Speech recognition is switched off in the privacy settings.
     Off,
@@ -48,11 +50,20 @@ fn once(way: u8, words: &[String]) -> Result<Heard> {
     if r.CompileConstraintsAsync()?.join()?.Status()? != SpeechRecognitionResultStatus::Success {
         return Ok(Heard::Language);
     }
+    // People think before they speak, and stop between words.
+    let t = r.Timeouts()?;
+    let span = |ms: i64| windows::Foundation::TimeSpan { Duration: ms * 10_000 };
+    let _ = t.SetInitialSilenceTimeout(span(8_000));
+    let _ = t.SetEndSilenceTimeout(span(900));
     let x = r.RecognizeAsync()?.join()?;
     let _ = r.Close();
     Ok(match x.Status()? {
         SpeechRecognitionResultStatus::Success => match x.Text()?.to_string_lossy() {
-            t if t.trim().is_empty() => Heard::Silence,
+            // Too doubtful for Windows to say it by itself, but it does know what came closest.
+            t if t.trim().is_empty() || x.Confidence()? == SpeechRecognitionConfidence::Rejected => {
+                let near = x.GetAlternates(3)?.into_iter().filter_map(|a| a.Text().ok()).map(|t| t.to_string_lossy()).find(|t| !t.trim().is_empty());
+                near.or(Some(t).filter(|t| !t.trim().is_empty())).map_or(Heard::Silence, Heard::Unsure)
+            }
             t => Heard::Text(t),
         },
         SpeechRecognitionResultStatus::TimeoutExceeded | SpeechRecognitionResultStatus::UserCanceled => Heard::Silence,

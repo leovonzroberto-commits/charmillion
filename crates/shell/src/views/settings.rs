@@ -11,7 +11,7 @@ use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
-pub const H: f32 = 620.0;
+pub const H: f32 = 632.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
@@ -27,6 +27,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
+        Page::Voice => (g::MIC, "Voz"),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
@@ -45,7 +46,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(38.0).inset(0.0, 1.0);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -378,6 +379,9 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+            if st.installed {
+                l.switch("Modo completo", "Fica no lugar da barra do Windows e assume a tecla Win e o Alt + Tab. Reabre o Horizonte", st.full, Act::Full(!st.full));
+            }
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
@@ -401,6 +405,8 @@ fn rows(l: &mut List, p: Page) {
             l.button("Organizar arquivos da tela", "Junta o que está solto em pastas: Planilhas, PDFs, Imagens…", "Organizar", Act::ReadyFiles);
             l.toggle("Abrir o app direto", "Um clique no ícone abre o app, sem abrir a pasta antes", cfg.desk.direct, |c| c.desk.direct ^= true);
             l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Horizonte", cfg.desk.tuck, |c| c.desk.tuck ^= true);
+            l.button("Mostrar tudo de volta", "Traz para a tela tudo o que estiver escondido. As pastas continuam", "Mostrar", Act::ShowAll);
+            l.toggle("Guardar arquivos novos sozinho", "O que cair na tela vai para a pasta do seu tipo, se ela existir: Planilhas, PDFs, Imagens…", cfg.desk.auto, |c| c.desk.auto ^= true);
             l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");
             l.toggle("Abrir pastas no Arquivos", "Usa a janela do Horizonte no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);
             l.section("Widgets");
@@ -573,6 +579,7 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.button(r, None, &words, if on { Kind::Primary } else { Kind::Normal }, Act::Record(what)).detail = title.into();
                 }
             }
+            l.toggle("Anotar antes de salvar", "Seta, texto, destaque e borrão logo depois de recortar", cfg.general.snip_edit, |c| c.general.snip_edit ^= true);
             l.toggle("Print Screen também captura", "Se o Windows abrir a ferramenta dele, desligue lá em Acessibilidade, Teclado", cfg.general.print_key, |c| c.general.print_key ^= true);
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
@@ -606,6 +613,32 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+        }
+        Page::Voice => {
+            l.section("Microfone");
+            if st.mics.is_empty() {
+                l.note("Nenhum microfone encontrado. Conecte um e abra esta página de novo.");
+            }
+            for m in &st.mics {
+                let on = m.id == st.mic;
+                let (sub, word) = if on { ("Em uso", "Testar") } else { ("", "Usar este") };
+                l.button(&m.name, sub, word, if on { Act::MicTry } else { Act::Mic(m.id.clone()) });
+            }
+            if let Some(q) = l.row("Volume agora", "Clique em Testar e fale: a barra tem que se mexer", 220.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 4.0, 220.0, 8.0);
+                let c = l.ui.c;
+                l.ui.p.fill(r, 4.0, c.track);
+                l.ui.p.fill(rect(r.x, r.y, (r.w * st.loud.min(1.0)).max(8.0), 8.0), 4.0, c.accent);
+            }
+            l.note("O microfone escolhido vale para o Windows todo, inclusive chamadas. O som não é gravado.");
+            l.section("O que dizer");
+            for (a, b) in [("“Abrir Excel”, “abre o Chrome”", "Abre um app ou uma pasta sua"), ("“Fechar Spotify”", "Fecha o app"), ("“Procurar contrato”", "Acha arquivos pelo nome"), ("“Tirar print”, “aumentar o volume”", "E também: próxima, pausar, limpar notificações")] {
+                l.row(a, b, 0.0);
+            }
+            if !st.heard.is_empty() {
+                l.row("Último pedido", &format!("“{}”", st.heard), 0.0);
+            }
+            l.button("Experimentar", "Clique e fale um dos exemplos", "Falar", Act::Voice);
         }
         Page::Ai => {
             l.section("Suas IAs, ao vivo");

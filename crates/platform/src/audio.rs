@@ -128,9 +128,9 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
-fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
+fn devices(e: &IMMDeviceEnumerator, way: EDataFlow) -> Result<Vec<Device>> {
     unsafe {
-        let c = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let c = e.EnumAudioEndpoints(way, DEVICE_STATE_ACTIVE)?;
         let mut out = vec![];
         for i in 0..c.GetCount()? {
             let d = c.Item(i)?;
@@ -140,6 +140,62 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
             out.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5) });
         }
         Ok(out)
+    }
+}
+
+/// Make it the one Windows and every program use.
+fn set_default(id: &str) -> Result<()> {
+    unsafe {
+        let p: IPolicyConfig = CoCreateInstance(&POLICY, None, CLSCTX_ALL)?;
+        let id = HSTRING::from(id);
+        for role in [eConsole, eMultimedia, eCommunications] {
+            p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok()?;
+        }
+    }
+    Ok(())
+}
+/// The microphones there are, and the id of the one in use.
+pub fn microphones() -> (Vec<Device>, String) {
+    let Ok(e) = enumerator() else { return Default::default() };
+    let now = unsafe { e.GetDefaultAudioEndpoint(eCapture, eMultimedia).and_then(|d| d.GetId()) }.map(take).unwrap_or_default();
+    (devices(&e, eCapture).unwrap_or_default(), now)
+}
+pub fn use_microphone(id: &str) {
+    let _ = set_default(id);
+}
+/// How loud it is at the microphone, 0 to 1, about fifteen times a second for as long as `tell` says so.
+/// Only that number leaves this function; the sound itself is thrown away.
+pub fn loudness(mut tell: impl FnMut(f32) -> bool) -> Result<()> {
+    unsafe {
+        let d = enumerator()?.GetDefaultAudioEndpoint(eCapture, eMultimedia)?;
+        let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+        let f = c.GetMixFormat()?;
+        let (channels, bits) = ((*f).nChannels as usize, (*f).wBitsPerSample);
+        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2_000_000, 0, f, None);
+        CoTaskMemFree(Some(f as _));
+        r?;
+        // The shared mix is always 32-bit float.
+        if bits != 32 {
+            return Err(windows::Win32::Foundation::E_NOTIMPL.into());
+        }
+        let cap: IAudioCaptureClient = c.GetService()?;
+        c.Start()?;
+        loop {
+            std::thread::sleep(Duration::from_millis(66));
+            let mut top = 0f32;
+            while cap.GetNextPacketSize()? > 0 {
+                let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 == 0 && !p.is_null() {
+                    top = std::slice::from_raw_parts(p as *const f32, n as usize * channels).iter().fold(top, |a, b| a.max(b.abs()));
+                }
+                cap.ReleaseBuffer(n)?;
+            }
+            if !tell(top.min(1.0)) {
+                break;
+            }
+        }
+        c.Stop()
     }
 }
 
@@ -285,17 +341,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             match &next {
                 Cmd::Device(id) => {
-                    if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
-                        let id = HSTRING::from(id);
-                        for role in [eConsole, eMultimedia, eCommunications] {
-                            let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
-                        }
-                    }
+                    let _ = set_default(id);
                 }
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e, eRender).unwrap_or_default(), ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

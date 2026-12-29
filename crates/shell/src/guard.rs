@@ -1,5 +1,5 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
-//! Windows taskbar comes back.
+//! Windows taskbar comes back, and so does what was hidden on the desktop.
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -17,13 +17,26 @@ fn spawn(how: &str, pid: u32) {
         let _ = Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
     }
 }
-pub fn start() {
-    spawn("--guard", std::process::id());
+/// `trial`: the taskbar was never touched, so only the desktop is looked after.
+pub fn start(trial: bool) {
+    spawn(if trial { "--guard-desk" } else { "--guard" }, std::process::id());
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
 pub fn detach(pid: u32) {
     spawn("--watch", pid);
+}
+
+pub fn detach_desk(pid: u32) {
+    spawn("--watch-desk", pid);
+}
+/// Wait for the end, then show what is still hidden. After an orderly end that is nothing.
+pub fn watch_desk(pid: u32) {
+    while !ended(pid, Duration::from_secs(3600)) {}
+    std::thread::sleep(Duration::from_secs(1));
+    if !running() {
+        crate::tuck::release_alone();
+    }
 }
 
 /// The guard itself.
@@ -44,6 +57,7 @@ pub fn watch(pid: u32) {
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         taskbar::restore();
+        crate::tuck::release_alone();
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);

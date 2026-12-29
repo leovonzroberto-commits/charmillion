@@ -1,7 +1,8 @@
 //! Taking a picture of the screen: it stands still and darkens, and what is chosen stays bright.
 //! Dragging takes an area, a click the window under the pointer, Enter the whole screen, Esc nothing.
+//! After that it can be drawn and written on.
 use crate::jobs::{Copied, Link, Msg};
-use smooth_core::date;
+use smooth_core::{annotate, date};
 use smooth_core::stash::{Picture, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::util;
@@ -50,6 +51,40 @@ impl Drop for Bits {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Arrow,
+    Text,
+    Light,
+    Blur,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Button {
+    Tool(Tool),
+    Color(usize),
+    Undo,
+    Cancel,
+    Done,
+}
+/// Blue, green, red, as they lie in memory.
+const COLORS: [[u8; 3]; 4] = [[68, 59, 255], [10, 204, 255], [89, 199, 52], [255, 132, 10]];
+struct Mark {
+    tool: Tool,
+    a: (i32, i32),
+    b: (i32, i32),
+    color: usize,
+    text: String,
+}
+/// What is being done to the part that was chosen.
+struct Edit {
+    r: RECT,
+    marks: Vec<Mark>,
+    tool: Tool,
+    color: usize,
+    /// The last mark is still being drawn, or written.
+    drawing: bool,
+    typing: bool,
+}
 struct Job {
     size: (i32, i32),
     /// The screen as it was, the same darker, and where the next picture is put together.
@@ -63,7 +98,12 @@ struct Job {
     from: Option<(i32, i32)>,
     area: bool,
     font: HFONT,
-    done: Option<RECT>,
+    /// For what is written on the picture.
+    pen: HFONT,
+    scale: f32,
+    annotate: bool,
+    edit: Option<Edit>,
+    done: Option<Pixels>,
 }
 thread_local!(static JOB: RefCell<Option<Job>> = const { RefCell::new(None) });
 
@@ -75,6 +115,26 @@ fn between(a: (i32, i32), b: (i32, i32), size: (i32, i32)) -> RECT {
     RECT { left: a.0.min(b.0).max(0), top: a.1.min(b.1).max(0), right: a.0.max(b.0).min(size.0), bottom: a.1.max(b.1).min(size.1) }
 }
 
+impl Edit {
+    /// Whoever writes is done with that.
+    fn written(&mut self) {
+        if std::mem::take(&mut self.typing) && self.marks.last().is_some_and(|m| m.text.trim().is_empty()) {
+            self.marks.pop();
+        }
+    }
+    fn undo(&mut self) {
+        (self.typing, self.drawing) = (false, false);
+        self.marks.pop();
+    }
+    fn key(&mut self, c: u16) {
+        let Some(m) = self.marks.last_mut().filter(|_| self.typing) else { return };
+        match c {
+            8 => drop(m.text.pop()),
+            0..=31 | 127 => {}
+            c => m.text.extend(char::from_u32(c as u32)),
+        }
+    }
+}
 impl Job {
     fn screen(&self) -> RECT {
         self.screens.iter().find(|s| inside(s, self.at)).copied().unwrap_or(RECT { left: 0, top: 0, right: self.size.0, bottom: self.size.1 })
@@ -86,7 +146,194 @@ impl Job {
             _ => self.windows.iter().find(|w| inside(w, self.at)).copied().unwrap_or_else(|| self.screen()),
         }
     }
+    /// It is chosen: draw on it, or be done.
+    fn choose(&mut self, r: RECT) -> bool {
+        self.from = None;
+        if r.right - r.left < 3 || r.bottom - r.top < 3 {
+            return true;
+        }
+        if self.annotate {
+            self.edit = Some(Edit { r, marks: vec![], tool: Tool::Arrow, color: 0, drawing: false, typing: false });
+            return false;
+        }
+        let n = self.size.0 as usize * self.size.1 as usize * 4;
+        self.done = Some(cut(unsafe { std::slice::from_raw_parts(self.clear.data, n) }, self.size.0 as usize, r));
+        true
+    }
+    /// The picture as it will be kept, put together on the page.
+    fn compose(&self, e: &Edit, last: bool) {
+        let (w, h) = self.size;
+        let (dc, r) = (self.page.dc, e.r);
+        let clip = (r.left, r.top, r.right, r.bottom);
+        unsafe {
+            let _ = BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, Some(self.clear.dc), r.left, r.top, SRCCOPY);
+            for (i, m) in e.marks.iter().enumerate() {
+                let _ = GdiFlush();
+                let px = std::slice::from_raw_parts_mut(self.page.data, w as usize * h as usize * 4);
+                let c = COLORS[m.color];
+                match m.tool {
+                    Tool::Arrow => annotate::arrow(px, w as usize, clip, m.a, m.b, c, 5.0 * self.scale),
+                    Tool::Light => annotate::light(px, w as usize, annotate::area(m.a, m.b, clip), c),
+                    Tool::Blur => annotate::blur(px, w as usize, annotate::area(m.a, m.b, clip), 15.0 * self.scale),
+                    Tool::Text => {
+                        let caret = e.typing && !last && i + 1 == e.marks.len();
+                        let t: Vec<u16> = format!("{}{}", m.text, if caret { "|" } else { "" }).encode_utf16().collect();
+                        let kept = SaveDC(dc);
+                        IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
+                        SelectObject(dc, self.pen.into());
+                        SetBkMode(dc, TRANSPARENT);
+                        let edge = (self.scale.round() as i32).max(1);
+                        SetTextColor(dc, COLORREF(0x00140f10));
+                        for (dx, dy) in [(-edge, 0), (edge, 0), (0, -edge), (0, edge), (edge, edge)] {
+                            let _ = TextOutW(dc, m.a.0 + dx, m.a.1 + dy, &t);
+                        }
+                        SetTextColor(dc, COLORREF(u32::from_be_bytes([0, c[0], c[1], c[2]])));
+                        let _ = TextOutW(dc, m.a.0, m.a.1, &t);
+                        let _ = RestoreDC(dc, kept);
+                    }
+                }
+            }
+            let _ = GdiFlush();
+        }
+    }
+    /// The buttons below the picture, or above, or in it where there is no room.
+    fn tools(&self, e: &Edit) -> Vec<(RECT, Button, &'static str)> {
+        let s = |v: f32| (v * self.scale) as i32;
+        let all = [
+            (Button::Tool(Tool::Arrow), "Seta", 66.0),
+            (Button::Tool(Tool::Text), "Texto", 70.0),
+            (Button::Tool(Tool::Light), "Destaque", 92.0),
+            (Button::Tool(Tool::Blur), "Borrão", 78.0),
+            (Button::Color(0), "", 32.0),
+            (Button::Color(1), "", 32.0),
+            (Button::Color(2), "", 32.0),
+            (Button::Color(3), "", 32.0),
+            (Button::Undo, "Desfazer", 92.0),
+            (Button::Cancel, "Cancelar", 92.0),
+            (Button::Done, "Salvar", 82.0),
+        ];
+        let (w, h) = (all.iter().map(|b| s(b.2)).sum::<i32>() + s(12.0), s(46.0));
+        let mid = ((e.r.left + e.r.right) / 2, (e.r.top + e.r.bottom) / 2);
+        let screen = self.screens.iter().find(|q| inside(q, mid)).copied().unwrap_or(RECT { left: 0, top: 0, right: self.size.0, bottom: self.size.1 });
+        let gap = s(12.0);
+        let y = if e.r.bottom + gap + h <= screen.bottom {
+            e.r.bottom + gap
+        } else if e.r.top - gap - h >= screen.top {
+            e.r.top - gap - h
+        } else {
+            screen.bottom - h - s(20.0)
+        };
+        let mut x = (mid.0 - w / 2).min(screen.right - w - gap).max(screen.left + gap) + s(6.0);
+        all.into_iter()
+            .map(|(b, label, bw)| {
+                let q = RECT { left: x, top: y, right: x + s(bw), bottom: y + h };
+                x = q.right;
+                (q, b, label)
+            })
+            .collect()
+    }
+    /// A press while drawing. `true`: that was the end.
+    fn press(&mut self) -> bool {
+        let at = self.at;
+        let Some(e) = &self.edit else { return false };
+        let hit = self.tools(e).into_iter().find(|b| inside(&b.0, at)).map(|b| b.1);
+        let Some(e) = &mut self.edit else { return false };
+        match hit {
+            Some(Button::Done) => return self.finish(),
+            Some(Button::Cancel) => return true,
+            Some(Button::Undo) => e.undo(),
+            Some(Button::Color(c)) => {
+                e.color = c;
+                if e.typing {
+                    e.marks.last_mut().into_iter().for_each(|m| m.color = c);
+                }
+            }
+            Some(Button::Tool(t)) => {
+                e.written();
+                e.tool = t;
+            }
+            None if inside(&e.r, at) => {
+                e.written();
+                e.marks.push(Mark { tool: e.tool, a: at, b: at, color: e.color, text: String::new() });
+                (e.typing, e.drawing) = (e.tool == Tool::Text, e.tool != Tool::Text);
+            }
+            None => {}
+        }
+        false
+    }
+    fn finish(&mut self) -> bool {
+        if let Some(mut e) = self.edit.take() {
+            e.written();
+            self.compose(&e, true);
+            let n = self.size.0 as usize * self.size.1 as usize * 4;
+            self.done = Some(cut(unsafe { std::slice::from_raw_parts(self.page.data, n) }, self.size.0 as usize, e.r));
+        }
+        true
+    }
+    fn paint_edit(&self, e: &Edit, to: HDC) {
+        let (w, h) = self.size;
+        let dc = self.page.dc;
+        unsafe {
+            let _ = BitBlt(dc, 0, 0, w, h, Some(self.dark.dc), 0, 0, SRCCOPY);
+            self.compose(e, false);
+            let gold = CreateSolidBrush(GOLD);
+            for n in 1..3 {
+                FrameRect(dc, &RECT { left: e.r.left - n, top: e.r.top - n, right: e.r.right + n, bottom: e.r.bottom + n }, gold);
+            }
+            let old = SelectObject(dc, self.font.into());
+            SetBkMode(dc, TRANSPARENT);
+            let tools = self.tools(e);
+            let (first, last) = (tools[0].0, tools[tools.len() - 1].0);
+            let s = |v: f32| (v * self.scale) as i32;
+            let pill = |r: RECT, c: COLORREF| {
+                let b = CreateSolidBrush(c);
+                let (was, pen) = (SelectObject(dc, b.into()), SelectObject(dc, GetStockObject(NULL_PEN)));
+                let _ = RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, r.bottom - r.top, r.bottom - r.top);
+                SelectObject(dc, was);
+                SelectObject(dc, pen);
+                let _ = DeleteObject(b.into());
+            };
+            pill(RECT { left: first.left - s(6.0), top: first.top, right: last.right + s(6.0), bottom: first.bottom }, COLORREF(0x001a1614));
+            for (r, b, label) in tools {
+                let q = RECT { left: r.left + s(2.0), top: r.top + s(6.0), right: r.right - s(2.0), bottom: r.bottom - s(6.0) };
+                let mut ink = COLORREF(0x00f4f2f0);
+                match b {
+                    Button::Color(c) => {
+                        let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                        let dot = |d: i32| RECT { left: x - d, top: y - d, right: x + d, bottom: y + d };
+                        if c == e.color {
+                            pill(dot(s(13.0)), COLORREF(0x00f4f2f0));
+                            pill(dot(s(11.0)), COLORREF(0x001a1614));
+                        }
+                        let [b, g, r] = COLORS[c];
+                        pill(dot(s(8.0)), COLORREF(u32::from_be_bytes([0, b, g, r])));
+                        continue;
+                    }
+                    Button::Tool(t) if t == e.tool => {
+                        pill(q, GOLD);
+                        ink = COLORREF(0x001a1614);
+                    }
+                    Button::Done => {
+                        pill(q, COLORREF(0x00f4f2f0));
+                        ink = COLORREF(0x001a1614);
+                    }
+                    Button::Undo if e.marks.is_empty() => ink = COLORREF(0x00807a78),
+                    _ => {}
+                }
+                SetTextColor(dc, ink);
+                let mut t: Vec<u16> = label.encode_utf16().collect();
+                let mut r = r;
+                DrawTextW(dc, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            let _ = DeleteObject(gold.into());
+            SelectObject(dc, old);
+            let _ = BitBlt(to, 0, 0, w, h, Some(dc), 0, 0, SRCCOPY);
+        }
+    }
     fn paint(&self, to: HDC) {
+        if let Some(e) = &self.edit {
+            return self.paint_edit(e, to);
+        }
         let (w, h) = self.size;
         let r = self.chosen();
         let dc = self.page.dc;
@@ -135,6 +382,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     let at = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
     let job = |f: &mut dyn FnMut(&mut Job)| JOB.with(|j| if let Ok(mut j) = j.try_borrow_mut() { if let Some(j) = j.as_mut() { f(j) } });
     unsafe {
+        let editing = || JOB.with(|j| j.try_borrow().is_ok_and(|j| j.as_ref().is_some_and(|j| j.edit.is_some())));
         let again = || {
             let _ = InvalidateRect(Some(h), None, false);
         };
@@ -151,39 +399,101 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, IDC_CROSS) {
+                let mut over = IDC_CROSS;
+                job(&mut |j| {
+                    if let Some(e) = &j.edit {
+                        over = match () {
+                            _ if j.tools(e).iter().any(|b| inside(&b.0, j.at)) => IDC_HAND,
+                            _ if !inside(&e.r, j.at) => IDC_ARROW,
+                            _ if e.tool == Tool::Text => IDC_IBEAM,
+                            _ => IDC_CROSS,
+                        };
+                    }
+                });
+                if let Ok(c) = LoadCursorW(None, over) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);
             }
             WM_LBUTTONDOWN => {
                 SetCapture(h);
-                job(&mut |j| (j.at, j.from) = (at, Some(at)));
+                let mut over = false;
+                job(&mut |j| {
+                    j.at = at;
+                    if j.edit.is_some() {
+                        over = j.press();
+                    } else {
+                        j.from = Some(at);
+                    }
+                });
+                if over {
+                    end();
+                } else {
+                    // Another window may have had the keyboard since.
+                    let _ = SetFocus(Some(h));
+                    again();
+                }
             }
             WM_MOUSEMOVE => {
                 job(&mut |j| {
                     j.at = at;
+                    if let Some(e) = &mut j.edit {
+                        if let Some(m) = e.marks.last_mut().filter(|_| e.drawing) {
+                            m.b = at;
+                        }
+                    }
                     j.area |= j.from.is_some_and(|f| (f.0 - at.0).abs().max((f.1 - at.1).abs()) > DRAG);
                 });
                 again();
             }
             WM_LBUTTONUP => {
+                let mut over = false;
                 job(&mut |j| {
-                    if j.from.is_some() {
-                        j.at = at;
-                        j.done = Some(j.chosen());
+                    j.at = at;
+                    if let Some(e) = &mut j.edit {
+                        // A click without a way is no arrow.
+                        let small = e.marks.last().is_some_and(|m| (m.a.0 - m.b.0).abs().max((m.a.1 - m.b.1).abs()) < DRAG);
+                        if std::mem::take(&mut e.drawing) && small {
+                            e.marks.pop();
+                        }
+                    } else if j.from.is_some() {
+                        over = j.choose(j.chosen());
                     }
                 });
-                end();
+                if over {
+                    end();
+                } else {
+                    let _ = ReleaseCapture();
+                    again();
+                }
             }
-            WM_RBUTTONUP => end(),
-            WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 => end(),
-            WM_KEYDOWN if w.0 as u16 == VK_RETURN.0 => {
-                job(&mut |j| j.done = Some(j.screen()));
-                end();
+            WM_RBUTTONUP if !editing() => end(),
+            WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 || w.0 as u16 == VK_RETURN.0 => {
+                let enter = w.0 as u16 == VK_RETURN.0;
+                let mut over = false;
+                job(&mut |j| match &mut j.edit {
+                    // First only the writing ends.
+                    Some(e) if e.typing => e.written(),
+                    Some(_) => over = !enter || j.finish(),
+                    None => over = !enter || j.choose(j.screen()),
+                });
+                if over {
+                    end();
+                } else {
+                    again();
+                }
             }
-            // Something else took the keyboard, so nobody could get out of here any more.
-            WM_KILLFOCUS => end(),
+            WM_KEYDOWN if w.0 as u16 == VK_Z.0 && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+                job(&mut |j| j.edit.iter_mut().for_each(|e| e.undo()));
+                again();
+            }
+            WM_CHAR => {
+                job(&mut |j| j.edit.iter_mut().for_each(|e| e.key(w.0 as u16)));
+                again();
+            }
+            // Something else took the keyboard, so nobody could get out of here any more. What has been drawn is worth
+            // waiting for; a click brings the keyboard back.
+            WM_KILLFOCUS if !editing() => end(),
             _ => return DefWindowProcW(h, m, w, l),
         }
     }
@@ -191,7 +501,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 /// Let the user choose. `windows`: from the front to the back.
-fn choose(windows: Vec<isize>) -> Option<Pixels> {
+fn choose(windows: Vec<isize>, annotate: bool) -> Option<Pixels> {
     unsafe {
         let m = |i| GetSystemMetrics(i);
         let (x, y, w, h) = (m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN), m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN));
@@ -220,8 +530,9 @@ fn choose(windows: Vec<isize>) -> Option<Pixels> {
         let scale = all.first().map_or(1.0, |m| m.scale);
         let screens = all.iter().map(|m| local(RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h })).collect();
         let font = CreateFontW((-14.0 * scale) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+        let pen = CreateFontW((-24.0 * scale) as i32, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
         let (cx, cy) = util::cursor();
-        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, done: None }));
+        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, pen, scale, annotate, edit: None, done: None }));
 
         let hi = GetModuleHandleW(None).ok()?;
         let name = w!("HorizonteSnip");
@@ -240,8 +551,8 @@ fn choose(windows: Vec<isize>) -> Option<Pixels> {
         }
         let job = JOB.take()?;
         let _ = DeleteObject(job.font.into());
-        let r = job.done.filter(|r| r.right - r.left > 2 && r.bottom - r.top > 2)?;
-        Some(cut(std::slice::from_raw_parts(job.clear.data, n), w as usize, r))
+        let _ = DeleteObject(job.pen.into());
+        job.done
     }
 }
 /// Part of a picture. The screen has no transparency, whatever its fourth byte says.
@@ -268,7 +579,8 @@ pub fn busy() -> bool {
     BUSY.load(SeqCst)
 }
 /// `wait`: something of ours is still on its way out of the picture.
-pub fn start(link: &Link, windows: Vec<isize>, wait: bool) {
+/// `annotate`: let the user draw on it before it is kept.
+pub fn start(link: &Link, windows: Vec<isize>, wait: bool, annotate: bool) {
     if BUSY.swap(true, SeqCst) {
         return;
     }
@@ -277,7 +589,7 @@ pub fn start(link: &Link, windows: Vec<isize>, wait: bool) {
         if wait {
             std::thread::sleep(std::time::Duration::from_millis(320));
         }
-        let p = choose(windows);
+        let p = choose(windows, annotate);
         BUSY.store(false, SeqCst);
         let Some(p) = p else { return };
         let dir = folder();

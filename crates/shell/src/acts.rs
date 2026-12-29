@@ -243,6 +243,7 @@ impl App {
             }
             Act::FolderEdit => {
                 self.st.choosing ^= true;
+                self.st.sorting = false;
                 self.dirty |= topic::VIEW;
             }
             Act::FolderUndo(n) => {
@@ -288,6 +289,51 @@ impl App {
                 self.st.drafts.remove(&Field::Layout);
                 self.set_field(None);
                 self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::Mic(id) => {
+                self.st.mic.clone_from(&id);
+                self.dirty |= topic::VIEW;
+                crate::jobs::microphones(&self.link, Some(id));
+                crate::jobs::try_microphone(&self.link);
+            }
+            Act::MicTry => crate::jobs::try_microphone(&self.link),
+            Act::Full(on) => match crate::install::set_full(on) {
+                Ok(()) => self.quit(),
+                Err(e) => self.say(tr("That did not work"), &e.message()),
+            },
+            Act::ShowAll => {
+                let files = self.st.cfg.desk.folders.iter().flat_map(|f| f.items.clone()).filter(|i| crate::views::folder::is_file(i)).collect();
+                self.set(|c| c.desk.tuck = false);
+                let tell = self.link.post(crate::jobs::Msg::Shown);
+                crate::tuck::show_all(files, move |n| tell(n));
+            }
+            Act::SplitOpen(n) => {
+                self.open(What::Folder(n), None, None);
+                self.st.sorting = true;
+                self.st.staying.clear();
+                self.dirty |= topic::VIEW;
+            }
+            Act::Split => {
+                self.st.sorting ^= true;
+                self.st.choosing = false;
+                self.st.staying.clear();
+                self.dirty |= topic::VIEW;
+            }
+            Act::SortKeep(k) => {
+                let v = &mut self.st.staying;
+                match v.iter().position(|x| *x == k) {
+                    Some(i) => drop(v.remove(i)),
+                    None => v.push(k),
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::SortNow(n) => self.split_folder(n),
+            Act::SortUndo => {
+                if let Some(old) = self.st.unsorted.take() {
+                    self.close(false);
+                    self.set(|c| c.desk.folders = old);
+                    self.say("Separação desfeita", "As pastas voltaram ao que eram");
+                }
             }
             Act::Record(s) => {
                 self.st.recording = Some(s).filter(|s| self.st.recording != Some(*s));
@@ -668,16 +714,15 @@ impl App {
     pub fn snip(&mut self, wait: bool) {
         if !self.run.hands_off {
             let windows = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
-            crate::snip::start(&self.link, windows, wait);
+            crate::snip::start(&self.link, windows, wait, self.st.cfg.general.snip_edit);
         }
     }
     /// Listen in the way that works here.
     fn hear(&mut self) {
         let mut words: Vec<String> = ["área de trabalho", "aumentar o volume", "abaixar o volume", "limpar notificações", "próxima", "anterior", "pausar", "temas", "widgets", "limites da IA", "tirar print", "abrir arquivos", "procurar", "procurar arquivo", "buscar arquivo"].map(String::from).to_vec();
-        for name in self.st.cfg.desk.folders.iter().map(|f| f.name.clone()).chain(self.st.apps.iter().map(|a| a.name.clone())).take(150) {
-            words.push(format!("abrir {name}"));
-            words.push(format!("fechar {name}"));
-        }
+        let folders = self.st.cfg.desk.folders.iter().map(|f| f.name.as_str());
+        let open = self.st.tasks.iter().map(|t| self.st.app_name(&t.id)).collect::<Vec<_>>();
+        words.extend(smooth_core::voice::sentences(folders.chain(open.iter().map(|n| n.as_str())).chain(self.st.apps.iter().map(|a| a.name.as_str())), 1200));
         crate::jobs::listen(&self.link, self.st.ear, words);
     }
     /// Windows' own voice typing, into our search. It asks for whatever it still needs by itself.
@@ -689,8 +734,32 @@ impl App {
             smooth_platform::keys::dictate();
         });
     }
+    /// Each kind in the folder goes into one of its own, except those that are to stay.
+    fn split_folder(&mut self, n: usize) {
+        let Some(f) = self.st.cfg.desk.folders.get(n) else { return };
+        let stay = std::mem::take(&mut self.st.staying);
+        let parts: Vec<_> = smooth_core::files::split(&f.items).into_iter().filter(|p| !stay.contains(&p.0)).collect();
+        if parts.is_empty() {
+            return;
+        }
+        let made = parts.len();
+        self.st.field = None;
+        let before = self.st.cfg.desk.folders.clone();
+        self.close(false);
+        self.set(|c| {
+            for (name, items) in parts {
+                c.desk.folders[n].items.retain(|i| !items.contains(i));
+                c.desk.put(name, items);
+            }
+            if c.desk.folders[n].items.is_empty() {
+                c.desk.folders.remove(n);
+            }
+        });
+        self.st.unsorted = Some(before);
+        self.say(&format!("Separado em {made} pastas"), "Para desfazer, clique com o botão direito numa pasta");
+    }
     /// What the microphone brought back.
-    pub fn heard(&mut self, h: smooth_platform::voice::Heard) {
+    pub fn heard(&mut self, h: smooth_platform::voice::Heard, loud: f32) {
         use smooth_core::voice::{understand, Order};
         use smooth_platform::voice::Heard;
         self.st.listening = false;
@@ -698,6 +767,16 @@ impl App {
         let at = self.keyboard();
         let text = match h {
             Heard::Text(t) => t,
+            Heard::Unsure(t) => {
+                self.st.heard.clone_from(&t);
+                return self.say(&format!("Acho que ouvi “{t}”"), "Não tive certeza. Fale de novo, mais perto do microfone");
+            }
+            // Not even the noise of the room: that is no microphone somebody speaks into.
+            Heard::Silence if (0.0..0.004).contains(&loud) => {
+                self.say("O microfone não captou nenhum som", "Escolha outro na lista que abri");
+                return self.open(What::Settings(Page::Voice), None, None);
+            }
+            Heard::Silence if (0.0..0.03).contains(&loud) => return self.say("Quase não ouvi", "Fale mais perto do microfone"),
             // Whatever is not on the list sounds like nothing to it: then Windows writes it down.
             Heard::Silence if self.st.ear == 1 => {
                 self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
@@ -728,6 +807,9 @@ impl App {
             }
         };
         self.st.heard.clone_from(&text);
+        // What was understood, whatever comes of it.
+        self.say(&format!("Entendi: “{text}”"), "");
+        let said = format!("“{text}”");
         let find = |a: &mut App, q: String| {
             a.open(What::Start, None, None);
             a.st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(&q));
@@ -738,7 +820,7 @@ impl App {
             Order::Open(name) => match self.meant(&name) {
                 Some((title, act)) => {
                     self.act(act, at);
-                    self.say("Abrindo", &title);
+                    self.say(&format!("Abrindo {title}"), &said);
                 }
                 None => find(self, name),
             },
@@ -750,9 +832,9 @@ impl App {
                         for h in self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)) {
                             wins::close(h.hwnd);
                         }
-                        self.say("Fechando", &title);
+                        self.say(&format!("Fechando {title}"), &said);
                     }
-                    None => self.say("Não está aberto", &name),
+                    None => self.say(&format!("Não está aberto: {name}"), &said),
                 }
             }
             Order::Find(q) => find(self, q),
@@ -772,7 +854,7 @@ impl App {
             Order::Ai => self.open(What::Widget(smooth_core::config::Island::Ai), None, None),
             Order::ClearNotes => {
                 self.act(Act::NotesClear, at);
-                self.say("Pronto", "Notificações apagadas");
+                self.say("Notificações apagadas", &said);
             }
             Order::Shot => self.act(Act::Snip, at),
             Order::Ask => {

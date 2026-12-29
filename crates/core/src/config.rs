@@ -218,6 +218,8 @@ pub struct General {
     pub speak_key: Combo,
     /// The Print Screen key cuts too, if Windows lets go of it.
     pub print_key: bool,
+    /// Draw and write on a picture of the screen before it is kept.
+    pub snip_edit: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -404,6 +406,7 @@ impl Default for General {
             snip_key: Combo::with(true, true, false, 0x50),
             speak_key: Combo::with(true, true, false, 0x46),
             print_key: true,
+            snip_edit: true,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
@@ -485,13 +488,15 @@ pub struct Desk {
     pub sort: FileSort,
     /// A click on an icon in a folder starts it, without opening the folder first.
     pub direct: bool,
+    /// What appears on the desktop goes into the folder of its kind, if there is one.
+    pub auto: bool,
     pub items: Vec<DeskItem>,
     pub folders: Vec<Folder>,
 }
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
+        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![] }
     }
 }
 impl Desk {
@@ -523,6 +528,14 @@ impl Desk {
         v.insert(at, id.to_string());
     }
     /// Put things into a folder; what is in there already stays where it is.
+    /// Into the folder of that name, which is made if there is none.
+    pub fn put(&mut self, name: &str, items: impl IntoIterator<Item = String>) {
+        let at = self.folders.iter().position(|f| f.name == name).unwrap_or_else(|| {
+            self.folders.push(Folder { name: name.into(), size: FolderSize::Small, ..Default::default() });
+            self.folders.len() - 1
+        });
+        self.add(at, items);
+    }
     pub fn add(&mut self, folder: usize, items: impl IntoIterator<Item = String>) {
         let Some(f) = self.folders.get_mut(folder) else { return };
         for i in items {

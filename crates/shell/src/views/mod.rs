@@ -122,6 +122,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(crate::state::Page::Voice) => VIEW | VOICE,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -173,7 +174,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}{}", st.draft(Field::Search).is_empty(), st.cfg.search.wide), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
-        What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, st.draft(Field::Find))),
+        What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, if st.sorting { format!("sort{}", st.staying.len()) } else { st.draft(Field::Find).to_string() })),
         What::Files => ("files".into(), format!("{}|{}|{}|{:?}{:?}", st.files.dir, st.draft(Field::Find), st.files.list.len(), st.cfg.desk.view, st.cfg.desk.sort)),
         w => (format!("{w:?}"), String::new()),
     };

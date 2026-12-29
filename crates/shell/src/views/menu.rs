@@ -133,6 +133,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 size("Enorme", FolderSize::Huge),
                 None,
                 i(g::ADD, "Nova pasta", Act::NewFolder(None)),
+                if st.unsorted.is_some() {
+                    i(g::BACK, "Desfazer separação", Act::SortUndo)
+                } else if smooth_core::files::split(&f.items).is_empty() {
+                    None
+                } else {
+                    i(g::APPS, "Separar por tipo…", Act::SplitOpen(n))
+                },
                 bad(g::DELETE, "Desfazer pasta", super::folder::undo(n)),
             ]
         }

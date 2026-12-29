@@ -137,15 +137,41 @@ impl App {
             self.set(|c| {
                 (c.desk.on, c.desk.tuck) = (true, true);
                 for ((_, name), v) in by {
-                    let at = c.desk.folders.iter().position(|f| f.name == name).unwrap_or_else(|| {
-                        c.desk.folders.push(smooth_core::config::Folder { name: name.into(), size: smooth_core::config::FolderSize::Small, ..Default::default() });
-                        c.desk.folders.len() - 1
-                    });
-                    c.desk.add(at, v);
+                    c.desk.put(name, v);
                 }
             });
         }
         n
+    }
+    /// What has come to the desktop goes into the folder of its kind. Only if there is one, and not while it may still be in use.
+    pub fn tidy_new(&mut self) {
+        let desk = &self.st.cfg.desk;
+        if !desk.auto || !desk.on || self.run.hands_off {
+            return;
+        }
+        let kept: Vec<String> = desk.folders.iter().flat_map(|f| &f.items).map(|i| i.to_lowercase()).collect();
+        let resting = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 120));
+        let mut new: Vec<(&'static str, String)> = vec![];
+        for p in crate::tuck::desktop() {
+            let name = p.rsplit('\\').next().unwrap_or(&p);
+            if name == "desktop.ini" || name.starts_with("~$") || kept.contains(&p.to_lowercase()) || crate::tuck::hidden(&p) {
+                continue;
+            }
+            let g = smooth_core::files::group(name, std::path::Path::new(&p).is_dir());
+            let open = smooth_core::tuck::is_open(&p, self.st.wins.iter().map(|w| w.title.as_str()));
+            if desk.folders.iter().any(|f| f.name == g) && !open && resting(&p) {
+                new.push((g, p));
+            }
+        }
+        if let Some((g, p)) = new.first().cloned() {
+            let (n, name) = (new.len(), self.st.app_name(&p));
+            self.set(|c| new.into_iter().for_each(|(g, p)| c.desk.put(g, [p])));
+            if n == 1 {
+                self.say(&format!("Guardado em {g}"), &name);
+            } else {
+                self.say("Tela organizada", &format!("{n} itens guardados nas pastas"));
+            }
+        }
     }
     fn look_into(&self) {
         let (dir, tell) = (self.st.files.dir.clone(), self.link_files());

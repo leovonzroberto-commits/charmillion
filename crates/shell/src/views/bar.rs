@@ -1031,6 +1031,10 @@ fn pill(f: &mut Flow, st: &State) {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+                _ if st.listening => {
+                    ui.p.ring(r.cx(), r.cy(), 15.0, 3.0, st.loud, c.accent, c.track);
+                    ui.p.icon(g::MIC, r, 14.0, c.text);
+                }
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),

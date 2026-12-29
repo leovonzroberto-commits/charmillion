@@ -42,6 +42,20 @@ pub fn rank(group: &str) -> usize {
         g => KINDS.iter().position(|k| k.0 == g).map_or(KINDS.len() + 1, |n| n + 1),
     }
 }
+/// What a folder holds, by kind: only kinds there is more than one of. The rest had better stay where it is.
+pub fn split(items: &[String]) -> Vec<(&'static str, Vec<String>)> {
+    let mut by: std::collections::BTreeMap<(usize, &'static str), Vec<String>> = Default::default();
+    for i in items {
+        let path = i.contains(":\\") || i.starts_with("\\\\");
+        let name = i.rsplit('\\').next().unwrap_or(i);
+        // Without an ending it is a folder, or nobody knows.
+        let g = if path { group(name, !name.contains('.')) } else { "Aplicativos" };
+        if g != OTHER {
+            by.entry((rank(g), g)).or_default().push(i.clone());
+        }
+    }
+    by.into_iter().filter(|(_, v)| v.len() > 1).map(|(k, v)| (k.1, v)).collect()
+}
 /// How long ago, in words, and the place of that among the others. Both in local seconds.
 pub fn when(now: i64, at: i64) -> (usize, &'static str) {
     match Date::of(now).days() - at.div_euclid(DAY) {
@@ -78,6 +92,13 @@ pub fn words<'a>(names: impl Iterator<Item = &'a str>, max: usize) -> Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_mixed_folder_comes_apart() {
+        let v: Vec<String> = ["C:\\a\\1.xlsx", "C:\\a\\2.csv", "C:\\a\\x.pdf", "C:\\a\\App.lnk", "Chrome", "C:\\a\\estranho.zzz"].map(String::from).to_vec();
+        let s = split(&v);
+        assert_eq!(s.iter().map(|x| (x.0, x.1.len())).collect::<Vec<_>>(), [("Planilhas", 2), ("Aplicativos", 2)]);
+        assert!(split(&v[2..3]).is_empty());
+    }
     #[test]
     fn files_have_a_kind() {
         assert_eq!(group("PLANILHA PV.XLSX", false), "Planilhas");

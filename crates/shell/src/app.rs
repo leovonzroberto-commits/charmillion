@@ -267,6 +267,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        (st.installed, st.full) = (crate::install::installed(), !run.trial);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -568,6 +569,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.tidy_new();
                 // Some programs save by writing a new file, which is in sight again.
                 self.tuck();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -1259,7 +1261,26 @@ impl App {
                 }
             }
             Msg::Listed(dir, v, disks) => self.listed(dir, v, disks),
-            Msg::Heard(h) => self.heard(h),
+            Msg::Heard(h, loud) => self.heard(h, loud),
+            Msg::Loud(v) => {
+                self.st.loud = v;
+                self.dirty |= topic::VOICE;
+                if self.st.listening {
+                    // The message stays for as long as somebody may speak.
+                    if let Some(t) = &mut self.st.toast {
+                        t.until = Instant::now() + Duration::from_secs(3);
+                    }
+                    self.dirty |= topic::NOTES;
+                }
+            }
+            Msg::Microphones(v, now) => {
+                (self.st.mics, self.st.mic) = (v, now);
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Shown(n) => self.say(
+                "Tudo de volta na tela",
+                &if n == 0 { "Nada estava escondido".to_string() } else { format!("{n} itens. As pastas continuam aqui também") },
+            ),
             Msg::FolderFile(n, path) => self.set(|c| c.desk.add(n, [path])),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -1857,6 +1878,7 @@ impl App {
             }
             What::Folder(n) => {
                 self.st.choosing = false;
+                self.st.sorting = false;
                 self.st.drafts.remove(&Field::Find);
                 let name = self.st.cfg.desk.folders.get(*n).map_or("", |f| f.name.as_str());
                 self.st.drafts.insert(Field::Folder, TextBox::new(name));
@@ -1866,6 +1888,7 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                jobs::microphones(&self.link, None);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -2281,6 +2304,10 @@ impl App {
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if was.desk.folders.iter().map(|f| &f.items).ne(now.desk.folders.iter().map(|f| &f.items)) {
+            // What has changed since is not to be lost by going back.
+            self.st.unsorted = None;
         }
         if was.desk.folders != now.desk.folders || was.desk.on != now.desk.on || was.desk.tuck != now.desk.tuck {
             if now.desk.tuck && !was.desk.tuck && crate::tuck::sees_hidden() {

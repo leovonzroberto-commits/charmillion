@@ -182,6 +182,26 @@ pub fn release() {
         fit(BTreeSet::new());
     }
 }
+/// The same from a process that has nothing else to do and has not set anything up.
+pub fn release_alone() {
+    let _ = std::thread::spawn(|| {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        release();
+    })
+    .join();
+}
+/// Everything back, and also what is in a folder and hidden though the list does not know of it any more. Tells how many.
+pub fn show_all(files: Vec<String>, told: impl FnOnce(usize) + Send + 'static) {
+    LATEST.fetch_add(1, SeqCst);
+    util::thread("show all", move || {
+        let _one = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let n = ours().keys().filter(|p| is_hidden(p)).count();
+        fit(BTreeSet::new());
+        let here: Vec<String> = desktop().into_iter().map(|p| p.to_lowercase()).collect();
+        let lost = files.iter().filter(|p| here.contains(&p.to_lowercase()) && is_hidden(p) && mark(p, false) == Some(true)).count();
+        told(n + lost);
+    });
+}
 /// Something is about to come back into sight here, in pixels of the desktop, and not where it was.
 pub fn place(path: &str, at: (i32, i32)) {
     let _one = TURN.lock().unwrap_or_else(|e| e.into_inner());

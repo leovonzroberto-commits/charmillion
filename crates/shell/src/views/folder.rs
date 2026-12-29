@@ -12,6 +12,8 @@ const PAD: f32 = 12.0;
 const NAME: f32 = 28.0;
 const COLS: usize = 5;
 const ROW: f32 = 98.0;
+/// One kind, where a folder is about to be split up.
+const PART: f32 = 62.0;
 
 fn get(st: &State, n: usize) -> Option<&Folder> {
     st.cfg.desk.folders.get(n)
@@ -166,8 +168,23 @@ pub fn draw(ui: &mut Ui, n: usize) {
     let kind = if st.choosing { Kind::Primary } else { Kind::Normal };
     ui.button(foot.cut_left(150.0), Some(if st.choosing { g::CHECK } else { g::APPS }), if st.choosing { "Pronto" } else { "Escolher apps" }, kind, Act::FolderEdit);
     foot.cut_left(8.0);
-    ui.button(foot.cut_left(180.0), Some(g::FILE), "Adicionar arquivo", Kind::Normal, Act::FolderFile(n));
-    ui.right(&if f.items.is_empty() { count(0) } else { format!("{} · arraste para fora para tirar", count(f.items.len())) }, foot, 12.0, 400, c.faint);
+    ui.button(foot.cut_left(172.0), Some(g::FILE), "Adicionar arquivo", Kind::Normal, Act::FolderFile(n));
+    let parts = smooth_core::files::split(&f.items);
+    if !parts.is_empty() {
+        foot.cut_left(8.0);
+        ui.button(foot.cut_left(160.0), Some(if st.sorting { g::BACK } else { g::APPS }), if st.sorting { "Voltar" } else { "Separar por tipo" }, Kind::Normal, Act::Split);
+    }
+    if st.sorting && !parts.is_empty() {
+        let go = parts.iter().filter(|p| !st.staying.contains(&p.0)).count();
+        let r = a.cut_bottom(44.0);
+        ui.text("Os arquivos não saem do lugar no PC.", rect(r.x, r.y, r.w - 210.0, r.h), 12.5, 400, c.dim);
+        if go > 0 {
+            ui.button(rect(r.right() - 200.0, r.y + 3.0, 200.0, 38.0), Some(g::CHECK), &if go == 1 { "Separar em 1 pasta".to_string() } else { format!("Separar em {go} pastas") }, Kind::Primary, Act::SortNow(n));
+        }
+        ui.out.body = Some((a, parts.len() as f32 * PART));
+        return;
+    }
+    ui.right(&if f.items.is_empty() || foot.w < 210.0 { count(f.items.len()) } else { format!("{} · arraste para fora para tirar", count(f.items.len())) }, foot, 12.0, 400, c.faint);
     let len = if st.choosing { offered(st).len() } else { found(st, n).len() };
     if len == 0 && !st.draft(Field::Find).trim().is_empty() {
         return ui.empty(a, g::SEARCH, "Nada com esse nome", "Tente outra parte do nome");
@@ -181,6 +198,27 @@ pub fn body(ui: &mut Ui, n: usize) {
     let (st, c) = (ui.st, ui.c);
     let Some(f) = get(st, n) else { return };
     let mut a = ui.p.area();
+    let parts = if st.sorting { smooth_core::files::split(&f.items) } else { vec![] };
+    if !parts.is_empty() {
+        for (kind, items) in parts {
+            let on = !st.staying.contains(&kind);
+            let r = a.cut_top(PART).inset(4.0, 3.0);
+            ui.p.fill(r, 16.0, c.card);
+            ui.spot(r, kind, 16.0, Act::SortKeep(kind)).role = Role::Toggle(on);
+            let b = rect(r.x + 16.0, r.cy() - 11.0, 22.0, 22.0);
+            if on {
+                ui.p.fill(b, 11.0, c.accent);
+                ui.p.icon(g::CHECK, b, 12.0, c.on_accent);
+            } else {
+                ui.p.stroke(b, 11.0, 1.5, c.faint);
+            }
+            let x = b.right() + 14.0;
+            ui.text(&format!("{kind}  ·  {}", count(items.len())), rect(x, r.cy() - 19.0, r.right() - x - 14.0, 19.0), 13.5, 600, if on { c.text } else { c.dim });
+            let names: Vec<String> = items.iter().take(6).map(|i| st.app_name(i)).collect();
+            ui.text(&names.join(", "), rect(x, r.cy() + 1.0, r.right() - x - 14.0, 17.0), 12.0, 400, c.dim);
+        }
+        return;
+    }
     let ids = if st.choosing { offered(st) } else { found(st, n) };
     let searching = !st.choosing && !st.draft(Field::Find).trim().is_empty();
     for (line, row) in ids.chunks(COLS).enumerate() {
