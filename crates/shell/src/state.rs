@@ -110,6 +110,7 @@ pub enum Page {
     Texts,
     Look,
     Bar,
+    Control,
     Home,
     Search,
     Alerts,
@@ -121,7 +122,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 18] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 19] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Bar, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -315,6 +316,10 @@ pub enum Act {
     OwnFocus(i64),
     /// Today's square of a habit.
     OwnMark(u32),
+    /// The night light, all radios at once, and the battery saver.
+    Night,
+    Airplane(bool),
+    Saver(bool),
     /// Copy the words in a part of the screen; film one, or stop filming.
     Words,
     Film,
@@ -682,6 +687,8 @@ pub struct State {
     pub carry: Option<(What, f32, f32)>,
     pub peek: Option<Peek>,
     pub filming: bool,
+    /// Whether the night light is on, where that can be told.
+    pub night: Option<bool>,
     /// Which short text is being changed.
     pub short: Option<usize>,
     pub moments: smooth_core::moment::Moments,
@@ -799,6 +806,7 @@ impl State {
             carry: None,
             peek: None,
             filming: false,
+            night: None,
             short: None,
             moments: Default::default(),
             swept: Default::default(),

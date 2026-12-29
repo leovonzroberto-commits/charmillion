@@ -115,6 +115,9 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
 }
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, v: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(v.as_ptr() as _), v.len() as u32).ok() }
+}
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
         let _ = RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name));

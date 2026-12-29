@@ -273,10 +273,26 @@ pub struct General {
     pub updates: bool,
 }
 
+/// How the quick settings are laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    #[default]
+    Classico,
+    Mosaico,
+    Colunas,
+    Medidores,
+    Orbita,
+    Energia,
+    Linhas,
+    Compacto,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub control: Control,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -488,6 +504,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            control: Control::default(),
             glass: Glass::Live,
             tint: 0.62,
             accent: "#e8cda6".into(),

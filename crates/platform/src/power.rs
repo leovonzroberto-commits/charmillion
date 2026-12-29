@@ -106,11 +106,49 @@ fn set_plan(id: u128) {
     let _ = unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))) };
 }
 
+const SAVER: GUID = GUID::from_u128(0xde830923_a562_41af_a086_e3a2c6bad2da);
+const SAVER_FROM: GUID = GUID::from_u128(0xe69653ca_cf7f_4f05_aa73_cb833fa90ad4);
+/// Windows has no switch for programs, but it saves whenever the charge is below a mark. That mark goes to
+/// the top, and back to where it was.
+fn set_saver(on: bool) {
+    static WAS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(20);
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        if PowerGetActiveScheme(None, &mut p).is_err() || p.is_null() {
+            return;
+        }
+        let g = *p;
+        let _ = LocalFree(Some(HLOCAL(p as _)));
+        let mut now = 20;
+        if PowerReadDCValueIndex(None, Some(&g), Some(&SAVER), Some(&SAVER_FROM), &mut now) == 0 && now < 100 {
+            WAS.store(now, Ordering::Relaxed);
+        }
+        let _ = PowerWriteDCValueIndex(None, &g, Some(&SAVER), Some(&SAVER_FROM), if on { 100 } else { WAS.load(Ordering::Relaxed) });
+        let _ = PowerSetActiveScheme(None, Some(&g));
+    }
+}
+
+const NIGHT: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+fn night_bytes() -> Option<Vec<u8>> {
+    crate::util::reg_bytes(windows::Win32::System::Registry::HKEY_CURRENT_USER, NIGHT, "Data")
+}
+/// Whether the night light is on. `None`: this Windows keeps it in some other way.
+pub fn night() -> Option<bool> {
+    smooth_core::night::on(&night_bytes()?)
+}
+/// Switch it over, and say how it is now.
+pub fn night_switch() -> Option<bool> {
+    let v = smooth_core::night::switched(&night_bytes()?)?;
+    crate::util::reg_set_bytes(windows::Win32::System::Registry::HKEY_CURRENT_USER, NIGHT, "Data", &v).ok()?;
+    night()
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Pick {
     Refresh,
     Mode(Mode),
     Plan(u128),
+    Saver(bool),
 }
 /// Sets and tells the mode and the plans away from the interface: Windows takes a third of a second to say which mode is on.
 pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
@@ -123,6 +161,7 @@ pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
                     Pick::Refresh => {}
                     Pick::Mode(m) => set_mode(m),
                     Pick::Plan(id) => set_plan(id),
+                    Pick::Saver(on) => set_saver(on),
                 }
             }
             let now = (mode(), plans());

@@ -2,6 +2,7 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Control;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -9,7 +10,6 @@ use std::rc::Rc;
 
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
-const TRAY_COLS: usize = 8;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -35,7 +35,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
-fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
+pub(super) fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
 }
 
@@ -51,11 +51,14 @@ fn brightness_never_controls_a_different_screen() {
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
+    if q == Quick::Main && st.cfg.look.control != Control::Classico {
+        let (w, h) = super::control::size(st, ctx);
+        return (w.min(ctx.w - 24.0), h.min(ctx.h - 24.0));
+    }
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + foot_height(st, W - PAD * 2.0)
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -66,6 +69,9 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {
+    if q == Quick::Main && ui.st.cfg.look.control != Control::Classico {
+        return super::control::draw(ui);
+    }
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
@@ -212,6 +218,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     } else {
         shortcuts(ui, tiles);
     }
+    foot(ui, &mut a);
+}
+
+/// The icons of programs in the background and the last line: battery, settings, lock, power.
+pub(super) fn foot(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
     let icons = tray(st);
     if !icons.is_empty() {
         let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
@@ -219,8 +231,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
         let width = ui.p.measure(label, 13.0, 600) + 40.0;
         ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
         ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
-        for row in icons.chunks(TRAY_COLS) {
-            for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
+        for row in icons.chunks(cols(a.w)) {
+            for (i, r) in row.iter().zip(a.cut_top(42.0).columns(cols(a.w), 0.0)) {
                 tray_icon(ui, *i, r.center(38.0, 38.0));
             }
         }
@@ -229,6 +241,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let mut foot = a.cut_top(36.0);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    ui.icon_button(foot.cut_right(36.0), g::BRUSH, "Trocar modelo da central", Act::Open(What::Settings(Page::Control))).tip = Some("Trocar modelo da central".into());
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
@@ -240,6 +253,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
         foot.cut_left(6.0);
         ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), foot, 12.5, 400, c.dim);
     }
+}
+
+fn cols(w: f32) -> usize {
+    ((w / 44.0) as usize).max(4)
+}
+pub(super) fn foot_height(st: &State, w: f32) -> f32 {
+    let n = tray(st).len().div_ceil(cols(w)) as f32;
+    if n > 0.0 { 28.0 + n * 42.0 + 8.0 + 36.0 } else { 36.0 }
 }
 
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
@@ -254,7 +275,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         }),
         (g::PICTURE, tr("Screenshot"), None, Act::Snip),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
+        (g::NIGHT, tr("Night light"), st.night, if st.night.is_some() { Act::Night } else { Act::Url("ms-settings:nightlight".into()) }),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
     ];

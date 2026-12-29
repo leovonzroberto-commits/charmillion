@@ -27,6 +27,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Texts => (g::EDIT, "Textos prontos"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Control => (g::SPEED, "Central de controle"),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -368,6 +369,36 @@ impl List<'_, '_, '_> {
                 let pic = rect(r.x, r.y, w, tall);
                 self.ui.p.fill_gradient(pic, 12.0, &[(0.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.72)), (1.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.45))], false);
                 bar_of(self.ui, pic, *m, smooth_core::color::Color::BLACK.alpha(0.62), c.accent);
+                if on {
+                    self.ui.p.stroke(pic, 12.0, 2.5, c.accent);
+                }
+                self.ui.text(name, rect(r.x + 4.0, pic.bottom() + 6.0, w - 8.0, 19.0), 13.0, 600, if on { c.accent } else { c.text });
+                self.ui.text(sub, rect(r.x + 4.0, pic.bottom() + 24.0, w - 6.0, 17.0), 11.5, 400, c.dim);
+            }
+        }
+    }
+    /// The models of the quick settings.
+    fn controls(&mut self) {
+        const COLS: usize = 4;
+        const GAP: f32 = 12.0;
+        let w = (self.a.w - GAP * (COLS - 1) as f32) / COLS as f32;
+        let tall = (w * 0.72).round();
+        for chunk in super::control::ALL.chunks(COLS) {
+            let line = self.a.cut_top(tall + 54.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (k, (m, name, sub)) in chunk.iter().enumerate() {
+                let on = self.ui.st.cfg.look.control == *m;
+                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, tall + 46.0);
+                let to = *m;
+                let s = self.ui.spot(r, name, 14.0, Act::Set(Rc::new(move |c: &mut Config| c.look.control = to)));
+                s.role = Role::Radio(on);
+                s.detail = sub.to_string();
+                let pic = rect(r.x, r.y, w, tall);
+                self.ui.p.fill_gradient(pic, 12.0, &[(0.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.72)), (1.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.45))], false);
+                super::control::sketch(self.ui, pic, *m);
                 if on {
                     self.ui.p.stroke(pic, 12.0, 2.5, c.accent);
                 }
@@ -730,6 +761,13 @@ fn rows(l: &mut List, p: Page) {
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
+        }
+        Page::Control => {
+            l.note("A central abre no clique em rede, som e bateria, ou com Win+A. Um clique aqui troca o modelo.");
+            l.a.cut_top(6.0);
+            l.controls();
+            l.section("Experimente");
+            l.button("Ver como ficou", "Abre a central no modelo escolhido", "Abrir", Act::Open(What::Quick(Quick::Main)));
         }
         Page::Bar => {
             l.section("Modelo");

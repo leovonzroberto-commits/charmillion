@@ -700,6 +700,28 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
+            Act::Night => {
+                self.st.night = power::night_switch();
+                self.dirty |= topic::POWER;
+                if self.st.night.is_none() {
+                    self.act(Act::Url("ms-settings:nightlight".into()), at);
+                }
+            }
+            Act::Airplane(on) => {
+                if self.st.net.wifi.is_some() {
+                    self.act(Act::Wifi(!on), at);
+                }
+                if self.st.net.bluetooth.is_some() {
+                    self.act(Act::Bluetooth(!on), at);
+                }
+            }
+            Act::Saver(on) => {
+                if let Some(b) = &mut self.st.battery {
+                    b.saver = on;
+                }
+                let _ = self.to.power.send(power::Pick::Saver(on));
+                self.dirty |= topic::POWER;
+            }
             Act::Mode(m) => {
                 self.st.mode = Some(m);
                 let _ = self.to.power.send(power::Pick::Mode(m));
