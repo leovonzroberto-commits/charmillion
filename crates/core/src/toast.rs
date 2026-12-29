@@ -61,6 +61,14 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// A call, an alarm or a reminder: it stays until somebody presses one of its buttons.
+pub fn urgent(xml: &str) -> bool {
+    let Some(i) = xml.find("<toast") else { return false };
+    let rest = &xml[i + 6..];
+    let Some(end) = end_of_tag(rest) else { return false };
+    attr(&rest[..end], "scenario").is_some_and(|s| ["incomingCall", "alarm", "reminder"].iter().any(|k| s.eq_ignore_ascii_case(k)))
+}
+
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
 /// for the program that sent it.
 pub fn link(xml: &str) -> Option<String> {
@@ -146,6 +154,11 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calls_and_alarms_are_urgent() {
+        assert!(urgent("<toast launch=\"a>b\" scenario='incomingCall'><visual/></toast>") && urgent("<toast scenario=\"alarm\"/>"));
+        assert!(!urgent("<toast><visual/></toast>") && !urgent("<toast duration=\"long\"><x scenario=\"alarm\"/></toast>") && !urgent(""));
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

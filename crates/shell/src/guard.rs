@@ -35,6 +35,7 @@ pub fn watch_desk(pid: u32) {
     while !ended(pid, Duration::from_secs(3600)) {}
     std::thread::sleep(Duration::from_secs(1));
     if !running() {
+        smooth_platform::banners::release();
         crate::tuck::release_alone();
     }
 }
@@ -56,6 +57,7 @@ pub fn watch(pid: u32) {
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
+        smooth_platform::banners::release();
         taskbar::restore();
         crate::tuck::release_alone();
     }

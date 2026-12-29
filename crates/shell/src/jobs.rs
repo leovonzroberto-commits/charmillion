@@ -75,6 +75,8 @@ pub enum Msg {
     Peek(String, Vec<String>),
     Peeked(String, u32, crate::peek::Found),
     Arrive(smooth_platform::arrive::Arrive),
+    /// Windows shows a notification.
+    Banner(()),
     Moment(Option<String>, smooth_core::moment::Moment),
     Swept(crate::state::Swept, Option<(String, String)>),
     /// The pointer rests in a corner of a screen.

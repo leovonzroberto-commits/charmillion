@@ -400,6 +400,7 @@ impl App {
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         smooth_platform::parting::watch(a.link.post(Msg::Parted));
+        smooth_platform::banners::watch(a.link.post(Msg::Banner));
         smooth_platform::arrive::watch(a.link.post(Msg::Arrive));
         smooth_platform::corners::watch(a.link.post(Msg::Corner));
         a.wake_moments();
@@ -1396,6 +1397,7 @@ impl App {
             Msg::OwnPhoto(id, path) => self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.text.clone_from(&path))),
             Msg::Parted(p) => self.parted(p),
             Msg::Arrive(a) => self.arrive(a),
+            Msg::Banner(()) => self.to.notes(notify::Cmd::Look),
             Msg::Peek(p, all) => self.peek(p, all),
             Msg::Peeked(p, n, f) => self.peeked(p, n, f),
             Msg::Moment(n, m) => self.moment_noted(n, m),
@@ -2137,6 +2139,9 @@ impl App {
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
+                if fresh.iter().any(|n| n.urgent) {
+                    smooth_platform::banners::let_through(Duration::from_secs(60));
+                }
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -2279,6 +2284,8 @@ impl App {
         use std::sync::atomic::Ordering::Relaxed;
         let g = &self.st.cfg.general;
         let on = !self.run.hands_off && !self.game;
+        let l = &self.st.cfg.alerts;
+        smooth_platform::banners::ON.store(on && l.only_ours && l.in_pill && self.to.notes.is_some() && !self.st.notes_denied, Relaxed);
         keys::PEEK.store(on && g.peek && wins::has_files(wins::foreground()), Relaxed);
         let bits = g.corners.iter().enumerate().filter(|c| *c.1 != smooth_core::config::Corner::Nada).fold(0, |b, c| b | 1 << c.0);
         smooth_platform::corners::ON.store(if on { bits } else { 0 }, Relaxed);
@@ -2418,7 +2425,7 @@ impl App {
     }
     /// The same, and a click on it leads somewhere.
     pub fn say_to(&mut self, title: &str, body: &str, to: To) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, urgent: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2504,7 +2511,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, urgent: false });
                 }
             }
         }
@@ -2805,6 +2812,7 @@ impl App {
         }
         audio::stop_listening();
         keys::stop();
+        smooth_platform::banners::release();
         tray::stop();
         self.screens.clear();
         if !self.run.trial {

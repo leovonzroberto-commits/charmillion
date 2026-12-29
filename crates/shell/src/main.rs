@@ -86,6 +86,7 @@ fn main() {
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => {
+            smooth_platform::banners::release();
             tuck::release_alone();
             taskbar::restore()
         }
@@ -136,12 +137,14 @@ fn run(trial: bool) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             tuck::release();
+            smooth_platform::banners::release();
             taskbar::give_back(PATIENCE);
             install::failed(&e);
             std::process::exit(1);
         }
         Err(_) => {
             tuck::release();
+            smooth_platform::banners::release();
             taskbar::give_back(PATIENCE);
             std::process::exit(guard::PANIC as i32);
         }

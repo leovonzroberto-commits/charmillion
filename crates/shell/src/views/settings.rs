@@ -758,7 +758,8 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            l.toggle("Esconder os avisos do Windows", "Só os do Horizonte aparecem. Ligações e alarmes continuam, por causa dos botões", cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+            l.button("Avisos no Windows", "Escolher quais programas podem avisar", tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
             l.section("Seus atalhos");
