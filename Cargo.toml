@@ -51,6 +51,10 @@ features = [
   "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging",
 ]
 
+# Dust is made anew for every picture of the screen.
+[profile.release.package.smooth-core]
+opt-level = 3
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

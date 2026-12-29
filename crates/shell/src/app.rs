@@ -244,6 +244,8 @@ pub struct App {
     landed: Vec<(isize, Instant)>,
     /// To be brought to the front in a moment, and which one was last.
     bringing: Vec<isize>,
+    /// To be minimised in a moment, with what they look like.
+    sending: Vec<smooth_platform::parting::Parting>,
     brought: isize,
     /// What minimised windows looked like, half as large.
     faces: HashMap<isize, (Rect, Vec<u8>)>,
@@ -251,6 +253,7 @@ pub struct App {
     flew: bool,
     /// The window whose picture fell to dust last.
     pub parted: Option<(isize, Instant)>,
+    poured: (isize, Instant),
     /// Where on the desktop something was started from.
     pub origin: Option<(Rect, Instant)>,
     /// To be done when the menu it was chosen from is out of the way.
@@ -369,10 +372,12 @@ impl App {
             swept_at: (0, 0),
             landed: vec![],
             bringing: vec![],
+            sending: vec![],
             brought: 0,
             faces: HashMap::new(),
             flew: false,
             parted: None,
+            poured: (0, Instant::now()),
             origin: None,
             doomed: vec![],
             sway: (0.0, 0.0),
@@ -401,6 +406,7 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         smooth_platform::parting::watch(a.link.post(Msg::Parted));
         smooth_platform::banners::watch(a.link.post(Msg::Banner));
+        crate::puff::HOST.store(a.host, Relaxed);
         smooth_platform::arrive::watch(a.link.post(Msg::Arrive));
         smooth_platform::corners::watch(a.link.post(Msg::Corner));
         a.wake_moments();
@@ -737,8 +743,12 @@ impl App {
             }
             Tick::Resume => self.offer_moment(),
             Tick::Bring => {
-                if !self.bringing.is_empty() {
+                if !self.bringing.is_empty() || !self.sending.is_empty() {
                     self.flew |= wins::flying(false);
+                }
+                for p in std::mem::take(&mut self.sending) {
+                    wins::minimize(p.window.unwrap_or(0));
+                    self.parted(p);
                 }
                 for h in std::mem::take(&mut self.bringing) {
                     self.brought = h;
@@ -2261,7 +2271,22 @@ impl App {
         if self.game || s.side == Side::Gone || crate::snip::busy() {
             return;
         }
+        if let (Some(h), true) = (p.window, p.hold) {
+            // Without the animation of Windows, and with nothing to be seen of what happens behind it.
+            if self.motion.rich() {
+                self.flew |= wins::flying(false);
+                s.keep(h, p.r, &p.px);
+                self.later(Tick::Calm, 700);
+            }
+            return;
+        }
         if let Some(h) = p.window {
+            // Told twice: by us and by the one who watches.
+            if p.away && self.poured.0 == h && self.poured.1.elapsed() < Duration::from_millis(500) {
+                return;
+            }
+            self.poured = (h, Instant::now());
+            s.release(h);
             self.parted = Some((h, Instant::now()));
         }
         if p.away {
@@ -2306,6 +2331,19 @@ impl App {
             Corner::Continuar => What::Settings(crate::state::Page::Moments),
         };
         if self.panel() == Some(&what) { self.close(true) } else { self.open(what, Some(monitor), None) }
+    }
+    /// Away with a window, as dust. What it looks like is in front of it before it goes.
+    pub fn send_away(&mut self, h: isize) {
+        let dusty = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
+        if dusty && self.st.active == h && self.sending.is_empty() {
+            let shot = wins::frame(h).and_then(|(r, _)| self.screens.iter().position(|s| s.holds(r)).map(|n| (n, r))).and_then(|(n, r)| Some((n, r, self.screens[n].behind(r)?)));
+            if let Some((n, r, px)) = shot {
+                self.screens[n].keep(h, r, &px);
+                self.sending.push(smooth_platform::parting::Parting { window: Some(h), away: true, hold: false, r, px });
+                return self.later(Tick::Bring, 24);
+            }
+        }
+        wins::minimize(h);
     }
     fn forms(&self) -> bool {
         let l = &self.st.cfg.look;

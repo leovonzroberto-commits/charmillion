@@ -1267,19 +1267,33 @@ impl Overlay {
     pub fn holds(&self, r: Rect) -> bool {
         r.x >= self.m.x as f32 && r.y >= self.m.y as f32 && r.right() <= (self.m.x + self.m.w) as f32 && r.bottom() <= (self.m.y + self.m.h) as f32
     }
+    /// The same picture over a window that will be gone in a moment.
+    pub fn keep(&mut self, h: isize, r: Rect, px: &[u8]) {
+        if !self.holds(r) || px.len() != (r.w * r.h) as usize * 4 || self.side == Side::Gone || crate::snip::busy() {
+            return;
+        }
+        self.release(h);
+        if let Ok(layer) = self.sheet_of(r, px) {
+            self.covers.push(Cover { h, r, layer, until: Instant::now() + Duration::from_millis(550), formed: true });
+        }
+    }
+    /// Its dust is there, or it stays after all.
+    pub fn release(&mut self, h: isize) {
+        self.covers.iter_mut().filter(|c| c.h == h).for_each(|c| c.until = Instant::now());
+    }
+    fn sheet_of(&self, r: Rect, px: &[u8]) -> Result<Layer> {
+        let l = self.gfx.layer()?;
+        l.visual.SetOffset(windows_numerics::Vector3 { X: r.x - self.m.x as f32, Y: r.y - self.m.y as f32, Z: 0.0 })?;
+        l.paint(r.w, r.h, 1.0, |p| p.raw(r.w as u32, r.h as u32, px))?;
+        self.under.Children()?.InsertAtTop(&l.visual)?;
+        Ok(l)
+    }
     /// A window is about to be here, in pixels of the desktop. `px`, what was there before, hides it until it has come together.
     pub fn cover(&mut self, motion: Motion, h: isize, r: Rect, px: &[u8]) -> bool {
         if !motion.rich() || !self.holds(r) || r.w < 60.0 || r.h < 60.0 || px.len() != (r.w * r.h) as usize * 4 || self.covers.len() > 1 || self.side == Side::Gone || crate::snip::busy() {
             return false;
         }
-        let make = || -> Result<Layer> {
-            let l = self.gfx.layer()?;
-            l.visual.SetOffset(windows_numerics::Vector3 { X: r.x - self.m.x as f32, Y: r.y - self.m.y as f32, Z: 0.0 })?;
-            l.paint(r.w, r.h, 1.0, |p| p.raw(r.w as u32, r.h as u32, px))?;
-            self.under.Children()?.InsertAtTop(&l.visual)?;
-            Ok(l)
-        };
-        let Ok(layer) = make() else { return false };
+        let Ok(layer) = self.sheet_of(r, px) else { return false };
         // Whatever goes wrong, nobody waits longer than this for a window.
         self.covers.push(Cover { h, r, layer, until: Instant::now() + Duration::from_millis(420), formed: false });
         true
@@ -1300,7 +1314,7 @@ impl Overlay {
         };
         if let Ok(p) = puff {
             self.puffs.push(p);
-            (c.formed, c.until) = (true, Instant::now() + time.mul_f32(crate::puff::WHOLE));
+            (c.formed, c.until) = (true, Instant::now() + time.mul_f32(crate::puff::WHOLE + 0.02));
         }
     }
     pub fn uncover(&mut self, h: isize) {

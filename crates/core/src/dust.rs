@@ -42,12 +42,73 @@ fn wave(x: f32, y: f32, s: f32) -> f32 {
     (x * 1.7 + y * 2.3 + s).sin() * 0.5 + (x * 3.9 - y * 3.1 + s * 2.1).sin() * 0.3 + (y * 5.3 + x * 0.9 + s * 3.7).sin() * 0.2
 }
 
+/// The room dust needs around a picture: to the left, above, to the right and below.
+pub fn pads(w: usize, h: usize, k: f32, to: Option<(f32, f32)>) -> [usize; 4] {
+    let Some(to) = to else { return [(58.0 * k) as usize; 4] };
+    let side = |v: f32| (v + 26.0 * k).max(26.0 * k) as usize;
+    [side(-to.0), side(-to.1), side(to.0 - w as f32), side(to.1 - h as f32)]
+}
+/// The picture with that room around it, before anything has moved.
+pub fn still(px: &[u8], w: usize, h: usize, pad: [usize; 4]) -> Vec<u8> {
+    let all = w + pad[0] + pad[2];
+    let mut v = vec![0; all * (h + pad[1] + pad[3]) * 4];
+    for (y, line) in px.chunks_exact(w.max(1) * 4).take(h).enumerate() {
+        let at = ((y + pad[1]) * all + pad[0]) * 4;
+        v[at..at + w * 4].copy_from_slice(line);
+    }
+    v
+}
+/// The glass a window leaves behind, a third as large as it was.
+pub fn pane(w: usize, h: usize, col: crate::color::Color) -> Vec<u8> {
+    let mut v = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            // Lighter at the top left, and where its title was.
+            let light = 0.35 + 0.45 * (1.0 - (x as f32 / w as f32 + y as f32 / h as f32) / 2.0) + if y < 11 { 0.15 } else { 0.0 };
+            let a = 0.42;
+            for c in [col.b, col.g, col.r] {
+                v.push(((c + (1.0 - c) * light) * a * 255.0) as u8);
+            }
+            v.push((a * 255.0) as u8);
+        }
+    }
+    v
+}
+/// Every second pixel of every second line: what is large need not be sharp while it falls apart.
+pub fn half(px: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut v = Vec::with_capacity((w / 2) * (h / 2) * 4);
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            let at = |dx: usize, dy: usize, c: usize| px[((y * 2 + dy) * w + x * 2 + dx) * 4 + c] as u16;
+            (0..4).for_each(|c| v.push(((at(0, 0, c) + at(1, 0, c) + at(0, 1, c) + at(1, 1, c)) / 4) as u8));
+        }
+    }
+    v
+}
+/// Nothing in the corners, where something else was to be seen.
+pub fn round(px: &mut [u8], w: usize, h: usize, q: f32) {
+    let q = q.min(w as f32 / 2.0).min(h as f32 / 2.0);
+    let n = q.ceil() as usize;
+    for y in (0..n).chain(h.saturating_sub(n)..h) {
+        for x in (0..n).chain(w.saturating_sub(n)..w) {
+            let far = |v: usize, all: usize| (q - v as f32 - 0.5).max(v as f32 + 0.5 - (all as f32 - q)).max(0.0);
+            let a = (q + 0.5 - far(x, w).hypot(far(y, h))).clamp(0.0, 1.0);
+            if a < 1.0 {
+                if let Some(p) = px.get_mut((y * w + x) * 4..(y * w + x) * 4 + 4) {
+                    p.iter_mut().for_each(|c| *c = (*c as f32 * a) as u8);
+                }
+            }
+        }
+    }
+}
+
+
 impl Dust {
     /// `src`: premultiplied BGRA. `cell`: pixels to a grain. `k`: pixels to a unit. `from`: the corner it
     /// starts at, 0 or 1 each way.
     pub fn new(w: usize, h: usize, src: Vec<u8>, cell: usize, k: f32, from: (f32, f32), seed: u32) -> Dust {
         let cell = cell.max(1);
-        let pad = [(58.0 * k) as usize; 4];
+        let pad = pads(w, h, k, None);
         let s = (seed % 97) as f32 * 0.7;
         let long = (w + h).max(1) as f32;
         let mut grains = vec![];
@@ -83,14 +144,12 @@ impl Dust {
     pub fn pour(w: usize, h: usize, src: Vec<u8>, cell: usize, k: f32, to: (f32, f32), seed: u32) -> Dust {
         let mut d = Dust::new(w, h, src, cell, k, (1.0, 0.0), seed);
         let s = (seed % 97) as f32 * 0.7;
-        let room = 26.0 * k;
-        let side = |v: f32| (v + room).max(room) as usize;
-        d.pad = [side(-to.0), side(-to.1), side(to.0 - w as f32), side(to.1 - h as f32)];
+        d.pad = pads(w, h, k, Some(to));
         d.to = Some(to);
         for g in &mut d.grains {
             let (x, y) = (g.x as f32, g.y as f32);
             let n = chance(g.x as usize, g.y as usize, 6);
-            g.start *= 0.92;
+            g.start *= 0.90;
             g.life = 0.34 + 0.17 * n;
             // Neighbours run side by side, on a bow of their own.
             let bow = wave(x / (170.0 * k), y / (170.0 * k), s) * 46.0 * k + (n - 0.5) * 26.0 * k;
@@ -191,6 +250,14 @@ mod tests {
         assert!(solid(0, 60) > 4 * solid(240, 300).max(1));
     }
     #[test]
+    fn a_still_picture_is_what_dust_begins_with() {
+        let d = plain(40, 20);
+        let mut v = vec![];
+        d.frame(0.0, &mut v);
+        let s = still(&[200, 180, 160, 255].repeat(800), 40, 20, pads(40, 20, 1.0, None));
+        assert!(s.len() == v.len() && full(&s) == 800);
+    }
+    #[test]
     fn it_runs_to_a_place() {
         for to in [(150.0, 400.0), (-90.0, -50.0), (700.0, 40.0)] {
             let d = Dust::pour(300, 80, [200, 180, 160, 255].repeat(300 * 80), 2, 1.0, to, 7);
@@ -216,5 +283,13 @@ mod tests {
         let mut v = vec![];
         d.frame(0.0, &mut v);
         assert_eq!(full(&v), 0);
+    }
+    #[test]
+    fn corners_are_cut_and_halves_fit() {
+        let mut v = vec![255u8; 41 * 21 * 4];
+        round(&mut v, 41, 21, 8.0);
+        assert_eq!((v[3], v[(10 * 41 + 20) * 4 + 3], v[(20 * 41 + 40) * 4 + 3], v[20 * 4 + 3]), (0, 255, 0, 255));
+        assert_eq!(half(&v, 41, 21).len(), 20 * 10 * 4);
+        round(&mut [], 0, 0, 8.0);
     }
 }

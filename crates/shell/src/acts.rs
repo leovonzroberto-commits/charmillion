@@ -148,7 +148,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
-                    self.keep_picture(h, false);
+                    self.keep_picture(h);
                     wins::close(h);
                 }
             }
@@ -172,7 +172,7 @@ impl App {
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
-                self.keep_picture(h, false);
+                self.keep_picture(h);
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
@@ -484,8 +484,7 @@ impl App {
             }
             Act::MinWindow(h) => {
                 self.close(false);
-                self.keep_picture(h, true);
-                wins::minimize(h);
+                self.send_away(h);
             }
             Act::WideWindow(h) => {
                 self.close(false);
@@ -875,13 +874,11 @@ impl App {
         self.open(What::Settings(Page::Library), Some(monitor), None);
     }
     /// A window that is about to be closed by us is still to be seen, if it is the one in front.
-    fn keep_picture(&mut self, h: isize, away: bool) {
+    fn keep_picture(&mut self, h: isize) {
         let on = self.motion.rich() && !self.game && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         if on && self.st.active == h {
             if let Some((r, _)) = wins::frame(h) {
-                if smooth_platform::parting::expect(h, r) && away {
-                    self.parted = Some((h, std::time::Instant::now()));
-                }
+                smooth_platform::parting::expect(h, r);
             }
         }
     }
@@ -1238,8 +1235,7 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                self.keep_picture(w[i], true);
-                wins::minimize(w[i]);
+                self.send_away(w[i]);
             }
             Some(_) => {
                 self.close(false);

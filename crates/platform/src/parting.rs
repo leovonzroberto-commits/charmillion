@@ -16,6 +16,8 @@ pub struct Parting {
     pub window: Option<isize>,
     /// Not closed, only minimised.
     pub away: bool,
+    /// Its button is held down: it will be gone in a moment, and nobody should see how.
+    pub hold: bool,
     /// On the desktop.
     pub r: Rect,
     /// Opaque BGRA.
@@ -25,10 +27,9 @@ pub static ON: AtomicBool = AtomicBool::new(false);
 /// A window we close ourselves.
 static NEXT: Mutex<Option<(isize, Rect, Vec<u8>)>> = Mutex::new(None);
 /// Take the picture of a window right now, because it is told to close next.
-pub fn expect(h: isize, r: Rect) -> bool {
+pub fn expect(h: isize, r: Rect) {
     let p = picture(r).map(|px| (h, r, px));
     *NEXT.lock().unwrap_or_else(|e| e.into_inner()) = p;
-    ON.load(Relaxed) && NEXT.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 /// The upper edge of a window, where its buttons and tabs are.
@@ -37,6 +38,25 @@ const BAND: f32 = 48.0;
 const KEYS: f32 = 200.0;
 const TABBED: [&str; 11] = ["chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe", "explorer.exe", "notepad.exe", "windowsterminal.exe", "comet.exe", "arc.exe"];
 
+enum Pressed {
+    Minimise,
+    Close,
+    Other,
+    /// Some draw their own buttons and tell nobody.
+    Unknown,
+}
+/// Which button of a window the pointer is on. The window itself knows best.
+fn on_key(h: isize, x: i32, y: i32) -> Pressed {
+    let mut out = 0usize;
+    let at = LPARAM(((y as u32 & 0xffff) << 16 | x as u32 & 0xffff) as i32 as isize);
+    unsafe { SendMessageTimeoutW(util::hwnd(h), WM_NCHITTEST, WPARAM(0), at, SMTO_ABORTIFHUNG, 25, Some(&mut out)) };
+    match out as u32 {
+        HTMINBUTTON => Pressed::Minimise,
+        HTCLOSE => Pressed::Close,
+        HTCLIENT => Pressed::Unknown,
+        _ => Pressed::Other,
+    }
+}
 struct Shot {
     h: isize,
     r: Rect,
@@ -112,7 +132,7 @@ pub fn watch(post: Post<Parting>) {
             if shot.as_ref().is_some_and(|s| gone(s.h) || small(s.h)) {
                 let s = shot.take().unwrap();
                 there = None;
-                post(Parting { window: Some(s.h), away: small(s.h), r: s.r, px: s.px });
+                post(Parting { window: Some(s.h), away: small(s.h), hold: false, r: s.r, px: s.px });
                 continue;
             }
             if shot.as_ref().is_some_and(|s| s.at.elapsed() > Duration::from_secs(9)) {
@@ -143,6 +163,16 @@ pub fn watch(post: Post<Parting>) {
             if !pressed && (band && fx > r.right() - KEYS * k && stale(&shot, 1500) || down(VK_MENU) && stale(&shot, 4000)) {
                 shot = picture(r).map(|px| Shot { h, r, px, at: Instant::now() });
             }
+            if pressed && !left && band && fx > r.right() - KEYS * k {
+                if let Some(s) = shot.as_ref().filter(|s| s.h == h && s.r == r) {
+                    match on_key(h, x, y) {
+                        Pressed::Other => {}
+                        // Then only Windows is told to keep still.
+                        Pressed::Unknown => post(Parting { window: Some(h), away: true, hold: true, r, px: vec![] }),
+                        k => post(Parting { window: Some(h), away: matches!(k, Pressed::Minimise), hold: true, r, px: s.px.clone() }),
+                    }
+                }
+            }
             if rest.0 != (x, y) {
                 rest = ((x, y), Instant::now());
             }
@@ -162,7 +192,7 @@ pub fn watch(post: Post<Parting>) {
             if let_go.0 || let_go.1 {
                 let hit = there.take().filter(|t| (x - t.at.0).abs() < 14 && (y - t.at.1).abs() < 14 && (let_go.1 || t.close.is_some_and(|c| c.contains(fx, fy))));
                 if let Some(t) = hit {
-                    post(Parting { window: None, away: false, r: t.r, px: t.px });
+                    post(Parting { window: None, away: false, hold: false, r: t.r, px: t.px });
                 }
                 asked = (0, 0);
             }
