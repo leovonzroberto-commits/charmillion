@@ -78,6 +78,8 @@ pub enum Menu {
     Note(u32),
     /// Something in the file manager: where it is, and whether it is a folder.
     Entry(String, bool),
+    /// The folder on show in the file manager.
+    Here,
     Bar,
     Power,
     /// The languages to choose from.
@@ -135,6 +137,8 @@ pub enum Field {
     Clips,
     /// The name of the folder that is open.
     Folder,
+    /// The new name of a file.
+    File,
     /// The search in a folder or among files.
     Find,
     /// What a look of the bar is to be called.
@@ -175,6 +179,8 @@ pub struct Files {
     pub disks: Vec<os::stats::Disk>,
     pub loading: bool,
     pub error: Option<String>,
+    /// This one is getting another name.
+    pub renaming: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -292,6 +298,14 @@ pub enum Act {
     FilesUp,
     FilesNew,
     FilesPaste,
+    /// One of the things Windows can do with a file, or its whole menu.
+    Shell(&'static str, String),
+    Rename(String),
+    /// Take the name that was typed, or leave it.
+    RenameDone(bool),
+    Pack(String),
+    Unpack(String),
+    Terminal(String),
     FilesWindows,
     Recycle(String),
     CopyFile(String),

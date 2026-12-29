@@ -270,6 +270,19 @@ impl App {
                 });
             }
             Act::Recycle(p) => self.recycle(p),
+            Act::Shell(verb, p) => self.file_verb(verb, p),
+            Act::Rename(p) => self.rename(p),
+            Act::RenameDone(yes) => self.rename_done(yes),
+            Act::Pack(p) => self.pack(p),
+            Act::Unpack(p) => self.unpack(p),
+            Act::Terminal(dir) => {
+                self.close(false);
+                util::thread("terminal", move || {
+                    if !util::run("wt.exe", &format!("-d \"{}\"", dir.trim_end_matches('\\')), false) {
+                        util::run("powershell.exe", &format!("-NoExit -Command Set-Location -LiteralPath '{}'", dir.replace('\'', "''")), false);
+                    }
+                });
+            }
             Act::CopyFile(p) => {
                 if smooth_platform::clipboard::write(self.link_host(), &smooth_platform::clipboard::Clip::Files(vec![p])) {
                     self.say("Copiado", "Use Colar na pasta de destino");
@@ -1077,6 +1090,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::File => self.rename_done(true),
             Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }
     }

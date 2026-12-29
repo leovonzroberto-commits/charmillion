@@ -75,6 +75,12 @@ pub enum Msg {
     Tucked(usize),
     Listed(String, Result<Vec<crate::state::Entry>, String>, Vec<os::stats::Disk>),
 Heard(os::voice::Heard, f32),
+    /// The menu of Windows was used, and that is where a file gets another name.
+    Rename(String),
+    /// The next window belongs to another program, and ours would be in front of it.
+    Elsewhere,
+    /// Packed or unpacked: what to say if it went well.
+    Packed(Option<String>),
     /// So many hidden things are in sight again.
     Shown(usize),
     /// How loud it is at the microphone.

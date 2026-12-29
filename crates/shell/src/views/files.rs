@@ -173,6 +173,19 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(10.0);
     let mut foot = a.cut_bottom(34.0);
     a.cut_bottom(8.0);
+    if st.files.renaming.is_some() {
+        let mut r = a.cut_top(42.0);
+        r.h = 34.0;
+        ui.text("Novo nome", r.cut_left(84.0), 13.0, 600, c.text);
+        ui.button(r.cut_right(92.0), None, "Cancelar", Kind::Quiet, Act::RenameDone(false));
+        r.cut_right(6.0);
+        ui.button(r.cut_right(92.0), None, "Salvar", Kind::Primary, Act::RenameDone(true));
+        r.cut_right(8.0);
+        ui.field(r, Field::File, "Nome do arquivo", None, 13.0);
+    }
+    // Under everything in the list, and all there is in an empty folder.
+    let s = ui.spot(a, "Opções desta pasta", 12.0, Act::None);
+    (s.alt, s.glow) = (Act::Open(What::Menu(Menu::Here)), None);
     ui.button(foot.cut_left(124.0), Some(g::ADD), "Nova pasta", Kind::Normal, Act::FilesNew);
     foot.cut_left(8.0);
     ui.button(foot.cut_left(92.0), Some(g::PASTE), "Colar", Kind::Normal, Act::FilesPaste);
@@ -263,6 +276,8 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let view = st.cfg.desk.view;
     let mut a = ui.p.area();
+    let s = ui.spot(rect(a.x, a.y, a.w, a.h.max(2000.0)), "Opções desta pasta", 0.0, Act::None);
+    (s.alt, s.glow) = (Act::Open(What::Menu(Menu::Here)), None);
     let mut chosen = !st.draft(Field::Find).trim().is_empty();
     let (cols, tall) = cells(view);
     for (title, list) in groups(st) {

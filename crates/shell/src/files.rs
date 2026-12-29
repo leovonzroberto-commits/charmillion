@@ -107,6 +107,7 @@ impl App {
         }
         (f.dir, f.loading, f.error) = (dir, true, None);
         self.st.drafts.remove(&Field::Find);
+        self.st.files.renaming = None;
         self.look_into();
         if self.panel() != Some(&What::Files) {
             self.open(What::Files, None, None);
@@ -222,9 +223,115 @@ impl App {
     }
     pub fn files_paste(&mut self) {
         match clipboard::read(0) {
-            Some(clipboard::Clip::Files(v)) => self.in_folder(move |dir| operate(FO_COPY, &v, Some(dir))),
+            // Windows knows whether they were cut or copied.
+            Some(clipboard::Clip::Files(_)) => {
+                let dir = self.st.files.dir.clone();
+                self.file_verb("paste", dir)
+            }
             _ => self.say("Nada para colar", "Copie um arquivo primeiro"),
         }
+    }
+    /// One of the things Windows can do with a file, or the menu with all of them.
+    pub fn file_verb(&mut self, verb: &'static str, path: String) {
+        use smooth_platform::shellmenu::{ask, RENAME};
+        if self.run.hands_off {
+            return;
+        }
+        if crate::tuck::is_ours(&path) {
+            self.st.using.push((path.clone(), std::time::Instant::now()));
+        }
+        if verb == smooth_platform::shellmenu::OPEN_WITH {
+            self.close(false);
+        }
+        let (dark, tell, link) = (self.st.pal.dark, self.link_files(), self.link_files());
+        let dir = self.st.files.dir.clone();
+        util::thread("file menu", move || {
+            if ask(verb, &path, dark, || link(Msg::Elsewhere)) == Some(RENAME) {
+                tell(Msg::Rename(path));
+            }
+            if !dir.is_empty() {
+                let v = read(&dir);
+                tell(Msg::Listed(dir, v, stats::disks()));
+            }
+        });
+    }
+    /// Ask for another name, where the file is on show.
+    pub fn rename(&mut self, path: String) {
+        let p = std::path::Path::new(&path);
+        let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+        let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
+        if self.panel() != Some(&What::Files) || dir.as_ref() != Some(&self.st.files.dir) {
+            self.files_at(dir, false);
+        }
+        self.st.files.renaming = Some(path);
+        self.st.drafts.insert(Field::File, smooth_core::edit::TextBox::new(&name));
+        self.set_field(Some(Field::File));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+    pub fn rename_done(&mut self, yes: bool) {
+        let name = self.st.draft(Field::File).trim().to_string();
+        let old = self.st.files.renaming.take();
+        self.set_field(None);
+        self.dirty |= topic::VIEW;
+        let Some(old) = old.filter(|_| yes && !name.is_empty()) else { return };
+        if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+            return self.say("Esse nome não serve", "Não use \\ / : * ? \" < > |");
+        }
+        let p = std::path::Path::new(&old);
+        let new = p.with_file_name(&name).to_string_lossy().into_owned();
+        if new == old {
+            return;
+        }
+        if std::path::Path::new(&new).exists() && !new.eq_ignore_ascii_case(&old) {
+            return self.say("Já existe um com esse nome", &name);
+        }
+        // In our folders it goes by its path.
+        let (from, to) = (old.clone(), new.clone());
+        let kept = self.st.cfg.desk.folders.iter().any(|f| f.items.contains(&old));
+        if kept {
+            crate::tuck::show(&old);
+        }
+        let done = std::fs::rename(&old, &new);
+        if done.is_ok() && kept {
+            self.set(|c| c.desk.folders.iter_mut().flat_map(|f| &mut f.items).filter(|i| **i == from).for_each(|i| i.clone_from(&to)));
+        }
+        if done.is_err() {
+            self.say("Não consegui mudar o nome", "Feche o arquivo se ele estiver aberto e tente de novo");
+        }
+        self.look_into();
+    }
+    /// Run something out of sight in the folder of a file, then look at that folder again.
+    fn with_powershell(&mut self, title: &str, script: String, good: String) {
+        self.say(title, "Aviso quando terminar");
+        let (dir, tell, link) = (self.st.files.dir.clone(), self.link_files(), self.link_files());
+        util::thread("pack", move || {
+            use std::os::windows::process::CommandExt;
+            let script = format!("$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; {script}");
+            let ok = std::process::Command::new("powershell.exe").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success());
+            link(Msg::Packed(ok.then_some(good)));
+            let v = read(&dir);
+            tell(Msg::Listed(dir, v, stats::disks()));
+        });
+    }
+    /// A name nobody has yet: `x.zip`, `x (2).zip`.
+    fn unused(dir: &std::path::Path, stem: &str, ending: &str) -> std::path::PathBuf {
+        (1..1000).map(|n| dir.join(if n == 1 { format!("{stem}{ending}") } else { format!("{stem} ({n}){ending}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(format!("{stem}{ending}")))
+    }
+    pub fn pack(&mut self, path: String) {
+        let p = std::path::Path::new(&path);
+        let (Some(dir), Some(name)) = (p.parent(), if p.is_dir() { p.file_name() } else { p.file_stem() }) else { return };
+        let to = Self::unused(dir, &name.to_string_lossy(), ".zip");
+        let q = |s: &str| s.replace('\'', "''");
+        let script = format!("Compress-Archive -LiteralPath '{}' -DestinationPath '{}'", q(&path), q(&to.to_string_lossy()));
+        self.with_powershell("Compactando…", script, format!("{} pronto", to.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    pub fn unpack(&mut self, path: String) {
+        let p = std::path::Path::new(&path);
+        let (Some(dir), Some(stem)) = (p.parent(), p.file_stem()) else { return };
+        let to = Self::unused(dir, &stem.to_string_lossy(), "");
+        let q = |s: &str| s.replace('\'', "''");
+        let script = format!("Expand-Archive -LiteralPath '{}' -DestinationPath '{}'", q(&path), q(&to.to_string_lossy()));
+        self.with_powershell("Extraindo…", script, format!("Extraído em {}", to.file_name().unwrap_or_default().to_string_lossy()));
     }
     pub fn recycle(&self, path: String) {
         self.in_folder(move |_| operate(FO_DELETE, &[path], None));

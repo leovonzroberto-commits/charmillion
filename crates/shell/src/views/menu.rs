@@ -75,7 +75,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
-            for (n, f) in st.cfg.desk.folders.iter().enumerate().filter(|f| !f.1.items.contains(id)).take(5) {
+            for (n, f) in st.cfg.desk.folders.iter().enumerate().filter(|f| !f.1.items.contains(id)).take(3) {
                 let id = id.clone();
                 v.push(i(g::FOLDER, &format!("Pôr em “{}”", f.name), Act::Set(Rc::new(move |c| c.desk.add(n, [id.clone()])))));
             }
@@ -150,13 +150,48 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(g::WINDOW, tr("Open"), super::folder::go(x))];
             if super::folder::is_file(x) {
                 v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(x.clone())));
+                v.push(i(g::INFO, "Propriedades", Act::Shell("properties", x.clone())));
+                v.push(i(g::MORE, "Mais opções do Windows…", Act::Shell("menu", x.clone())));
             }
             v.extend([None, i(g::CLOSE, "Tirar da pasta", super::folder::take_out(n, x.clone()))]);
             v
         }
+        Menu::Here => {
+            let dir = st.files.dir.clone();
+            vec![
+                i(g::ADD, "Nova pasta", Act::FilesNew),
+                i(g::PASTE, "Colar", Act::FilesPaste),
+                None,
+                i(g::CODE, "Abrir no Terminal", Act::Terminal(dir.clone())),
+                i(g::LINK, tr("Copy the path"), Act::Copy(dir.clone())),
+                i(g::FOLDER, "Abrir no Windows", Act::FilesWindows),
+                i(g::INFO, "Propriedades", Act::Shell("properties", dir.clone())),
+                None,
+                i(g::MORE, "Mais opções do Windows…", Act::Shell("menu", dir)),
+            ]
+        }
         Menu::Entry(path, folder) => {
-            let open = if *folder { Act::Files(path.clone()) } else { Act::Url(path.clone()) };
-            let mut v = vec![i(g::WINDOW, tr("Open"), open), i(g::COPY, "Copiar", Act::CopyFile(path.clone())), i(g::LINK, tr("Copy the path"), Act::Copy(path.clone())), i(g::FOLDER, "Mostrar no Windows", Act::Reveal(path.clone())), None];
+            let p = || path.clone();
+            let open = if *folder { Act::Files(p()) } else { Act::Url(p()) };
+            let zip = path.to_lowercase().ends_with(".zip");
+            let mut v = vec![i(g::WINDOW, tr("Open"), open)];
+            if !*folder {
+                v.push(i(g::APPS, "Abrir com…", Act::Shell("openwith", p())));
+            }
+            v.extend([
+                None,
+                i(g::STASH, "Recortar", Act::Shell("cut", p())),
+                i(g::COPY, "Copiar", Act::CopyFile(p())),
+                i(g::EDIT, "Renomear", Act::Rename(p())),
+                i(g::LINK, tr("Copy the path"), Act::Copy(p())),
+                None,
+                if zip { i(g::DOWNLOAD, "Extrair tudo", Act::Unpack(p())) } else { i(g::DOWNLOAD, "Compactar em ZIP", Act::Pack(p())) },
+            ]);
+            if *folder {
+                v.push(i(g::CODE, "Abrir no Terminal", Act::Terminal(p())));
+                v.push(i(g::PIN, "Fixar no Acesso rápido", Act::Shell("pintohome", p())));
+            }
+            v.extend([i(g::FOLDER, "Mostrar no Windows", Act::Reveal(p())), i(g::INFO, "Propriedades", Act::Shell("properties", p())), i(g::MORE, "Mais opções do Windows…", Act::Shell("menu", p())), None]);
             for (n, f) in st.cfg.desk.folders.iter().enumerate().filter(|f| !f.1.items.contains(path)).take(5) {
                 let p = path.clone();
                 v.push(i(g::ADD, &format!("Pôr em “{}”", f.name), Act::Set(Rc::new(move |c| c.desk.add(n, [p.clone()])))));

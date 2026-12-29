@@ -1273,6 +1273,10 @@ impl App {
                     self.dirty |= topic::NOTES;
                 }
             }
+            Msg::Elsewhere => self.close(false),
+            Msg::Rename(p) => self.rename(p),
+            Msg::Packed(Some(what)) => self.say(&what, "Está na mesma pasta"),
+            Msg::Packed(None) => self.say("Não deu certo", "Tente pelo menu Mais opções do Windows"),
             Msg::Microphones(v, now) => {
                 (self.st.mics, self.st.mic) = (v, now);
                 self.dirty |= topic::VIEW;
