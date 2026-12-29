@@ -218,6 +218,8 @@ pub struct General {
     pub speak_key: Combo,
     /// The Print Screen key cuts too, if Windows lets go of it.
     pub print_key: bool,
+    /// The voice typing of Windows, with a window of its own, takes over when ours does not understand.
+    pub dictation: bool,
     /// Draw and write on a picture of the screen before it is kept.
     pub snip_edit: bool,
     pub clock: Clock,
@@ -407,6 +409,7 @@ impl Default for General {
             speak_key: Combo::with(true, true, false, 0x46),
             print_key: true,
             snip_edit: true,
+            dictation: false,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,

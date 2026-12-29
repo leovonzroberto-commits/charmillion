@@ -636,6 +636,7 @@ fn rows(l: &mut List, p: Page) {
             if !st.heard.is_empty() {
                 l.row("Último pedido", &format!("“{}”", st.heard), 0.0);
             }
+            l.toggle("Abrir o ditado do Windows", "Quando ele não entender, abre a janelinha de voz do Windows. Desligado fica mais limpo", cfg.general.dictation, |c| c.general.dictation ^= true);
             l.button("Experimentar", "Clique e fale um dos exemplos", "Falar", Act::Voice);
         }
         Page::Ai => {

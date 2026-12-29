@@ -358,11 +358,11 @@ impl App {
                 self.snip(true);
             }
             Act::Voice => {
-                if self.st.ear == 2 {
+                if self.st.ear == 2 && self.st.cfg.general.dictation {
                     self.dictate();
                 } else if !std::mem::replace(&mut self.st.listening, true) {
                     self.close(false);
-                    self.say("Ouvindo…", "Diga: abrir Chrome, procurar contrato");
+                    self.say("Ouvindo…", "Pode falar");
                     self.hear();
                     self.dirty |= topic::VOICE;
                 }
@@ -738,6 +738,15 @@ impl App {
         words.extend(smooth_core::voice::sentences(folders.chain(open.iter().map(|n| n.as_str())).chain(self.st.apps.iter().map(|a| a.name.as_str())), 1200));
         crate::jobs::listen(&self.link, self.st.ear, words);
     }
+    /// Windows cannot listen here in any way of ours.
+    fn no_voice(&mut self, at: At) {
+        if self.st.cfg.general.dictation {
+            self.st.ear = 2;
+            return self.dictate();
+        }
+        self.say("A voz em português falta no Windows", "Abri a tela onde ela é instalada");
+        self.act(Act::Url("ms-settings:speech".into()), at);
+    }
     /// Windows' own voice typing, into our search. It asks for whatever it still needs by itself.
     fn dictate(&mut self) {
         self.open(What::Start, None, None);
@@ -792,8 +801,11 @@ impl App {
             Heard::Silence if (0.0..0.03).contains(&loud) => return self.say("Quase não ouvi", "Fale mais perto do microfone"),
             // Whatever is not on the list sounds like nothing to it: then Windows writes it down.
             Heard::Silence if self.st.ear == 1 => {
-                self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
-                return self.dictate();
+                if self.st.cfg.general.dictation {
+                    self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
+                    return self.dictate();
+                }
+                return self.say("Ouvi, mas não entendi", "Tente: abrir Chrome, procurar contrato");
             }
             Heard::Silence => return self.say("Não ouvi nada", "Clique no microfone e fale de novo"),
             Heard::Off => {
@@ -804,20 +816,20 @@ impl App {
                 self.say("Não consegui usar o microfone", "Abri a tela de permissão do Windows");
                 return self.act(Act::Url("ms-settings:privacy-microphone".into()), at);
             }
-            Heard::Language => {
-                self.st.ear = 2;
-                return self.dictate();
+            // Without Portuguese for writing down there may still be Portuguese for commands.
+            Heard::Language if self.st.ear == 0 => {
+                self.st.ear = 1;
+                self.st.listening = true;
+                return self.hear();
             }
+            Heard::Language => return self.no_voice(at),
             Heard::Failed(_) if self.st.ear == 0 => {
                 self.st.ear = 1;
                 self.st.listening = true;
-                self.say("Tentando de outro jeito", "Fale de novo: abrir Chrome");
+                // It fails at once, before anybody has said much.
                 return self.hear();
             }
-            Heard::Failed(_) => {
-                self.st.ear = 2;
-                return self.dictate();
-            }
+            Heard::Failed(_) => return self.no_voice(at),
         };
         self.st.heard.clone_from(&text);
         // What was understood, whatever comes of it.
@@ -871,8 +883,13 @@ impl App {
             }
             Order::Shot => self.act(Act::Snip, at),
             Order::Ask => {
-                self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
-                self.dictate()
+                if self.st.cfg.general.dictation {
+                    self.say("Pode falar o nome", "Vou escrever na busca o que você disser");
+                    return self.dictate();
+                }
+                self.open(What::Start, None, None);
+                self.set_field(Some(Field::Search));
+                self.say("Digite, ou fale tudo junto", "Por exemplo: procurar contrato");
             }
             Order::Nothing => self.say("Não entendi", &text),
         }
