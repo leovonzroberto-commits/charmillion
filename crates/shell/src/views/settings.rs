@@ -608,6 +608,20 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
         }
         Page::Ai => {
+            l.section("Suas IAs, ao vivo");
+            for m in crate::jobs::Maker::ALL {
+                use crate::jobs::Live;
+                let (sub, word, act) = match st.found.live[m as usize] {
+                    _ if !m.on(&cfg.ai) => ("Desligado. Conecte para ver os limites", "Conectar", Act::AiConnect(m)),
+                    Live::Missing => ("Baixa o programa do site oficial e abre o navegador para você entrar", "Conectar", Act::AiConnect(m)),
+                    Live::Old => ("O programa deste PC é antigo e precisa ser atualizado", "Atualizar", Act::AiConnect(m)),
+                    Live::SignedOut => ("Falta entrar na sua conta. O navegador abre para isso", "Conectar", Act::AiConnect(m)),
+                    Live::Good => ("Conectado. Lê a cada 5 minutos, sem gastar o seu limite", "Ler agora", Act::AiAsk),
+                    Live::Silent => ("Não respondeu da última vez. Tenta de novo a cada 5 minutos", "Ler agora", Act::AiAsk),
+                    Live::Unasked => ("Pergunta os limites ao programa oficial deste PC", "Conectar", Act::AiConnect(m)),
+                };
+                l.button(m.name(), sub, word, act);
+            }
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
@@ -626,20 +640,9 @@ fn rows(l: &mut List, p: Page) {
             };
             let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
-            {
-                use crate::jobs::Live;
-                let (sub, word, act) = match st.found.live {
-                    Live::Missing => ("Baixa o Claude Code do site oficial e abre o navegador para você entrar", "Conectar", Act::ClaudeConnect),
-                    Live::Old => ("O Claude Code deste PC é antigo e precisa ser atualizado", "Atualizar", Act::ClaudeConnect),
-                    Live::SignedOut => ("Falta entrar na sua conta. O navegador abre para isso", "Conectar", Act::ClaudeConnect),
-                    Live::Good if cfg.ai.claude => ("Conectado. Lê a cada 5 minutos, sem gastar o seu limite", "Ler agora", Act::ClaudeAsk),
-                    Live::Silent if cfg.ai.claude => ("Não respondeu da última vez. Tenta de novo a cada 5 minutos", "Ler agora", Act::ClaudeAsk),
-                    _ => ("Pergunta os limites ao Claude Code deste PC", "Conectar", Act::ClaudeConnect),
-                };
-                l.button("Claude ao vivo", sub, word, act);
-            }
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.toggle("Gemini", "Pergunta ao Antigravity, do Google", cfg.ai.gemini, |c| c.ai.gemini ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

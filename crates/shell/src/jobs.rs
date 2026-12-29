@@ -56,8 +56,8 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
-    /// The window for signing in to Claude Code was closed.
-    ClaudeSigned(Live),
+    /// The window for signing in to one of them was closed.
+    Signed(Maker, Live),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -400,8 +400,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
-    /// What came of asking Claude Code.
-    pub live: Live,
+    /// What came of asking each of them.
+    pub live: [Live; 3],
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// Accounts in each source of one's own.
@@ -442,10 +442,54 @@ impl Live {
         matches!(self, Live::Missing | Live::Old | Live::SignedOut)
     }
 }
-/// With the moment it was last asked.
-static LIVE: Mutex<(Live, Option<Instant>)> = Mutex::new((Live::Unasked, None));
-fn live_file() -> PathBuf {
-    data_dir().join("claude-ao-vivo.json")
+/// Whose limits can be asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Maker {
+    Claude,
+    Codex,
+    Gemini,
+}
+impl Maker {
+    pub const ALL: [Maker; 3] = [Maker::Claude, Maker::Codex, Maker::Gemini];
+    pub fn name(self) -> &'static str {
+        ["Claude", "ChatGPT (Codex)", "Gemini (Antigravity)"][self as usize]
+    }
+    pub fn on(self, c: &smooth_core::config::Ai) -> bool {
+        [c.claude, c.codex, c.gemini][self as usize]
+    }
+    fn file(self) -> &'static str {
+        ["claude", "codex", "gemini"][self as usize]
+    }
+}
+/// How each stands, with the moment they were last asked.
+static LIVE: Mutex<([Live; 3], Option<Instant>)> = Mutex::new(([Live::Unasked; 3], None));
+fn live_file(m: Maker) -> PathBuf {
+    data_dir().join(format!("{}-ao-vivo.json", m.file()))
+}
+/// Where the window for connecting found the tool.
+fn told_file(m: Maker) -> PathBuf {
+    data_dir().join(format!("{}-onde.txt", m.file()))
+}
+/// Every copy of the tool there may be on this PC.
+fn tools(m: Maker) -> Vec<PathBuf> {
+    if m == Maker::Claude {
+        return claude_tools();
+    }
+    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from).unwrap_or_default();
+    let local = dir("LOCALAPPDATA");
+    let told = std::fs::read_to_string(told_file(m)).unwrap_or_default();
+    let mut v = vec![PathBuf::from(told.trim().trim_start_matches('\u{feff}'))];
+    let path: Vec<PathBuf> = std::env::split_paths(&dir("PATH")).filter(|d| d.is_absolute()).collect();
+    if m == Maker::Codex {
+        v.extend([local.join("Programs\\OpenAI\\Codex\\bin\\codex.exe"), local.join("OpenAI\\Codex\\bin\\codex.exe")]);
+        v.extend(path.iter().map(|d| d.join("codex.exe")));
+        v.push(dir("APPDATA").join("npm\\codex.cmd"));
+    } else {
+        v.push(local.join("agy\\bin\\agy.exe"));
+        v.extend(path.iter().map(|d| d.join("agy.exe")));
+    }
+    v.retain(|p| p.is_absolute() && p.is_file());
+    v
 }
 /// Every copy of Claude Code there may be, the user's own first; then the one the Claude app brings along.
 fn claude_tools() -> Vec<PathBuf> {
@@ -460,16 +504,16 @@ fn claude_tools() -> Vec<PathBuf> {
     v.retain(|p| p.is_file());
     v
 }
-/// Run it out of sight and hear what it says; not for longer than `most` seconds.
-fn claude_says(tool: &std::path::Path, args: &[&str], most: u64) -> Option<String> {
-    use std::io::Read;
+/// One of these tools, to be run out of sight in an empty folder, so nothing of a project is looked at.
+fn quietly(tool: &std::path::Path, args: &[&str]) -> std::process::Command {
     use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    // An empty folder, so nothing of a project is looked at.
-    let at = data_dir().join("claude");
+    use std::process::Stdio;
+    let at = data_dir().join("vazia");
     let _ = std::fs::create_dir_all(&at);
-    let mut c = Command::new(tool);
+    let mut c = std::process::Command::new(tool);
     c.args(args).current_dir(at).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000);
+    // Asking is no reason to download anything.
+    c.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     for (k, _) in std::env::vars_os() {
         let n = k.to_string_lossy().to_uppercase();
         // The plan is asked about, not a key some program has set.
@@ -477,7 +521,12 @@ fn claude_says(tool: &std::path::Path, args: &[&str], most: u64) -> Option<Strin
             c.env_remove(&k);
         }
     }
-    let mut p = c.spawn().ok()?;
+    c
+}
+/// What it says and how it ends; not for longer than `most` seconds.
+fn tool_says(tool: &std::path::Path, args: &[&str], most: u64) -> Option<(String, i32)> {
+    use std::io::Read;
+    let mut p = quietly(tool, args).spawn().ok()?;
     let mut out = p.stdout.take()?;
     let (tx, rx) = channel();
     std::thread::spawn(move || {
@@ -489,8 +538,88 @@ fn claude_says(tool: &std::path::Path, args: &[&str], most: u64) -> Option<Strin
     if said.is_none() {
         let _ = p.kill();
     }
+    let code = p.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    said.map(|s| (s, code))
+}
+fn claude_says(tool: &std::path::Path, args: &[&str], most: u64) -> Option<String> {
+    tool_says(tool, args, most).map(|s| s.0)
+}
+fn keep(m: Maker, rows: String) -> Live {
+    let _ = std::fs::write(live_file(m), rows);
+    Live::Good
+}
+fn signed_out(m: Maker) -> Live {
+    // Whoever signed out may come back as someone else.
+    let _ = std::fs::remove_file(live_file(m));
+    Live::SignedOut
+}
+fn ask(m: Maker) -> Live {
+    match m {
+        Maker::Claude => ask_claude(),
+        Maker::Codex => ask_codex(),
+        Maker::Gemini => ask_gemini(),
+    }
+}
+/// The app server of Codex is made for other programs to ask such things. It holds the sign-in; we never see it.
+fn ask_codex() -> Live {
+    use std::io::{BufRead, Write};
+    let Some(tool) = tools(Maker::Codex).into_iter().next() else { return Live::Missing };
+    let Ok(mut p) = quietly(&tool, &["app-server"]).stdin(std::process::Stdio::piped()).spawn() else { return Live::Silent };
+    let (Some(mut to), Some(from)) = (p.stdin.take(), p.stdout.take()) else { return Live::Silent };
+    let hello = concat!(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"horizonte","title":"Horizonte","version":"1"}}}"#, "\n");
+    let then = concat!(r#"{"method":"initialized"}"#, "\n", r#"{"id":2,"method":"account/rateLimits/read"}"#, "\n");
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for l in std::io::BufReader::new(from).lines().map_while(Result::ok) {
+            if tx.send(l).is_err() {
+                break;
+            }
+        }
+    });
+    let _ = to.write_all(hello.as_bytes());
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut now = Live::Silent;
+    while let Ok(l) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        let v: serde_json::Value = serde_json::from_str(&l).unwrap_or_default();
+        if v["id"] == 1 {
+            let _ = to.write_all(then.as_bytes());
+        } else if v["id"] == 2 {
+            let trouble = v["error"]["message"].as_str().unwrap_or_default().to_lowercase();
+            now = match usage::codex_rows(&l) {
+                Some(rows) => keep(Maker::Codex, rows),
+                None if trouble.contains("authentication") => signed_out(Maker::Codex),
+                None if trouble.contains("unknown") || v["error"]["code"] == -32601 => Live::Old,
+                None => Live::Silent,
+            };
+            break;
+        }
+    }
+    // It goes by itself once nobody talks to it.
+    drop(to);
+    for _ in 0..30 {
+        if !matches!(p.try_wait(), Ok(None)) {
+            return now;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = p.kill();
     let _ = p.wait();
-    said
+    now
+}
+fn ask_gemini() -> Live {
+    let Some(tool) = tools(Maker::Gemini).into_iter().next() else { return Live::Missing };
+    // First whether anyone is signed in: without that it might want to ask.
+    match tool_says(&tool, &["login", "--status"], 20) {
+        Some((_, 1)) => return signed_out(Maker::Gemini),
+        Some((_, 0)) => {}
+        Some(_) => return Live::Old,
+        None => return Live::Silent,
+    }
+    match tool_says(&tool, &["usage", "--json"], 30) {
+        Some((s, _)) if usage::gemini_rows(&s).is_some() => keep(Maker::Gemini, usage::gemini_rows(&s).unwrap_or_default()),
+        Some((_, 2)) => Live::Old,
+        _ => Live::Silent,
+    }
 }
 /// Its own `/usage`, off the sign-in it holds itself: no question to the model, nothing used up, and we never see the sign-in.
 fn ask_claude() -> Live {
@@ -501,20 +630,17 @@ fn ask_claude() -> Live {
     let Some(tool) = tools.into_iter().find(|t| claude_says(t, &["--version"], 20).is_some_and(|v| usage::claude_answers(&v))) else { return Live::Old };
     let usage = ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--tools", "", "--no-chrome", "--max-turns", "1"];
     if let Some(rows) = claude_says(&tool, &usage, 45).as_deref().and_then(usage::claude_rows) {
-        let _ = std::fs::write(live_file(), rows);
-        return Live::Good;
+        return keep(Maker::Claude, rows);
     }
     let status = claude_says(&tool, &["auth", "status"], 20).unwrap_or_default();
     if serde_json::from_str::<serde_json::Value>(&status).is_ok_and(|v| v["loggedIn"] == false) {
-        // Whoever signed out may come back as someone else.
-        let _ = std::fs::remove_file(live_file());
-        return Live::SignedOut;
+        return signed_out(Maker::Claude);
     }
     Live::Silent
 }
 /// Ask again if it has been a while, or at once.
 pub fn live_limits(link: &Link, cfg: &smooth_core::config::Ai, at_once: bool) {
-    if !cfg.claude {
+    if !Maker::ALL.iter().any(|m| m.on(cfg)) {
         return;
     }
     {
@@ -526,42 +652,61 @@ pub fn live_limits(link: &Link, cfg: &smooth_core::config::Ai, at_once: bool) {
     }
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("live limits", move || {
-        let now = ask_claude();
-        LIVE.lock().unwrap().0 = now;
-        limits(&link, &cfg);
+        for m in Maker::ALL.into_iter().filter(|m| m.on(&cfg)) {
+            let now = ask(m);
+            LIVE.lock().unwrap().0[m as usize] = now;
+            // Each as soon as it is there; there is nothing to show from one that is not on this PC.
+            if now != Live::Missing || m == Maker::Claude {
+                limits(&link, &cfg);
+            }
+        }
         explain_limits();
     });
 }
-/// Whatever is still missing, in a window of its own where the user sees what happens: getting Claude Code, a newer one, signing in.
-pub fn connect_claude(link: &Link) {
+/// Whatever is still missing, in a window of its own where the user sees what happens: getting the tool of its maker, a newer one,
+/// signing in.
+pub fn connect(link: &Link, m: Maker) {
     static OPEN: AtomicBool = AtomicBool::new(false);
     if OPEN.swap(true, SeqCst) {
         return;
     }
     let link = link.clone();
-    thread("connect claude", move || {
+    thread("connect", move || {
         use std::os::windows::process::CommandExt;
-        let mut now = ask_claude();
+        let mut now = ask(m);
         if now.waits() {
-            let first = claude_tools().first().map(|t| t.display().to_string().replace('\'', "''"));
-            let own = "$c = \"$env:USERPROFILE\\.local\\bin\\claude.exe\"; ";
-            let get = match (&first, now) {
-                (None, _) => format!("Write-Host 'Baixando o Claude Code do site oficial...'; irm https://claude.ai/install.ps1 | iex; {own}"),
-                (Some(t), Live::Old) => format!("$c = '{t}'; Write-Host 'Atualizando o Claude Code...'; & $c update; "),
-                (Some(t), _) => format!("$c = '{t}'; "),
+            let quoted = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
+            let (what, page, own, login) = match m {
+                Maker::Claude => ("o Claude Code", "https://claude.ai/install.ps1", "$env:USERPROFILE\\.local\\bin\\claude.exe", "auth login"),
+                Maker::Codex => ("o Codex, da OpenAI,", "https://chatgpt.com/codex/install.ps1", "$env:LOCALAPPDATA\\Programs\\OpenAI\\Codex\\bin\\codex.exe", "login"),
+                Maker::Gemini => ("o Antigravity, do Google,", "https://antigravity.google/cli/install.ps1", "$env:LOCALAPPDATA\\agy\\bin\\agy.exe", "login"),
             };
-            let sign = "Write-Host ''; Write-Host 'O navegador vai abrir. Entre na sua conta do Claude e volte aqui.'; & $c auth login; Write-Host ''; Read-Host 'Pronto. Aperte Enter para fechar'";
-            let script = if now == Live::Old { format!("{get}$s = & $c auth status | Out-String; if ($s -match '\"loggedIn\": *false') {{ {sign} }}") } else { format!("{get}{sign}") };
+            let name = ["claude", "codex", "agy"][m as usize];
+            // A process of its own: an installer may end the one it runs in.
+            let get = format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -Command 'irm {page} | iex'; ");
+            // The installer may have put it on a path this window does not know yet.
+            let find = format!(
+                "$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path; $c = \"{own}\"; if (!(Test-Path $c)) {{ $c = (Get-Command {name} -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }}; if ($c) {{ Set-Content -Encoding UTF8 -LiteralPath '{}' $c }}; ",
+                quoted(&told_file(m))
+            );
+            let sign = format!("if ($c) {{ Write-Host ''; Write-Host 'O navegador vai abrir. Entre na sua conta e volte aqui.'; & $c {login} }} else {{ Write-Host 'Nao deu certo baixar. Tente de novo mais tarde.' }}; ");
+            let first = tools(m).first().map(|t| format!("$c = '{}'; ", quoted(t)));
+            let script = match (first, now) {
+                (None, _) => format!("Write-Host 'Baixando {what} do site oficial...'; {get}{find}{sign}"),
+                (Some(t), Live::Old) if m != Maker::Codex => format!("{t}Write-Host 'Atualizando {what}...'; & $c update; "),
+                (Some(_), Live::Old) => format!("Write-Host 'Atualizando {what}...'; {get}{find}"),
+                (Some(t), _) => format!("{t}{sign}"),
+            } + "Write-Host ''; Read-Host 'Aperte Enter para fechar'";
             // CREATE_NEW_CONSOLE
-            if let Ok(mut p) = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &script]).creation_flags(0x10).spawn() {
+            if let Ok(mut p) = std::process::Command::new("powershell.exe").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]).creation_flags(0x10).spawn() {
                 let _ = p.wait();
             }
-            now = ask_claude();
+            now = ask(m);
         }
-        *LIVE.lock().unwrap() = (now, Some(Instant::now()));
+        LIVE.lock().unwrap().0[m as usize] = now;
         OPEN.store(false, SeqCst);
         explain_limits();
-        link.send(Msg::ClaudeSigned(now));
+        link.send(Msg::Signed(m, now));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
@@ -575,13 +720,23 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
-            let f = live_file();
-            all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude_live(&t, age(&f)?)));
+        }
+        let live = |m: Maker, read: fn(&str, i64) -> Option<Plan>| {
+            let f = live_file(m);
+            std::fs::read_to_string(&f).ok().and_then(|t| read(&t, age(&f)?))
+        };
+        if cfg.claude {
+            all.extend(live(Maker::Claude, usage::claude_live));
+        }
+        if cfg.gemini {
+            all.extend(live(Maker::Gemini, usage::gemini_live));
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
+            // Not from before another account signed in.
+            all.extend(live(Maker::Codex, usage::codex_live).filter(|p| codex_since.is_some_and(|t| p.seen >= t)));
         }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
@@ -606,7 +761,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "gemini" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
@@ -638,9 +794,13 @@ pub fn explain_limits() {
     thread("explain limits", || {
         let mut out = format!("{}\n", date::stamp(os::util::local_now()));
         let old = |p: &std::path::Path| age(p).map_or("?".into(), |a| format!("{} min", (os::util::now() - a) / 60));
-        out += &format!("Ao vivo: {:?}, {}\n", LIVE.lock().unwrap().0, if live_file().exists() { old(&live_file()) } else { "sem leitura".into() });
-        for t in claude_tools() {
-            out += &format!("  {}\n", t.display());
+        let stand = LIVE.lock().unwrap().0;
+        for m in Maker::ALL {
+            let f = live_file(m);
+            out += &format!("{} ao vivo: {:?}, {}\n", m.name(), stand[m as usize], if f.exists() { old(&f) } else { "sem leitura".into() });
+            for t in tools(m) {
+                out += &format!("  {}\n", t.display());
+            }
         }
         out += &format!("Claude Code: {}\n", if claude_file().exists() { old(&claude_file()) } else { "nada recebido".into() });
         for d in claude_dirs().unwrap_or_default() {

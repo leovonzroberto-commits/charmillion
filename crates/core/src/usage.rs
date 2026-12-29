@@ -191,6 +191,48 @@ pub fn claude_live(rows: &str, seen: i64) -> Option<Plan> {
         .collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
+/// What the app server of Codex answers to `account/rateLimits/read`: its limits, only those.
+pub fn codex_rows(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let r = v.pointer("/result/rateLimits")?;
+    let out = serde_json::json!({ "primary": r.get("primary"), "secondary": r.get("secondary") });
+    codex_live(&out.to_string(), 0).map(|_| out.to_string())
+}
+pub fn codex_live(rows: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(rows).ok()?;
+    let win = |k: &str, else_: i64| {
+        let w = v.get(k).filter(|w| w.is_object())?;
+        let length = num(w, &["windowDurationMins"]).map_or(else_, |m| length(Some(m)));
+        Some(Window { label: String::new(), used: num(w, &["usedPercent"])?.clamp(0.0, 100.0) as f32, resets_at: num(w, &["resetsAt"]).map_or(0, secs), length })
+    };
+    let windows: Vec<_> = [win("primary", 5 * 3600), win("secondary", 7 * DAY)].into_iter().flatten().collect();
+    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+}
+/// What `agy usage --json` prints: its groups of models, only those.
+pub fn gemini_rows(answer: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(answer.trim().trim_start_matches('\u{feff}')).ok()?;
+    let groups = v.pointer("/command/data/groups")?.to_string();
+    gemini_live(&groups, 0).map(|_| groups)
+}
+/// The models of Google first; the ones it lends from others have limits of their own.
+pub fn gemini_live(groups: &str, seen: i64) -> Option<Plan> {
+    let groups: Vec<Value> = serde_json::from_str(groups).ok()?;
+    let mut windows = vec![];
+    for g in &groups {
+        let name = g.get("name").and_then(Value::as_str).unwrap_or_default();
+        for b in g.get("buckets").and_then(Value::as_array).into_iter().flatten() {
+            let text = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or_default();
+            let Some(left) = num(b, &["remaining_fraction"]) else { continue };
+            let short = text("window") == "5h" || text("id").ends_with("5h");
+            let google = text("id").starts_with("gemini") || name.to_lowercase().contains("gemini");
+            let label = if google { String::new() } else { format!("{}, {}", name.trim_end_matches(" models").trim_end_matches(" Models"), if short { "5 h" } else { "semana" }) };
+            let used = ((1.0 - left).clamp(0.0, 1.0) * 100.0) as f32;
+            windows.push(Window { label, used, resets_at: b.get("reset_time").and_then(moment).unwrap_or(0), length: if short { 5 * 3600 } else { 7 * DAY } });
+        }
+    }
+    windows.sort_by_key(|w| (!w.label.is_empty(), w.length));
+    (!windows.is_empty()).then(|| Plan { id: "gemini".into(), name: "Gemini".into(), maker: "Gemini".into(), windows, seen, spare: 0 })
+}
 /// Whether `claude --version` names one that answers with rows: 2.1.273 was the first.
 pub fn claude_answers(version: &str) -> bool {
     let mut n = version.trim().split(|c: char| !c.is_ascii_digit()).map(|x| x.parse::<u32>().unwrap_or(0));
@@ -357,6 +399,19 @@ mod tests {
         assert_eq!((p.windows[0].resets_at, p.seen), (1798513200, 7));
         assert!(claude_rows(r#"{"usage_report":{"rate_limits":null}}"#).is_none() && claude_rows("Unknown command").is_none());
         assert!(claude_answers("2.1.273 (Claude Code)") && claude_answers("2.2.0") && !claude_answers("2.1.80 (Claude Code)") && !claude_answers(""));
+    }
+    #[test]
+    fn reads_the_answers_of_codex_and_antigravity() {
+        let r = codex_rows(r#"{"id":2,"result":{"accountId":"x","rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1730950800},"secondary":{"usedPercent":5,"windowDurationMins":10080,"resetsAt":null}}}}"#).unwrap();
+        assert!(!r.contains("accountId"));
+        let p = codex_live(&r, 9).unwrap();
+        assert_eq!(p.windows.iter().map(|w| (w.used, w.length, w.resets_at)).collect::<Vec<_>>(), [(42.0, 18000, 1730950800), (5.0, 7 * DAY, 0)]);
+        assert!(codex_rows(r#"{"id":1,"result":{}}"#).is_none());
+        let r = gemini_rows(r#"{"command":{"name":"usage","data":{"groups":[{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1}]},{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-29T03:00:00Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.5}]}]}}}"#).unwrap();
+        let p = gemini_live(&r, 9).unwrap();
+        assert_eq!(p.windows.iter().map(|w| (w.label.as_str(), w.used, w.length)).collect::<Vec<_>>(), [("", 50.0, 18000), ("", 25.0, 7 * DAY), ("Claude and GPT, semana", 0.0, 7 * DAY)]);
+        assert_eq!(p.windows[1].resets_at, 1798513200);
+        assert!(gemini_rows("not signed in").is_none());
     }
     #[test]
     fn reads_the_claude_app() {

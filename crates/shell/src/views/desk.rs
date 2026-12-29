@@ -30,7 +30,7 @@ fn age(st: &State) -> Option<i64> {
 const OLD: i64 = 45 * 60;
 fn limits(st: &State) -> Vec<(String, Window, i64)> {
     let now = utc(st);
-    super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now), p.seen))).take(4).collect()
+    super::widgets::plans(st).flat_map(|p| p.windows.iter().take(2).map(move |w| (p.maker.clone(), w.current(now), p.seen))).take(6).collect()
 }
 
 /// Where a folder is, by the names Windows itself uses: they hold wherever the user moved them.
@@ -46,7 +46,7 @@ pub fn name(i: DeskItem) -> (&'static str, &'static str, char) {
         DeskItem::Agenda => ("Agenda", "Os compromissos de hoje", g::CALENDAR),
         DeskItem::Todo => ("Tarefas", "Marque como feito com um clique", g::TODO),
         DeskItem::System => ("Computador", "Processador, memória e disco", g::SPEED),
-        DeskItem::Ai => ("Limites de IA", "Claude, Claude Code e Codex deste PC", g::BOLT),
+        DeskItem::Ai => ("Limites de IA", "Claude, ChatGPT e Gemini juntos", g::BOLT),
         DeskItem::Notes => ("Notificações", "As últimas, com apagar e limpar tudo", g::BELL),
         DeskItem::Quick => ("Atalhos", "Arquivos, Documentos, Downloads e Imagens", g::FOLDER),
     }
@@ -221,9 +221,11 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             let to = Act::Open(What::Settings(Page::Ai));
             // Numbers from before the limit started over say nothing about it.
             let page = Act::Url(USAGE.into());
-            let waits = st.found.live.waits() && st.cfg.ai.claude;
+            let live = &st.found.live;
+            // Whoever does well with another one need not be told about this one all the time.
+            let waits = st.cfg.ai.claude && live[0].waits() && (v.iter().any(|x| x.0 == "Claude") || !live.contains(&crate::jobs::Live::Good));
             if v.is_empty() {
-                return quiet(ui, all, g::BOLT, "Limites de IA", "Clique para conectar o Claude", if waits { Act::ClaudeConnect } else { to });
+                return quiet(ui, all, g::BOLT, "Limites de IA", "Conecte Claude, ChatGPT ou Gemini", to);
             }
             let left = st.cfg.ai.count == Count::Left;
             heading(ui, &mut a, "Limites de IA", if left { "quanto resta" } else { "quanto usou" }, Act::Open(What::Widget(Island::Ai)));
@@ -231,14 +233,14 @@ pub fn draw(ui: &mut Ui, i: DeskItem) {
             let foot = rect(a.x, all.bottom() - PAD - 13.0, a.w, 17.0);
             if waits {
                 ui.text("Conectar o Claude para ler ao vivo", foot, 11.5, 600, c.accent);
-                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Conectar o Claude", 9.0, Act::ClaudeConnect);
+                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Conectar o Claude", 9.0, Act::AiConnect(crate::jobs::Maker::Claude));
             } else if old > OLD {
                 ui.text(&format!("Lido há {}. Ver os limites no site", span(old)), foot, 11.5, 400, c.warn);
                 ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Ver os limites no site do Claude", 9.0, page);
             } else {
                 let when = if old < 90 { "agora".to_string() } else { format!("há {}", span(old)) };
                 ui.text(&format!("Atualizado {when}"), foot, 11.5, 400, c.faint);
-                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Ler os limites agora", 9.0, Act::ClaudeAsk);
+                ui.spot(rect(foot.x - 6.0, foot.y - 4.0, foot.w + 12.0, 25.0), "Ler os limites agora", 9.0, Act::AiAsk);
             }
             let now = utc(st);
             for (who, w, seen) in v {

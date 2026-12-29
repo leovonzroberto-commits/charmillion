@@ -267,9 +267,9 @@ pub enum Act {
     SaveBar,
     /// Wait for the keys that are to do this from now on.
     Record(Shortcut),
-    /// Have Claude Code tell the limits: sign in to it first if need be, or ask it again.
-    ClaudeConnect,
-    ClaudeAsk,
+    /// Have one of the makers tell the limits: sign in first if need be. Or ask all again.
+    AiConnect(crate::jobs::Maker),
+    AiAsk,
     /// Take a picture of the screen.
     Snip,
     /// Show this folder in the file manager; empty: where it was last.

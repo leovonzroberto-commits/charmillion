@@ -1193,11 +1193,11 @@ impl App {
                 }
                 self.limits();
             }
-            Msg::ClaudeSigned(how) => {
+            Msg::Signed(m, how) => {
                 match how {
-                    jobs::Live::Good => self.say("Claude conectado", "Os limites agora são lidos ao vivo, a cada 5 minutos"),
-                    jobs::Live::Silent => self.say("O Claude não informou os limites", "Vou tentar de novo em 5 minutos"),
-                    _ => self.say("O Claude ainda não está conectado", "Clique em Conectar para tentar de novo"),
+                    jobs::Live::Good => self.say(&format!("Conectado: {}", m.name()), "Os limites agora são lidos ao vivo, a cada 5 minutos"),
+                    jobs::Live::Silent => self.say(&format!("{} não informou os limites", m.name()), "Vou tentar de novo em 5 minutos"),
+                    _ => self.say(&format!("Ainda não conectado: {}", m.name()), "Clique em Conectar para tentar de novo"),
                 }
                 self.after(Tick::Limits, 0);
             }
