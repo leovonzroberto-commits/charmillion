@@ -136,6 +136,8 @@ pub enum Field {
     Folder,
     /// The search in a folder or among files.
     Find,
+    /// What a look of the bar is to be called.
+    Layout,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +257,8 @@ pub enum Act {
     FolderEdit,
     /// Take a folder off the desktop; what it points at stays.
     FolderUndo(usize),
+    /// Keep the bar as it looks now, under the name that was typed.
+    SaveBar,
     /// Take a picture of the screen.
     Snip,
     /// Show this folder in the file manager; empty: where it was last.

@@ -20,7 +20,26 @@ choice!(
     /// How the bar is laid out. `Vidro`: islands of glass, apps on the left. `Horizonte`: no glass, a line, the pill at the other edge.
     /// `Doca`: one piece of glass with everything in it. `Aba`: the same, grown out of the edge. `Faixa`: from side to side.
     /// `Central`: the pill at the left end, the apps in the middle. `Blocos`: like `Vidro` with square corners. `Livre`: only the pill has glass.
-    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre }
+    /// `Degrau`: one piece whose middle is higher. `Topo`: the pill hangs from the other edge. `Moldura`: a frame around the
+    /// screen. `Lateral`: upright, at one side. `Bolhas`: a bubble for each app. `Console`: tall, with names, music and gauges.
+    /// `Canto`: all of it in one corner. `Letras`: names instead of icons.
+    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras }
+);
+choice!(
+    /// Where a bar that does not fill the screen goes. `Lateral` and `Canto` take `Center` for the left.
+    Align { Center, Left, Right }
+);
+choice!(
+    /// `Auto`: as the model has them.
+    Corners { Auto, Square, Soft, Round }
+);
+choice!(
+    /// What shows that an app is open.
+    Mark { Dot, Line, Glow }
+);
+choice!(
+    /// How much of the accent colour is in the glass.
+    Hue { Neutral, Light, Strong }
 );
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -89,9 +108,18 @@ impl Size {
 }
 
 impl Model {
+    /// The pill is at the edge across from everything else.
+    pub fn split(self) -> bool {
+        matches!(self, Model::Horizonte | Model::Topo)
+    }
+    /// Dragging along the bar makes no sense where it does not lie flat, or has no icons.
+    pub fn fixed(self) -> bool {
+        matches!(self, Model::Lateral | Model::Canto | Model::Letras)
+    }
     /// The islands lie on one piece of glass.
     pub fn one_piece(self) -> bool {
-        matches!(self, Model::Doca | Model::Aba | Model::Faixa)
+        use Model::*;
+        matches!(self, Doca | Aba | Faixa | Degrau | Topo | Moldura | Lateral | Console | Canto)
     }
 }
 
@@ -205,6 +233,9 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// The edge of the glass in the accent colour.
+    pub rim: bool,
+    pub hue: Hue,
     /// The theme chosen in the gallery, if any.
     pub gallery: String,
     pub mine: Mine,
@@ -226,6 +257,11 @@ pub struct Mine {
 #[serde(default)]
 pub struct Bar {
     pub model: Model,
+    pub align: Align,
+    pub corners: Corners,
+    pub mark: Mark,
+    /// Looks of the bar the user put together and gave a name.
+    pub saved: Vec<Saved>,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -377,6 +413,8 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            rim: false,
+            hue: Hue::Neutral,
             gallery: String::new(),
             mine: Mine::default(),
         }
@@ -387,6 +425,10 @@ impl Default for Bar {
         use Island::*;
         Self {
             model: Model::Doca,
+            align: Align::Center,
+            corners: Corners::Auto,
+            mark: Mark::Dot,
+            saved: vec![],
             edge: Edge::Bottom,
             order: vec![Apps, Pill, Status],
             all_screens: true,
@@ -476,6 +518,56 @@ impl Desk {
                 f.items.push(i);
             }
         }
+    }
+}
+
+/// Everything that makes up the looks of the bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub name: String,
+    pub model: Model,
+    pub edge: Edge,
+    pub align: Align,
+    pub corners: Corners,
+    pub mark: Mark,
+    pub rim: bool,
+    pub hue: Hue,
+    pub icon_size: f32,
+    pub magnify: bool,
+    pub accent: String,
+    pub tint: f32,
+    pub theme: Theme,
+}
+impl Saved {
+    pub fn of(name: &str, c: &Config) -> Saved {
+        let (b, l) = (&c.bar, &c.look);
+        Saved {
+            name: name.into(),
+            model: b.model,
+            edge: b.edge,
+            align: b.align,
+            corners: b.corners,
+            mark: b.mark,
+            rim: l.rim,
+            hue: l.hue,
+            icon_size: b.icon_size,
+            magnify: b.magnify,
+            accent: l.accent.clone(),
+            tint: l.tint,
+            theme: l.theme,
+        }
+    }
+    pub fn apply(&self, c: &mut Config) {
+        let b = &mut c.bar;
+        (b.model, b.edge, b.align, b.corners, b.mark) = (self.model, self.edge, self.align, self.corners, self.mark);
+        (b.icon_size, b.magnify) = (self.icon_size, self.magnify);
+        (c.look.rim, c.look.hue, c.look.tint, c.look.theme) = (self.rim, self.hue, self.tint, self.theme);
+        c.look.accent.clone_from(&self.accent);
+    }
+    /// Whether the bar looks like this now.
+    pub fn on(&self, c: &Config) -> bool {
+        *self == Saved::of(&self.name, c)
     }
 }
 
@@ -707,5 +799,19 @@ mod tests {
         assert_eq!(c.desk.items, Desk::default().items);
         // Settings of a version without widgets get them.
         assert!(toml::from_str::<Config>("").unwrap().desk.on);
+    }
+    #[test]
+    fn a_saved_bar_comes_back() {
+        let mut c = Config::default();
+        (c.bar.model, c.bar.align, c.look.hue, c.look.rim) = (Model::Degrau, Align::Left, Hue::Strong, true);
+        c.look.accent = "#8ff0c8".into();
+        let s = Saved::of("Meu", &c);
+        c.bar.saved.push(s.clone());
+        c = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert!(s.on(&c));
+        let mut d = Config::default();
+        assert!(!s.on(&d));
+        s.apply(&mut d);
+        assert!(s.on(&d));
     }
 }

@@ -24,6 +24,13 @@ pub enum Align {
     Right,
 }
 
+/// A step of an outline: straight to a point, or by two others in a curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pen {
+    Line(f32, f32),
+    Curve(f32, f32, f32, f32, f32, f32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
     pub size: f32,
@@ -275,6 +282,32 @@ impl<'a> Painter<'a> {
             build(&s);
             s.Close().ok()?;
             Some(g)
+        }
+    }
+    /// A shape of lines and curves, closed. Where two outlines lie in each other, the inner one is a hole.
+    pub fn outline(&self, all: &[&[Pen]], fill: Color, line: Color, width: f32) {
+        let g = self.path(|s| unsafe {
+            for one in all {
+                let Some(Pen::Line(x, y)) = one.first() else { continue };
+                s.BeginFigure(v2(*x, *y), D2D1_FIGURE_BEGIN_FILLED);
+                for p in &one[1..] {
+                    match *p {
+                        Pen::Line(x, y) => s.AddLine(v2(x, y)),
+                        Pen::Curve(a, b, c, d, x, y) => s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(a, b), point2: v2(c, d), point3: v2(x, y) }),
+                    }
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        });
+        if let Some(g) = g {
+            unsafe {
+                if let Some(b) = self.brush(fill) {
+                    self.dc.FillGeometry(&g, &b, None);
+                }
+                if let Some(b) = self.brush(line) {
+                    self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round);
+                }
+            }
         }
     }
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.

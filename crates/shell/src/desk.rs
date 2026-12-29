@@ -91,12 +91,20 @@ fn free(taken: &[(What, Rect)], s: (f32, f32), w: f32, top: f32, bottom: f32, fr
 fn places(st: &State, w: f32, h: f32) -> Vec<(What, Rect)> {
     let cfg = &st.cfg;
     let (mut top, mut bottom) = (EDGE, h - EDGE);
-    if cfg.bar.edge == Edge::Top || cfg.bar.model == Model::Horizonte {
-        top = layout::STRIP + GAP;
+    let (room, model) = (layout::reach(st).max(layout::STRIP) + GAP, cfg.bar.model);
+    // In a corner it is only in the way of what is at that side.
+    let room = if model == Model::Canto { layout::STRIP + GAP } else { room };
+    if model != Model::Lateral {
+        if cfg.bar.edge == Edge::Top || model.split() {
+            top = if cfg.bar.edge == Edge::Top { room } else { layout::STRIP + GAP };
+        }
+        if cfg.bar.edge == Edge::Bottom || model == Model::Topo {
+            bottom = h - if cfg.bar.edge == Edge::Bottom { room } else { layout::STRIP + GAP };
+        }
     }
-    if cfg.bar.edge == Edge::Bottom {
-        bottom = h - layout::STRIP - GAP;
-    }
+    let column = layout::column(st);
+    // Next to an upright bar everything begins further in.
+    let (shift, w) = (if column == Some(true) { layout::COLUMN } else { 0.0 }, w - if column.is_some() { layout::COLUMN } else { 0.0 });
     let cards: Vec<_> = cfg.desk.items.iter().map(|i| (What::Desk(*i), views::desk::height(st, *i))).collect();
     let mut v = columns(&cards, w, top, bottom, cfg.desk.left);
     let mut loose = vec![];
@@ -113,6 +121,13 @@ fn places(st: &State, w: f32, h: f32) -> Vec<(What, Rect)> {
         let k = n as f32 % 8.0;
         let r = free(&v, s, w, top, bottom, EDGE + ICONS).unwrap_or(rect(EDGE + ICONS + k * 44.0, top + k * 36.0, s.0, s.1));
         v.push((What::Tile(n), r));
+    }
+    // A folder the user has put somewhere is there already.
+    for (what, r) in v.iter_mut() {
+        let own = matches!(what, What::Tile(n) if st.carry.is_some_and(|c| c.0 == *n) || cfg.desk.folders.get(*n).is_some_and(|f| f.at.is_some()));
+        if !own {
+            r.x += shift;
+        }
     }
     v
 }

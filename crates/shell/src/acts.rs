@@ -274,6 +274,21 @@ impl App {
                     self.say("Copiado", "Use Colar na pasta de destino");
                 }
             }
+            Act::SaveBar => {
+                let typed = self.st.draft(Field::Layout).trim().to_string();
+                self.set(|c| {
+                    let mut name = if typed.is_empty() { format!("Meu layout {}", c.bar.saved.len() + 1) } else { typed };
+                    name.truncate(name.char_indices().nth(28).map_or(name.len(), |x| x.0));
+                    let new = smooth_core::config::Saved::of(&name, c);
+                    match c.bar.saved.iter_mut().find(|s| s.name == name) {
+                        Some(old) => *old = new,
+                        None => c.bar.saved.push(new),
+                    }
+                });
+                self.st.drafts.remove(&Field::Layout);
+                self.set_field(None);
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
             Act::Snip => {
                 self.close(false);
                 self.snip(true);
@@ -824,6 +839,10 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Layout => {
+                let at = self.keyboard();
+                self.act(Act::SaveBar, at);
+            }
             Field::Find => {
                 if let Some(act) = self.find_first() {
                     let at = self.keyboard();

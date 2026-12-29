@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DeskItem, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DeskItem, DiskShows, Edge, Glass, Hide, Hue, Island, Model, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -507,7 +507,7 @@ impl App {
         // On the desktop a look every now and then is enough.
         let desk = self.visible && !self.game && self.st.cfg.desk.shows(DeskItem::System);
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let bar_stats = bar && self.st.cfg.bar.order.iter().any(measured);
+        let bar_stats = bar && self.st.cfg.bar.order.iter().any(measured) || bar && self.st.cfg.bar.model == Model::Console;
         let stats = widget.is_some_and(|i| measured(&i)) || bar_stats || desk;
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -1280,7 +1280,19 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let mut pal = Palette::new(dark, accent, cfg.look.tint);
+        // The glass itself may have some of the accent in it.
+        let share = match cfg.look.hue {
+            Hue::Neutral => 0.0,
+            Hue::Light => 0.16,
+            Hue::Strong => 0.34,
+        };
+        let dye = |c: Color| c.mix(accent, share).alpha(c.a);
+        (pal.tint, pal.solid) = ((dye(pal.tint.0), dye(pal.tint.1)), dye(pal.solid));
+        if cfg.look.rim {
+            pal.rim = pal.accent.alpha(0.85);
+        }
+        self.st.pal = pal;
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -2243,7 +2255,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.align)
         };
         if g(&was) != g(&now) {
             self.take_over();

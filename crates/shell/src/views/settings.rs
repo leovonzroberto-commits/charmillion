@@ -108,6 +108,46 @@ fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent
             dots(pic.x + 12.0, y + 4.0);
             ui.p.fill(rect(pic.cx() - 19.0, y, 38.0, 8.0), 4.0, glass);
         }
+        Model::Degrau => {
+            ui.p.fill(rect(pic.cx() - 56.0, y + 2.0, 36.0, 12.0), 3.0, glass);
+            ui.p.fill(rect(pic.cx() + 20.0, y + 2.0, 36.0, 12.0), 3.0, glass);
+            ui.p.fill(rect(pic.cx() - 21.0, y - 7.0, 42.0, 21.0), 6.0, glass);
+            dots(pic.cx() - 50.0, y + 8.0);
+            ui.p.fill(rect(pic.cx() - 9.0, y + 1.0, 18.0, 3.0), 1.5, accent);
+        }
+        Model::Topo => {
+            ui.p.fill(rect(pic.cx() - 22.0, pic.y, 44.0, 10.0), 5.0, glass);
+            ui.p.fill(rect(pic.cx() - 34.0, y - 2.0, 68.0, 11.0), 5.0, glass);
+            dots(pic.cx() - 11.0, y + 3.5);
+        }
+        Model::Moldura => {
+            ui.p.stroke(Rect { x: pic.x + 1.5, y: pic.y + 1.5, w: pic.w - 3.0, h: pic.h - 3.0 }, 11.0, 3.0, glass);
+            ui.p.fill(rect(pic.x + 2.0, y, pic.w - 4.0, 12.0), 3.0, glass);
+            dots(pic.x + 14.0, y + 6.0);
+        }
+        Model::Lateral => {
+            ui.p.fill(rect(pic.x + 6.0, pic.y + 6.0, 12.0, pic.h - 12.0), 5.0, glass);
+            (0..4).for_each(|k| ui.p.circle(pic.x + 12.0, pic.y + 14.0 + k as f32 * 7.0, 2.0, if k == 0 { accent } else { smooth_core::color::Color::WHITE.alpha(0.85) }));
+        }
+        Model::Bolhas => (0..6).for_each(|k| {
+            ui.p.circle(pic.cx() - 32.0 + k as f32 * 13.0, y + 3.0, 5.0, glass);
+            ui.p.circle(pic.cx() - 32.0 + k as f32 * 13.0, y + 3.0, 2.0, if k == 0 { accent } else { smooth_core::color::Color::WHITE.alpha(0.85) });
+        }),
+        Model::Console => {
+            ui.p.fill(rect(pic.x + 10.0, y - 8.0, pic.w - 20.0, 18.0), 6.0, glass);
+            ui.p.fill(rect(pic.x + 17.0, y - 3.0, 18.0, 4.0), 2.0, accent);
+            dots(pic.cx() - 11.0, y + 1.0);
+        }
+        Model::Canto => {
+            ui.p.fill(rect(pic.x, pic.bottom() - 27.0, 62.0, 27.0), 9.0, glass);
+            ui.p.fill(rect(pic.x + 9.0, pic.bottom() - 21.0, 18.0, 4.0), 2.0, accent);
+            dots(pic.x + 11.0, pic.bottom() - 9.0);
+        }
+        Model::Letras => {
+            let ink = smooth_core::color::Color::WHITE.alpha(0.75);
+            ui.p.fill(rect(pic.x + 10.0, y - 3.0, pic.w - 20.0, 1.0), 0.0, ink.alpha(0.4));
+            (0..4).for_each(|k| ui.p.fill(rect(pic.x + 12.0 + k as f32 * 21.0, y + 4.0, 15.0, 2.5), 1.0, if k == 0 { accent } else { ink }));
+        }
         _ => {
             for (x, w) in ends {
                 ui.p.fill(rect(x, y, w, 8.0), if m == Model::Blocos { 1.5 } else { 4.0 }, glass);
@@ -203,7 +243,15 @@ impl List<'_, '_, '_> {
     /// The gallery: a small picture of each theme, with its bar.
     /// The models of the bar, to choose from by their looks.
     fn models(&mut self) {
-        const ALL: [(Model, &str, &str); 8] = [
+        const ALL: [(Model, &str, &str); 16] = [
+            (Model::Degrau, "Degrau", "Relógio mais alto no meio"),
+            (Model::Topo, "Topo", "Ilha pendurada em cima"),
+            (Model::Moldura, "Moldura", "Contorno em volta da tela"),
+            (Model::Lateral, "Lateral", "Em pé, ao lado"),
+            (Model::Bolhas, "Bolhas", "Uma bolha por app"),
+            (Model::Console, "Console", "Alta, com tudo à vista"),
+            (Model::Canto, "Canto", "Tudo num canto só"),
+            (Model::Letras, "Letras", "Só nomes, sem ícones"),
             (Model::Doca, "Doca", "Uma peça só, no meio"),
             (Model::Aba, "Aba", "Nasce da borda da tela"),
             (Model::Faixa, "Faixa", "De ponta a ponta"),
@@ -388,6 +436,33 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section("Modelo");
             l.models();
+            l.section("Monte a sua");
+            if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console) {
+                l.pick("Alinhamento", "", picks!(cfg.bar.align, bar.align; "Esquerda" => Align::Left, "Centro" => Align::Center, "Direita" => Align::Right));
+            }
+            if matches!(cfg.bar.model, Model::Lateral | Model::Canto) {
+                let right = cfg.bar.align == Align::Right;
+                l.pick("Lado da tela", "", &[("Esquerda", !right, Rc::new(|c: &mut Config| c.bar.align = Align::Left) as Change), ("Direita", right, Rc::new(|c: &mut Config| c.bar.align = Align::Right) as Change)]);
+            }
+            if !matches!(cfg.bar.model, Model::Faixa | Model::Moldura | Model::Degrau) {
+                l.pick("Cantos", "", picks!(cfg.bar.corners, bar.corners; "Do layout" => Corners::Auto, "Retos" => Corners::Square, "Suaves" => Corners::Soft, "Redondos" => Corners::Round));
+            }
+            l.pick("Cor do vidro", "Mistura a cor do tema no vidro", picks!(cfg.look.hue, look.hue; "Neutra" => Hue::Neutral, "Leve" => Hue::Light, "Forte" => Hue::Strong));
+            l.toggle("Contorno colorido", "A borda do vidro na cor do tema", cfg.look.rim, |c| c.look.rim ^= true);
+            if !matches!(cfg.bar.model, Model::Bolhas | Model::Console | Model::Letras | Model::Lateral) {
+                l.pick("Sinal de app aberto", "", picks!(cfg.bar.mark, bar.mark; "Ponto" => Mark::Dot, "Traço" => Mark::Line, "Fundo" => Mark::Glow));
+            }
+            l.section("Meus layouts");
+            l.field("Nome", "Guarda estilo, lado, cantos, cores e ícones", Field::Layout, "Ex.: Trabalho");
+            l.button("Salvar a barra como está agora", "Com um nome que já existe, atualiza aquele", "Salvar", Act::SaveBar);
+            for (n, s) in cfg.bar.saved.iter().enumerate() {
+                let (on, look) = (s.on(cfg), s.clone());
+                l.choose(&s.name, "", &[("Usar".into(), on, Act::Set(Rc::new(move |c| look.apply(c)))), ("Apagar".into(), false, Act::Set(Rc::new(move |c| {
+                    if n < c.bar.saved.len() {
+                        c.bar.saved.remove(n);
+                    }
+                })))]);
+            }
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);

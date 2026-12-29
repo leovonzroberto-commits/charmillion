@@ -261,6 +261,18 @@ impl Strip {
         });
         Strip { hwnd }
     }
+    /// The same at one side of the screen.
+    pub fn set_side(&self, m: &crate::util::Monitor, left: bool, width: i32) {
+        let (from, to) = if left { (m.x, m.x + width) } else { (m.x + m.w - width, m.x + m.w) };
+        let rc = RECT { left: from, top: m.y, right: to, bottom: m.y + m.h };
+        let hwnd = self.hwnd;
+        ask(move || {
+            let mut d = data(crate::util::hwnd(hwnd));
+            d.uEdge = if left { ABE_LEFT } else { ABE_RIGHT };
+            d.rc = rc;
+            unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+        });
+    }
     pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
         let rc = strip_rect(m, top, height);
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
