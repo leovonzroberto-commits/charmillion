@@ -4,9 +4,9 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+pub const REPO: &str = "leovonzroberto-commits/charmillion";
 /// The file of a release that is the program.
-const FILE: &str = "horizonte.exe";
+const FILE: &str = "charmillion.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
@@ -73,6 +73,30 @@ pub fn read(json: &str) -> Option<Release> {
         && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
+}
+
+/// One version in the history of this program.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Past {
+    pub version: Version,
+    pub date: String,
+    pub notes: Vec<Note>,
+}
+/// All versions, the newest first, as told in `notas.md`.
+pub fn history() -> Vec<Past> {
+    let text = include_str!("notas.md").replace('\r', "");
+    text.split("\n## ").skip(1).filter_map(|p| {
+        let (head, body) = p.split_once('\n')?;
+        let (v, date) = head.split_once('|')?;
+        Some(Past { version: Version::parse(v)?, date: date.trim().into(), notes: notes(body) })
+    }).collect()
+}
+impl Release {
+    /// The version that is running, with nothing to fetch.
+    pub fn here() -> Option<Release> {
+        let p = history().into_iter().next()?;
+        Some(Release { version: Version::own(), notes: p.notes, url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() })
+    }
 }
 
 /// The Markdown of a release as plain lines.
@@ -155,12 +179,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/leovonzroberto-commits/charmillion/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
-                "name": "horizonte.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/horizonte.exe",
+                "name": "charmillion.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "url": "https://api.github.com/repos/leovonzroberto-commits/charmillion/releases/assets/1",
+                "browser_download_url": "https://github.com/leovonzroberto-commits/charmillion/releases/download/v0.3.0/charmillion.exe",
             }],
         });
         change(&mut v);
@@ -177,6 +201,16 @@ mod tests {
         }
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
     }
+    /// No version leaves without its number and its notes.
+    #[test]
+    fn every_version_has_notes() {
+        let all = history();
+        assert_eq!(all[0].version, Version::own());
+        assert_eq!(all.len(), include_str!("notas.md").matches("\n## ").count());
+        assert!(all.windows(2).all(|w| w[0].version > w[1].version));
+        assert!(all.iter().all(|p| !p.date.is_empty() && p.notes.iter().any(|n| matches!(n, Note::Item(_)))));
+        assert_eq!(Release::here().unwrap().notes, all[0].notes);
+    }
     #[test]
     fn a_release() {
         let r = answer(|_| {}).unwrap();
@@ -192,8 +226,8 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/horizonte.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/horizonte.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/leovonzroberto-commits/charmillion-shell/releases/download/v0.3.0/charmillion.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/leovonzroberto-commits/charmillion/releases/download/v0.3.0/charmillion.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]

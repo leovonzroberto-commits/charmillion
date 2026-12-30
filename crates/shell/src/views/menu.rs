@@ -114,7 +114,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v = vec![i(g::BELL, "Limpar notificações", Act::NotesClear), None];
             }
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Horizonte"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Charmillion"), Act::Open(What::Update)), None];
             }
             if let Some(p) = &st.parked {
                 v.push(i(g::BACK, &format!("Voltar para {}", super::title(st, p)), Act::Open(p.clone())));
@@ -136,7 +136,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::PICTURE, "Temas", Act::Open(What::Settings(Page::Themes))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
-                i(g::SCREEN, if st.full { "Mostrar a barra do Windows" } else { "Usar só o Horizonte" }, Act::Full(!st.full)),
+                i(g::SCREEN, if st.full { "Mostrar a barra do Windows" } else { "Usar só o Charmillion" }, Act::Full(!st.full)),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,

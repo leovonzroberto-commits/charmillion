@@ -150,6 +150,7 @@ pub fn text_cursor(on: bool) {
     cursor(if on { Look::Text } else { Look::Arrow });
 }
 
+/// This and the names of the windows stay as they were under the old name of the program: that way the copy from before can be asked to leave.
 fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("HorizonteShellCall")) }
 }
@@ -550,8 +551,12 @@ pub fn there() -> bool {
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
+    call_in(c, &smooth_platform::util::data_dir())
+}
+/// The copy that uses this data folder.
+pub fn call_in(c: Call, dir: &std::path::Path) -> Option<u32> {
     unsafe {
-        let h = FindWindowW(HOST, &home()).ok()?;
+        let h = FindWindowW(HOST, &HSTRING::from(dir.as_os_str())).ok()?;
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));

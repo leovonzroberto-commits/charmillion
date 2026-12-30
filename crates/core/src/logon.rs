@@ -9,7 +9,7 @@ pub fn task(user: &str, exe: &str, args: &str) -> String {
     format!(
         r#"<?xml version="1.0"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Abre o Horizonte logo depois de entrar no Windows.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Abre o Charmillion logo depois de entrar no Windows.</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -34,7 +34,7 @@ mod tests {
     use super::*;
     #[test]
     fn names_with_signs_in_them_do_not_break_it() {
-        let t = task("PC\\Ana & Zé", "C:\\Users\\Ana & Zé\\horizonte.exe", "--boot");
+        let t = task("PC\\Ana & Zé", "C:\\Users\\Ana & Zé\\charmillion.exe", "--boot");
         assert_eq!(t.matches("Ana &amp; Zé").count(), 3);
         assert!(!t.contains("Ana & "));
         for tag in ["Task", "Triggers", "Principals", "Settings", "Actions", "Exec", "Command"] {

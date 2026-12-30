@@ -69,6 +69,8 @@ pub enum Tick {
     /// What is carried hangs straight again.
     Sway,
     Doom,
+    /// What came with the update.
+    News,
     /// Offer to go on where one was.
     Resume,
     /// Behind its cover a window may come now; after that they fly again as they did.
@@ -884,6 +886,18 @@ impl App {
                     self.after(Tick::Update, LOOK);
                 }
             }
+            // After an update its notes open by themselves, once. Whoever is in the middle of something gets a word instead.
+            Tick::News => {
+                if self.st.update.release.is_none() {
+                    self.st.update.release = smooth_core::release::Release::here();
+                }
+                if self.panel().is_some() || self.quiet() || self.game {
+                    let own = Version::own().to_string();
+                    self.say_update(&tr("Charmillion is now {}").replace("{}", &own), tr("Click to see what is new"));
+                } else {
+                    self.open(What::Update, None, None);
+                }
+            }
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
@@ -1422,7 +1436,7 @@ impl App {
                 let done = clipboard::write(self.link_host(), &clipboard::Clip::Image(p));
                 match c {
                     Some(c) if self.st.cfg.feeds.clipboard && self.st.cfg.alerts.shots => self.copied(c),
-                    Some(_) => self.say("Captura salva", "Em Imagens, na pasta Capturas Horizonte"),
+                    Some(_) => self.say("Captura salva", "Em Imagens, na pasta Capturas Charmillion"),
                     None if done => self.say("Captura copiada", "Não consegui salvar o arquivo, mas dá para colar"),
                     None => self.say("A captura não funcionou", "Tente de novo"),
                 }
@@ -2730,8 +2744,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Horizonte is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Horizonte {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.after(Tick::News, 2500),
+            Some(News::Failed(v)) => self.say_update(&tr("Charmillion {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
         }
     }
@@ -2758,8 +2772,11 @@ impl App {
         let asked = u.stage == Stage::Looking;
         u.stage = Stage::Rest;
         match a {
+            // Ahead of what is published, as while it is being made.
+            Answer::Newest(r) if r.version < Version::own() => (u.release, u.looked) = (smooth_core::release::Release::here(), Some(util::local_now())),
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
+            // Nothing has been published yet: what is known is what came with the program.
+            Answer::Nothing => (u.release, u.looked) = (smooth_core::release::Release::here(), Some(util::local_now())),
             Answer::Silence => {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
@@ -2776,7 +2793,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Horizonte {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&tr("Charmillion {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.
@@ -2976,10 +2993,10 @@ impl App {
     }
 }
 
-/// Whether Horizonte should step aside for a game.
+/// Whether Charmillion should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
-/// instead of opening Horizonte's bar and Start menu underneath it.
+/// instead of opening Charmillion's bar and Start menu underneath it.
 fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: bool, front_is_shell_overlay: bool) -> bool {
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }

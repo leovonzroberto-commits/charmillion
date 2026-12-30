@@ -600,7 +600,7 @@ fn choose(windows: Vec<isize>, what: For) -> Option<(Pixels, RECT, For)> {
         JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, what, edit: None, done: None }));
 
         let hi = GetModuleHandleW(None).ok()?;
-        let name = w!("HorizonteSnip");
+        let name = w!("CharmillionSnip");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, ..Default::default() });
         let win = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, name, w!("Capturar tela"), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None);
         if let Ok(win) = win {
@@ -638,7 +638,7 @@ fn cut(all: &[u8], width: usize, r: RECT) -> Pixels {
 fn folder() -> std::path::PathBuf {
     use windows::Win32::UI::Shell::*;
     let known = unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, KNOWN_FOLDER_FLAG(0), None) }.map(util::take).ok();
-    known.map(std::path::PathBuf::from).unwrap_or_else(util::data_dir).join("Capturas Horizonte")
+    known.map(std::path::PathBuf::from).unwrap_or_else(util::data_dir).join("Capturas Charmillion")
 }
 
 /// The screen is being cut: nothing of ours may come in front of it.

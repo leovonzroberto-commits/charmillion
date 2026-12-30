@@ -113,7 +113,7 @@ impl ScreenTime {
     }
 }
 
-/// Horizonte is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
+/// Charmillion is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
 pub fn forget(dir: &Path) {
     for f in ["claude.json", "crash.txt", "update.json", "timer.json"] {
         let _ = std::fs::remove_file(dir.join(f));

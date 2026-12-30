@@ -50,7 +50,7 @@ fn without<'a>(mut words: &'a [&'a str], fill: &[&str]) -> &'a [&'a str] {
 
 /// What is looked for in a search that was spoken or typed like an order: "abrir chrome" is about Chrome.
 pub fn subject(query: &str) -> String {
-    const VERBS: [&str; 14] = ["abrir", "abra", "abre", "iniciar", "procurar", "procure", "procura", "achar", "buscar", "busca", "encontrar", "onde", "cade", "horizonte"];
+    const VERBS: [&str; 14] = ["abrir", "abra", "abre", "iniciar", "procurar", "procure", "procura", "achar", "buscar", "busca", "encontrar", "onde", "cade", "charmillion"];
     let first = query.split_whitespace().next().map(plain).unwrap_or_default();
     match understand(query) {
         Order::Open(x) | Order::Find(x) if VERBS.contains(&first.as_str()) && query.split_whitespace().count() > 1 => x,
@@ -62,7 +62,7 @@ pub fn understand(said: &str) -> Order {
     let clean: String = said.chars().map(|c| if matches!(c, ',' | '!' | '?' | ';') { ' ' } else { c }).collect();
     let clean = clean.trim().trim_end_matches('.');
     let words: Vec<&str> = clean.split_whitespace().collect();
-    let words = without(&words, &["horizonte", "ei", "oi", "ola", "por", "favor", "pode", "quero", "queria", "voce", "me"]);
+    let words = without(&words, &["charmillion", "chamillion", "camaleao", "horizonte", "ei", "oi", "ola", "por", "favor", "pode", "quero", "queria", "voce", "me"]);
     if words.is_empty() {
         return Order::Nothing;
     }
@@ -173,7 +173,7 @@ mod tests {
     fn sentences_become_orders() {
         let u = understand;
         assert_eq!(u("Abrir o Google Chrome."), Order::Open("Google Chrome".into()));
-        assert_eq!(u("Horizonte, por favor, abre o WhatsApp"), Order::Open("WhatsApp".into()));
+        assert_eq!(u("Charmillion, por favor, abre o WhatsApp"), Order::Open("WhatsApp".into()));
         assert_eq!(u("fechar Spotify"), Order::Close("Spotify".into()));
         assert_eq!(u("Procurar contrato de aluguel"), Order::Find("contrato de aluguel".into()));
         assert_eq!(u("Onde está o arquivo orçamento 2026?"), Order::Find("orçamento 2026".into()));

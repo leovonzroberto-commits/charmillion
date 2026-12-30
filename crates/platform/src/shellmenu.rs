@@ -102,7 +102,7 @@ fn show(verb: &str, at: POINT, dark: bool, path: &str) -> Result<i32> {
             darken();
         }
         let hi = GetModuleHandleW(None)?;
-        let class = w!("HorizonteFileMenu");
+        let class = w!("CharmillionFileMenu");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: class, ..Default::default() });
         // Not to be seen: menus need a window they belong to.
         let host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, class, w!(""), WS_POPUP, at.x, at.y, 0, 0, None, None, Some(hi.into()), None)?;

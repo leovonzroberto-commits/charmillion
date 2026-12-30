@@ -1,0 +1,68 @@
+# Notas das versões
+
+A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
+do meio (1.1.0); só conserto muda o último (1.0.1).
+
+## 1.0.0 | 30 de dezembro de 2026
+
+O Horizonte agora se chama Charmillion.
+
+### Novo
+
+- Nome novo e ícone novo: um camaleão enrolado. Suas pastas, temas, atalhos e configurações vieram junto.
+- Cada atualização tem um número de versão e estas notas. Elas abrem sozinhas uma vez, depois de atualizar.
+- Configurações, Sobre: a capa do Charmillion, a versão instalada e a história das versões.
+- Configurações, Sobre também procura atualizações: baixa, confere e troca a versão. Se a nova não abrir, a anterior volta.
+- O instalador mostra qual versão você tem e qual vai entrar.
+- No comando de voz, você pode começar com "Charmillion".
+
+### Bom saber
+
+- Prints e gravações novos vão para "Capturas Charmillion" e "Gravações Charmillion". Os antigos continuam nas pastas de antes.
+- Os temas "Horizonte dia" e "Horizonte noite" e o modelo de barra "Horizonte" mantêm o nome.
+
+## 0.5.0 | 30 de dezembro de 2026
+
+### Novo
+
+- Tema Clássico, claro e escuro, no estilo do Windows, com as nossas funções.
+
+### Melhor
+
+- Abre mais rápido com o Windows. O tempo aparece em Configurações, Geral.
+
+## 0.4.0 | 29 de dezembro de 2026
+
+### Novo
+
+- Central de controle com vários modelos, luz noturna, modo avião e economia de bateria.
+- Janelas, pastas e widgets que mudam de tamanho.
+
+## 0.3.0 | 29 de dezembro de 2026
+
+### Novo
+
+- Copiar texto da tela, com Ctrl+Alt+T.
+- Textos prontos: digite um atalho e entra o texto todo.
+- Juntar PDFs, diminuir e converter fotos.
+- Gravar a tela, com Ctrl+Alt+G.
+- Oito modelos de barra.
+
+## 0.2.0 | 29 de dezembro de 2026
+
+### Novo
+
+- Poeira ao abrir, fechar e minimizar.
+- Espiar arquivo com a barra de espaço, Continuar, cantos da tela e Faxina.
+- Biblioteca de widgets, doze temas e doze widgets.
+- Os avisos do Windows ficam fora de vista.
+
+## 0.1.0 | 28 de dezembro de 2026
+
+A primeira versão, feita a partir do Smooth 0.6.0.
+
+### Novo
+
+- Ilha, painel de aplicativos, galeria de temas e modelos de barra.
+- Pastas na área de trabalho, tela de Arquivos e Mapa das janelas.
+- Comando de voz, prints com anotações e limites de IA.

@@ -4,6 +4,7 @@ pub mod pdf;
 pub mod reading;
 pub mod typed;
 pub mod around;
+pub mod adopt;
 pub mod agents;
 pub mod annotate;
 pub mod bubble;
@@ -43,4 +44,4 @@ pub mod voice;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Horizonte";
+pub const APP: &str = "Charmillion";

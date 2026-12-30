@@ -647,7 +647,7 @@ fn trouble(answer: &str) -> (i64, String) {
 /// The app server of Codex is made for other programs to ask such things. It holds the sign-in; we never see it.
 fn ask_codex() -> Live {
     let Some(tool) = tools(Maker::Codex).into_iter().next() else { return Live::Missing };
-    let hello = concat!(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"horizonte","title":"Horizonte","version":"1"}}}"#, "\n");
+    let hello = concat!(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"charmillion","title":"Charmillion","version":"1"}}}"#, "\n");
     let then = concat!(r#"{"method":"initialized"}"#, "\n", r#"{"id":2,"method":"account/rateLimits/read"}"#, "\n");
     let Some(l) = tool_answers(&tool, &["app-server"], hello, then) else { return Live::Silent };
     match (usage::codex_rows(&l), trouble(&l)) {

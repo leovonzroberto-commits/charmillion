@@ -62,6 +62,7 @@ pub fn draw(ui: &mut Ui) {
     let sub = match (&u.stage, newer) {
         (_, true) => tr("You have {}").replace("{}", &own.to_string()),
         (Stage::Looking, _) => tr("Looking for a new version…").into(),
+        _ if u.release.as_ref().is_some_and(|r| r.page.is_empty()) => super::settings::build(),
         _ => tr("This is the newest version").into(),
     };
     ui.text(&sub, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
@@ -79,12 +80,13 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((a, h));
         }
         if !u.busy() {
-            let label = tr("All changes");
+            let ours = r.page.is_empty();
+            let label = if ours { "Todas as versões" } else { tr("All changes") };
             let w = ui.p.measure(label, 13.0, 600) + 26.0;
             // The words, not the invisible button, line up with what is above.
             foot.x -= 13.0;
             foot.w += 13.0;
-            ui.button(foot.cut_left(w), None, label, Kind::Quiet, Act::Url(r.page.clone()));
+            ui.button(foot.cut_left(w), None, label, Kind::Quiet, if ours { Act::Open(What::Settings(Page::About)) } else { Act::Url(r.page.clone()) });
         }
     }
     let part = match u.stage {

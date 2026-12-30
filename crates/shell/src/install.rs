@@ -22,12 +22,12 @@ type Done = windows::core::Result<()>;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// The task that does not wait.
-const TASK: &str = "Horizonte - abrir com o Windows";
+const TASK: &str = "Charmillion - abrir com o Windows";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// Kept with the entry in Installed apps. Whatever is not `BESIDE_MODE` is in place of the taskbar.
 const MODE: &str = "Mode";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Horizonte";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Charmillion";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -37,13 +37,23 @@ fn wrong(m: impl std::fmt::Display) -> Error {
 }
 
 pub fn autostart() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    starts(APP)
+}
+/// Whether Windows starts the program of that name.
+fn starts(name: &str) -> bool {
+    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, name).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
+    !off && util::reg_text(HKEY_CURRENT_USER, RUN, name).is_some()
+}
+/// Nothing starts it any more, by the entry or by the task.
+pub fn forget_start(name: &str, task: &str) {
+    smooth_platform::logon::remove(task);
+    util::reg_delete(HKEY_CURRENT_USER, RUN, name);
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, name);
 }
 pub fn set_autostart(on: bool) -> Done {
     if on && is_setup() {
         // Windows would open the installer every time.
-        return Err(wrong("Para abrir junto com o Windows, instale antes: abra o arquivo Instalar Horizonte"));
+        return Err(wrong("Para abrir junto com o Windows, instale antes: abra o arquivo Instalar Charmillion"));
     }
     start_with_windows(on, &exe())
 }
@@ -65,10 +75,14 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Horizonte")
+    folder("LOCALAPPDATA", r"Programs\Charmillion")
 }
-fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Horizonte.lnk")
+/// The installed program.
+pub fn target() -> PathBuf {
+    home().join("charmillion.exe")
+}
+pub fn shortcut() -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Charmillion.lnk")
 }
 
 const BESIDE_MODE: u32 = 2;
@@ -77,7 +91,7 @@ fn mode(full: bool) -> u32 {
 }
 /// Whether this is the installed copy.
 pub fn installed() -> bool {
-    exe() == home().join("horizonte.exe")
+    exe() == home().join("charmillion.exe")
 }
 /// The installed copy may stay beside the taskbar of Windows instead of taking its place.
 pub fn beside() -> bool {
@@ -100,28 +114,43 @@ pub fn setup() -> Done {
     const GONE: i32 = 102;
     const BESIDE: i32 = 201;
     const FULL: i32 = 202;
-    let there = home().join("horizonte.exe").is_file() && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some();
-    let full = !there || util::reg_u32(HKEY_CURRENT_USER, REMOVE, MODE) != Some(BESIDE_MODE);
-    let auto = !there || autostart();
+    let own = target().is_file() && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some();
+    // Under its old name it is an update too.
+    let before = !own && crate::adopt::installed();
+    let there = own || before;
+    let (key, name) = if before { (crate::adopt::REMOVE, smooth_core::adopt::OLD) } else { (REMOVE, APP) };
+    let full = !there || util::reg_u32(HKEY_CURRENT_USER, key, MODE) != Some(BESIDE_MODE);
+    let auto = !there || starts(name);
+    // What is there, what comes, and what is new in it.
+    let mine = smooth_core::release::Version::own();
+    let had = util::reg_text(HKEY_CURRENT_USER, key, "DisplayVersion").unwrap_or_default();
+    let which = match (before, had == mine.to_string()) {
+        (true, _) => format!("O Horizonte agora se chama {APP}. Esta é a versão {mine}."),
+        (_, true) => format!("A versão {mine} já está instalada. Atualizar instala de novo."),
+        _ => format!("Você tem a versão {had}. Esta é a {mine}."),
+    };
+    let update = HSTRING::from(format!("{which}\n\nSuas pastas, temas e configurações continuam como estão."));
+    let title = HSTRING::from(if there { format!("Atualizar para o {APP} {mine}") } else { format!("Instalar o {APP} {mine}") });
+    let news = HSTRING::from(news());
     let button = |id, text| TASKDIALOG_BUTTON { nButtonID: id, pszButtonText: text };
     let mut buttons = vec![button(GO, if there { w!("Atualizar") } else { w!("Instalar") })];
-    if there {
+    if own {
         buttons.push(button(GONE, w!("Desinstalar")));
     }
     let radios = [
-        button(FULL, w!("Só o Horizonte, no lugar da barra do Windows")),
+        button(FULL, w!("Só o Charmillion, no lugar da barra do Windows")),
         button(BESIDE, w!("Junto com a barra do Windows")),
     ];
     let mut config = TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
         dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | if auto { TDF_VERIFICATION_FLAG_CHECKED } else { TASKDIALOG_FLAGS(0) },
         dwCommonButtons: TDCBF_CANCEL_BUTTON,
-        pszWindowTitle: w!("Horizonte"),
-        pszMainInstruction: if there { w!("Atualizar o Horizonte") } else { w!("Instalar o Horizonte") },
+        pszWindowTitle: w!("Charmillion"),
+        pszMainInstruction: PCWSTR(title.as_ptr()),
         pszContent: if there {
-            w!("Suas pastas, temas e configurações continuam como estão.")
+            PCWSTR(update.as_ptr())
         } else {
-            w!("Ele fica só no seu usuário do Windows, sem pedir senha de administrador. A barra do Windows volta quando você fecha o Horizonte.\n\nComo ele deve aparecer?")
+            w!("Ele fica só no seu usuário do Windows, sem pedir senha de administrador. A barra do Windows volta quando você fecha o Charmillion.\n\nComo ele deve aparecer?")
         },
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
@@ -130,6 +159,9 @@ pub fn setup() -> Done {
         pRadioButtons: radios.as_ptr(),
         nDefaultRadioButton: if full { FULL } else { BESIDE },
         pszVerificationText: w!("Abrir junto com o Windows"),
+        pszExpandedInformation: PCWSTR(news.as_ptr()),
+        pszCollapsedControlText: w!("Novidades desta versão"),
+        pszExpandedControlText: w!("Novidades desta versão"),
         ..Default::default()
     };
     config.Anonymous1.pszMainIcon = PCWSTR(TD_SHIELD_ICON.0);
@@ -141,13 +173,32 @@ pub fn setup() -> Done {
         _ => return Ok(()),
     }
     install_as(Some(radio == FULL), Some(start.as_bool()))?;
-    let done = if there { "Atualizado. O Horizonte já está aberto." } else { "Instalado. O Horizonte já está aberto, e fica também no menu Iniciar.\n\nO arquivo que você baixou pode ser apagado." };
-    unsafe { MessageBoxW(None, &HSTRING::from(done), w!("Horizonte"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    if there {
+        // The new copy shows its notes by itself. A window in front of them would only be in the way.
+        return Ok(());
+    }
+    let done = "Instalado. O Charmillion já está aberto, e fica também no menu Iniciar.\n\nO arquivo que você baixou pode ser apagado.";
+    unsafe { MessageBoxW(None, &HSTRING::from(done), w!("Charmillion"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
     Ok(())
+}
+
+/// The notes of this version as plain text.
+fn news() -> String {
+    use smooth_core::release::{history, Note};
+    let first = history().into_iter().next();
+    first.iter().flat_map(|p| &p.notes).map(|n| match n {
+        Note::Head(t) => format!("\n{t}"),
+        Note::Item(t) => format!("• {t}"),
+        Note::Text(t) => t.clone(),
+    }).collect::<Vec<_>>().join("\n")
 }
 
 /// Ask the running copy to leave, wherever it was started from, and wait until its file is free.
 fn stop(file: &Path) -> Done {
+    if crate::adopt::quit() {
+        // Its guard still reads its notes.
+        std::thread::sleep(Duration::from_secs(4));
+    }
     if let Some(pid) = call(Call::Quit) {
         crate::guard::ended(pid, Duration::from_secs(12));
     }
@@ -158,7 +209,7 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Horizonte is still running")))
+    Err(wrong(tr("Charmillion is still running")))
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
@@ -169,9 +220,16 @@ pub fn install() -> Done {
 fn install_as(full: Option<bool>, auto: Option<bool>) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("horizonte.exe"));
+    let (from, to) = (exe(), target());
+    let before = crate::adopt::installed();
+    // Without the window of the installer it goes on as it was.
+    let full = full.or_else(|| before.then(|| util::reg_u32(HKEY_CURRENT_USER, crate::adopt::REMOVE, MODE) != Some(BESIDE_MODE)));
+    let auto = auto.or_else(|| before.then(|| starts(smooth_core::adopt::OLD)));
     if from != to {
         stop(&to)?;
+        if before {
+            stop(&crate::adopt::exe())?;
+        }
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
@@ -202,6 +260,13 @@ fn install_as(full: Option<bool>, auto: Option<bool>) -> Done {
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\" --boot"))?;
         }
+    }
+    if before {
+        crate::adopt::clear();
+    }
+    // With the old copy gone the data folder can move instead of being copied.
+    crate::adopt::bring().map_err(wrong)?;
+    if from != to {
         Command::new(&to).spawn().map_err(wrong)?;
     }
     Ok(())
@@ -209,7 +274,7 @@ fn install_as(full: Option<bool>, auto: Option<bool>) -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("horizonte.exe");
+    let to = home().join("charmillion.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -221,10 +286,10 @@ pub fn refresh() {
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
     let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Horizonte from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if ask(tr("Remove Charmillion from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("horizonte.exe");
+    let to = home().join("charmillion.exe");
     if let Some(pid) = call(Call::Quit) {
         crate::guard::ended(pid, Duration::from_secs(12));
     }
@@ -249,7 +314,7 @@ pub fn uninstall() -> Done {
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Horizonte has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("Charmillion has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -267,7 +332,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Horizonte"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("Charmillion"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -279,9 +344,9 @@ const FLAG: &str = "--claude-statusline";
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
-/// How the settings of Claude Code were before Horizonte first changed them.
+/// How the settings of Claude Code were before Charmillion first changed them.
 fn before_us(settings: &Path) -> PathBuf {
-    settings.with_extension("json.before-horizonte")
+    settings.with_extension("json.before-charmillion")
 }
 /// The status line the user had before, which keeps working.
 fn earlier_line() -> PathBuf {
@@ -307,15 +372,32 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
-/// Connected, and to a copy of Horizonte that is still there: whoever moves or deletes it can connect again.
+/// Connected, and to a copy of Charmillion that is still there: whoever moves or deletes it can connect again.
 pub fn claude_ready() -> bool {
     read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
 }
-/// Which copy of Horizonte a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
+/// Which copy of Charmillion a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
 fn copy(line: &str) -> Option<&Path> {
     let before = line.split_once(FLAG)?.0.trim();
     let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
     (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
+}
+/// A status line that starts that old copy starts this program instead.
+pub fn claude_follow(old: &Path) -> Result<(), String> {
+    let mut m = read_settings()?;
+    // It may be written in its short form.
+    let same = |p: &Path| p.file_name() == old.file_name() || std::fs::canonicalize(p).ok().is_some_and(|p| std::fs::canonicalize(old).is_ok_and(|o| o == p));
+    if !line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_some_and(same)) {
+        return Ok(());
+    }
+    let path = util::short_path(&target()).replace('\\', "/");
+    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
+    m["statusLine"]["command"] = format!("{path} {FLAG}").into();
+    let kept = claude_settings().with_extension("json.before-horizonte");
+    if kept.exists() {
+        let _ = std::fs::rename(kept, before_us(&claude_settings()));
+    }
+    write_settings(m)
 }
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
@@ -410,13 +492,13 @@ mod tests {
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {
-        assert_eq!(copy("C:/Apps/horizonte.exe --claude-statusline"), Some(Path::new("C:/Apps/horizonte.exe")));
-        assert_eq!(copy("\"C:/My Apps/horizonte.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/horizonte.exe")));
+        assert_eq!(copy("C:/Apps/charmillion.exe --claude-statusline"), Some(Path::new("C:/Apps/charmillion.exe")));
+        assert_eq!(copy("\"C:/My Apps/charmillion.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/charmillion.exe")));
         for own in [
-            "bash -c 'C:/Apps/horizonte.exe --claude-statusline | head -1'",
-            "& \"C:/Apps/horizonte.exe\" --claude-statusline",
-            "C:/wrap.exe C:/Apps/horizonte.exe --claude-statusline",
-            "~/horizonte.exe --claude-statusline",
+            "bash -c 'C:/Apps/charmillion.exe --claude-statusline | head -1'",
+            "& \"C:/Apps/charmillion.exe\" --claude-statusline",
+            "C:/wrap.exe C:/Apps/charmillion.exe --claude-statusline",
+            "~/charmillion.exe --claude-statusline",
             "ccusage statusline",
         ] {
             assert_eq!(copy(own), None, "{own}");

@@ -550,7 +550,7 @@ impl List<'_, '_, '_> {
             Kind::Expediente => self.field("Horário", "Ex.: 08:00-18:00", Field::OwnText, "08:00-18:00"),
             Kind::Cofre => self.field("Objetivo", "Quanto quer juntar, em reais", Field::OwnGoal, "1000"),
             Kind::Sorteio => self.field("Quantos números", "2 é cara ou coroa, 6 é um dado", Field::OwnGoal, "6"),
-            Kind::Clima | Kind::Sol => self.button("Cidade", "A mesma do clima do Horizonte", "Escolher", Act::Open(What::Settings(Page::Feeds))),
+            Kind::Clima | Kind::Sol => self.button("Cidade", "A mesma do clima do Charmillion", "Escolher", Act::Open(What::Settings(Page::Feeds))),
             Kind::Site => self.field("Endereço", "Ex.: mercadolivre.com.br", Field::OwnText, "Endereço do site"),
             Kind::Contagem => self.field("Data", "Dia/mês ou dia/mês/ano", Field::OwnDate, "25/12/2027"),
             Kind::Meta => self.field("Objetivo", "Até quanto somar", Field::OwnGoal, "20"),
@@ -567,6 +567,83 @@ impl List<'_, '_, '_> {
         }
         self.button("Tirar da tela", "", "Tirar", Act::OwnDrop(id));
         self.note("Na tela, arraste o widget para onde quiser. Botão direito nele muda ou tira.");
+    }
+    /// The picture on top of the page about the program.
+    fn cover(&mut self) {
+        use smooth_compose::painter::Bitmap;
+        thread_local! {
+            static COVER: Option<Rc<Bitmap>> = smooth_platform::image::decode(include_bytes!("../../res/capa.jpg"), 1320).ok().map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        }
+        let h = (self.a.w * 0.394).clamp(150.0, 240.0);
+        let r = self.a.cut_top(h + 10.0).cut_top(h);
+        if self.dry {
+            return;
+        }
+        let ui = &mut *self.ui;
+        let white = |a: f32| smooth_core::color::rgb(0xffffff).alpha(a);
+        ui.p.fill(r, 18.0, smooth_core::color::rgb(0x10172f));
+        COVER.with(|b| b.iter().for_each(|b| ui.p.image(b, r, 18.0, 1.0)));
+        ui.p.stroke(r, 18.0, 1.0, white(0.12));
+        // The words end where the animal begins.
+        let q = rect(r.x + 26.0, r.cy() - 46.0, r.w * 0.56 - 26.0, 92.0);
+        let size = (q.w / 6.4).clamp(22.0, 38.0);
+        ui.text(smooth_core::APP, rect(q.x, q.y, q.w, 46.0), size, 700, white(1.0));
+        ui.text(&format!("{} {}", tr("Version"), Version::own()), rect(q.x, q.y + 50.0, q.w, 20.0), 14.0, 600, white(0.92));
+        ui.text("Seu Windows, do seu jeito", rect(q.x, q.y + 72.0, q.w, 18.0), 12.5, 400, white(0.68));
+    }
+    /// Whether there is something newer, and the button to look.
+    fn updates(&mut self) {
+        let st = self.ui.st;
+        let u = &st.update;
+        self.section("Atualizações");
+        let look = ("Procurar", Act::LookForUpdate);
+        let (title, sub, (label, act)) = match (&u.stage, u.newer()) {
+            (Stage::Fetching(v), _) => ("Baixando a atualização".to_string(), format!("{:.0}% pronto", v * 100.0), ("Ver", Act::Open(What::Update))),
+            (Stage::Ready, _) => ("Abrindo a versão nova".into(), String::new(), ("Ver", Act::Open(What::Update))),
+            (Stage::Looking, _) => ("Procurando".into(), "Um instante…".into(), look),
+            (_, Some(r)) => (format!("Versão {} disponível", r.version), "Veja o que muda e atualize com um clique".into(), ("Ver e atualizar", Act::Open(What::Update))),
+            (Stage::Failed(e), _) => ("Não deu para procurar".into(), e.clone(), look),
+            _ => match (u.looked, &u.release) {
+                (Some(_), Some(r)) if !r.page.is_empty() => ("Você tem a versão mais recente".into(), "O Charmillion está em dia".into(), look),
+                (Some(_), _) => ("Nenhuma versão mais nova".into(), "Ainda não há outra publicada".into(), look),
+                _ => ("Procurar versão nova".into(), "Baixa, confere e troca sozinho. Suas configurações ficam".into(), look),
+            },
+        };
+        self.button(&title, &sub, label, act);
+        self.toggle("Procurar sozinho", "Olha no GitHub a cada seis horas e avisa. Só instala se você mandar", st.cfg.general.updates, |c| c.general.updates ^= true);
+    }
+    /// One version and what it brought.
+    fn past(&mut self, p: &smooth_core::release::Past) {
+        use smooth_core::release::Note;
+        self.a.cut_top(10.0);
+        let r = self.a.cut_top(24.0).inset(4.0, 0.0);
+        if !self.dry {
+            let c = self.ui.c;
+            self.ui.text(&p.version.to_string(), r, 15.0, 600, c.text);
+            self.ui.text(&p.date, rect(r.x + 58.0, r.y + 1.0, r.w - 58.0, r.h), 12.5, 400, c.dim);
+        }
+        for n in &p.notes {
+            let (t, x, weight) = match n {
+                Note::Head(t) => (t, 0.0, 600),
+                Note::Item(t) => (t, 16.0, 400),
+                Note::Text(t) => (t, 0.0, 400),
+            };
+            let w = self.a.w - 8.0 - x;
+            let h = self.ui.p.shared().measure(t, 12.5, weight, Some(w)).1.ceil();
+            let r = self.a.cut_top(h + 6.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            let at = rect(r.x + 4.0 + x, r.y + 3.0, w, h);
+            match n {
+                Note::Head(t) => self.ui.text(t, at, 12.5, 600, c.dim),
+                _ => drop(self.ui.para(t, at, 12.5, c.text)),
+            }
+            if matches!(n, Note::Item(_)) {
+                self.ui.p.circle(r.x + 9.0, at.y + 8.5, 2.0, c.accent);
+            }
+        }
     }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
@@ -620,7 +697,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             let took = st.booted.map_or(String::new(), |s| format!("Desta vez ficou pronto {} s depois de entrar", format!("{s:.1}").replace('.', ",")));
             l.switch(tr("Start with Windows"), &took, st.autostart, Act::Autostart(!st.autostart));
-            l.switch("Só o Horizonte", "Esconde a barra do Windows e assume a tecla Win e o Alt + Tab. Ele fecha e abre de novo", st.full, Act::Full(!st.full));
+            l.switch("Só o Charmillion", "Esconde a barra do Windows e assume a tecla Win e o Alt + Tab. Ele fecha e abre de novo", st.full, Act::Full(!st.full));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
@@ -730,11 +807,11 @@ fn rows(l: &mut List, p: Page) {
             l.button("Organizar arquivos da tela", "Junta o que está solto em pastas: Planilhas, PDFs, Imagens…", "Organizar", Act::ReadyFiles);
             l.toggle("Ajustar o tamanho das pastas", "Cada pasta fica só do tamanho do que tem dentro, até o tamanho escolhido nela", cfg.desk.fit, |c| c.desk.fit ^= true);
             l.toggle("Abrir o app direto", "Um clique no ícone abre o app, sem abrir a pasta antes", cfg.desk.direct, |c| c.desk.direct ^= true);
-            l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Horizonte", cfg.desk.tuck, |c| c.desk.tuck ^= true);
+            l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Charmillion", cfg.desk.tuck, |c| c.desk.tuck ^= true);
             l.button("Mostrar tudo de volta", "Traz para a tela tudo o que estiver escondido. As pastas continuam", "Mostrar", Act::ShowAll);
             l.toggle("Guardar arquivos novos sozinho", "O que cair na tela vai para a pasta do seu tipo, se ela existir: Planilhas, PDFs, Imagens…", cfg.desk.auto, |c| c.desk.auto ^= true);
             l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");
-            l.toggle("Abrir pastas no Arquivos", "Usa a janela do Horizonte no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);
+            l.toggle("Abrir pastas no Arquivos", "Usa a janela do Charmillion no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);
             l.section("Widgets");
             l.button("Meus widgets", "Biblioteca para criar os seus: contagem, foto, meta, recado…", "Abrir", Act::OwnLibrary);
             l.pick("Lado da tela", "", picks!(cfg.desk.left, desk.left; "Direita" => false, "Esquerda" => true));
@@ -906,7 +983,7 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.toggle("Esconder os avisos do Windows", "Só os do Horizonte aparecem. Ligações e alarmes continuam, por causa dos botões", cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+            l.toggle("Esconder os avisos do Windows", "Só os do Charmillion aparecem. Ligações e alarmes continuam, por causa dos botões", cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
             l.button("Avisos no Windows", "Escolher quais programas podem avisar", tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
@@ -929,7 +1006,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Gravação da tela");
             l.toggle("Som do computador", "Músicas, vídeos e chamadas entram na gravação", cfg.general.film_sound, |c| c.general.film_sound ^= true);
             l.toggle("Microfone", "Sua voz entra na gravação", cfg.general.film_voice, |c| c.general.film_voice ^= true);
-            l.note("Os vídeos ficam em Vídeos, na pasta Gravações Horizonte. Em chamadas, avise as pessoas antes de gravar.");
+            l.note("Os vídeos ficam em Vídeos, na pasta Gravações Charmillion. Em chamadas, avise as pessoas antes de gravar.");
             l.section("Cantos da tela");
             for (n, title) in ["Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito"].into_iter().enumerate() {
                 use smooth_core::config::Corner::*;
@@ -1109,19 +1186,34 @@ fn rows(l: &mut List, p: Page) {
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-            l.note(tr("Login codes are forgotten when Horizonte closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note(tr("Login codes are forgotten when Charmillion closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
-            l.section(smooth_core::APP);
-            l.row(&format!("{} {}", tr("Version"), Version::own()), "", 0.0);
+            l.cover();
+            l.button(&format!("{} {}", tr("Version"), Version::own()), &build(), "Ver novidades", Act::Open(What::Update));
+            l.updates();
+            l.section("Origem");
             l.note("Baseado no Smooth, de fursonek e colaboradores. Código livre, licença GPL-3.0: github.com/fursonek/smooth");
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+            l.section("História das versões");
+            for p in smooth_core::release::history() {
+                l.past(&p);
+            }
         }
+    }
+}
+
+/// `Compilação 48 · 30 de dezembro de 2026`
+pub fn build() -> String {
+    let date = smooth_core::release::history().into_iter().next().map(|p| p.date).unwrap_or_default();
+    match option_env!("BUILD").unwrap_or_default() {
+        "" => date,
+        n => format!("Compilação {n} · {date}"),
     }
 }
 

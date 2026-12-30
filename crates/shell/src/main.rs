@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
+mod adopt;
 mod app;
 mod clips;
 mod desk;
@@ -107,6 +108,7 @@ fn main() {
             taskbar::restore()
         }
         "--quit" => {
+            adopt::quit();
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
@@ -127,6 +129,15 @@ fn main() {
 
 fn run(trial: bool, boot: bool) {
     let since = Instant::now();
+    if adopt::quit() {
+        // Its guard still puts things back, and reads its notes for that.
+        std::thread::sleep(Duration::from_secs(4));
+    }
+    if let Err(e) = adopt::bring() {
+        // Starting empty would look as if everything were gone.
+        let text = format!("Não consegui trazer suas configurações do Horizonte. Nada foi apagado.\n\n{e}");
+        return install::failed(&windows::core::Error::new(windows::Win32::Foundation::E_FAIL, text));
+    }
     while !guard::alone() {
         if boot {
             return;

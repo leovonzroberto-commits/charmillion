@@ -46,7 +46,7 @@ pub fn finish() {
 }
 pub fn folder() -> std::path::PathBuf {
     let known = unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KNOWN_FOLDER_FLAG(0), None) }.map(util::take).ok();
-    known.map(std::path::PathBuf::from).unwrap_or_else(util::data_dir).join("Gravações Horizonte")
+    known.map(std::path::PathBuf::from).unwrap_or_else(util::data_dir).join("Gravações Charmillion")
 }
 
 /// A place of the desktop that can be filmed: with even sizes, and not too small. `all`: the whole desktop.
@@ -155,8 +155,8 @@ fn windows(r: RECT) -> Option<Windows> {
     unsafe {
         let hi = GetModuleHandleW(None).ok()?;
         let red = CreateSolidBrush(COLORREF(0x00443bff));
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("HorizonteFilm"), ..Default::default() });
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(edge), hInstance: hi.into(), hbrBackground: red, lpszClassName: w!("HorizonteFilmEdge"), ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("CharmillionFilm"), ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(edge), hInstance: hi.into(), hbrBackground: red, lpszClassName: w!("CharmillionFilmEdge"), ..Default::default() });
         let mid = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         let all = util::monitors();
         let m = all.iter().find(|m| mid.0 >= m.x && mid.0 < m.x + m.w && mid.1 >= m.y && mid.1 < m.y + m.h).or(all.first())?;
@@ -168,13 +168,13 @@ fn windows(r: RECT) -> Option<Windows> {
         let y = if r.bottom + gap + h <= m.y + m.h { r.bottom + gap } else if r.top - gap - h >= m.y { r.top - gap - h } else { m.y + gap };
         let x = (mid.0 - w / 2).clamp(m.x + gap, (m.x + m.w - w - gap).max(m.x + gap));
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let b = CreateWindowExW(style, w!("HorizonteFilm"), w!("Gravando a tela"), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None).ok()?;
+        let b = CreateWindowExW(style, w!("CharmillionFilm"), w!("Gravando a tela"), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None).ok()?;
         v.0.push(b);
         let round = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(b, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, size_of_val(&round) as u32);
         let n = (3.0 * k).round() as i32;
         let (ew, eh) = (r.right - r.left + 2 * n, r.bottom - r.top + 2 * n);
-        if let Ok(e) = CreateWindowExW(style | WS_EX_TRANSPARENT | WS_EX_LAYERED, w!("HorizonteFilmEdge"), w!(""), WS_POPUP, r.left - n, r.top - n, ew, eh, None, None, Some(hi.into()), None) {
+        if let Ok(e) = CreateWindowExW(style | WS_EX_TRANSPARENT | WS_EX_LAYERED, w!("CharmillionFilmEdge"), w!(""), WS_POPUP, r.left - n, r.top - n, ew, eh, None, None, Some(hi.into()), None) {
             v.0.push(e);
             let _ = SetLayeredWindowAttributes(e, COLORREF(0), 255, LWA_ALPHA);
             let (out, hole) = (CreateRectRgn(0, 0, ew, eh), CreateRectRgn(n, n, ew - n, eh - n));

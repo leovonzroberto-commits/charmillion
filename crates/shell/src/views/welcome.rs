@@ -85,10 +85,20 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
     ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
     a.cut_top(18.0);
 }
-/// The mark of the app: four drops around a point.
+/// The mark of the app: a rolled up chameleon. Drawn beforehand, in the size that fits best.
 pub fn mark(ui: &Ui, r: Rect) {
-    let c = ui.c;
-    // The sun over the horizon.
-    ui.p.circle(r.cx(), r.y + r.h * 0.40, r.w * 0.29, c.accent);
-    ui.p.fill(rect(r.x + r.w * 0.04, r.y + r.h * 0.80, r.w * 0.92, r.h * 0.10), r.h * 0.05, c.text);
+    use smooth_compose::painter::Bitmap;
+    thread_local! {
+        static MARKS: [Rc<Bitmap>; 4] = [
+            (20, &include_bytes!("../../res/marca-20.bin")[..]),
+            (40, &include_bytes!("../../res/marca-40.bin")[..]),
+            (80, &include_bytes!("../../res/marca-80.bin")[..]),
+            (160, &include_bytes!("../../res/marca-160.bin")[..]),
+        ].map(|(n, b)| Bitmap::new(n, n, b.to_vec()));
+    }
+    let need = r.w * ui.p.scale;
+    MARKS.with(|m| {
+        let b = m.iter().find(|b| b.w as f32 >= need - 1.0).unwrap_or(&m[3]);
+        ui.p.image_fit(b, r, 1.0);
+    });
 }
