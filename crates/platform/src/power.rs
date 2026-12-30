@@ -48,28 +48,159 @@ fn powrprof(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
     let h = (*DLL.get_or_init(|| unsafe { LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().map(|h| h.0 as isize) }))?;
     unsafe { GetProcAddress(HMODULE(h as _), name) }
 }
-/// The slider in Windows' power settings. `None` when the current plan has no modes.
-pub fn mode() -> Option<Mode> {
+type Tell = unsafe extern "system" fn(*mut GUID) -> u32;
+type Set = unsafe extern "system" fn(*const GUID) -> u32;
+fn overlay(name: PCSTR) -> Option<GUID> {
     unsafe {
-        let f: unsafe extern "system" fn(*mut GUID) -> u32 = std::mem::transmute(powrprof(s!("PowerGetEffectiveOverlayScheme"))?);
+        let f: Tell = std::mem::transmute(powrprof(name)?);
         let mut g = GUID::zeroed();
-        (f(&mut g) == 0).then_some(match g {
+        (f(&mut g) == 0).then_some(g)
+    }
+}
+const BALANCED_PLAN: GUID = GUID::from_u128(0x381b4222_f694_41f0_9685_ff5bb260df2e);
+const SAVER_PLAN: GUID = GUID::from_u128(0xa1841308_3541_4fab_bc81_f71556f20b4a);
+const HIGH_PLAN: GUID = GUID::from_u128(0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c);
+const NO_GROUP: GUID = GUID::from_u128(0xfea3413e_7e05_4911_9a71_700331f1c294);
+const KIND: GUID = GUID::from_u128(0x245d8541_3943_4422_b025_13a784f679b7);
+
+fn active() -> Option<GUID> {
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        if PowerGetActiveScheme(None, &mut p).is_err() || p.is_null() {
+            return None;
+        }
+        let g = *p;
+        let _ = LocalFree(Some(HLOCAL(p as _)));
+        Some(g)
+    }
+}
+/// What a plan was made from. Windows applies its modes only on top of a balanced one.
+fn kind(plan: &GUID) -> Mode {
+    let mut v = 2u32;
+    let known = unsafe { PowerReadACValueIndex(None, Some(plan), Some(&NO_GROUP), Some(&KIND), &mut v) } == ERROR_SUCCESS;
+    match (known, v, *plan) {
+        (true, 0, _) | (false, _, SAVER_PLAN) => Mode::Efficiency,
+        (true, 1, _) | (false, _, HIGH_PLAN) => Mode::Performance,
+        _ => Mode::Balanced,
+    }
+}
+/// How the computer runs now: by its plan, and on top of a balanced one by the slider in Windows' power settings.
+/// `None` when it has no modes.
+pub fn mode() -> Option<Mode> {
+    let over = overlay(s!("PowerGetEffectiveOverlayScheme"))?;
+    Some(match active().map_or(Mode::Balanced, |p| kind(&p)) {
+        Mode::Balanced => match over {
             EFFICIENCY => Mode::Efficiency,
             BEST | BETTER => Mode::Performance,
             _ => Mode::Balanced,
-        })
+        },
+        fixed => fixed,
+    })
+}
+
+/// What came of a wish for a mode.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// It is on. The plan that had to make room for it, if one had to.
+    On(Mode, Option<String>),
+    /// Windows saves energy just now, and that goes first.
+    Saving(Mode),
+    /// Windows did not take it, with its number for why.
+    Refused(Mode, u32),
+}
+/// Make it the plan in use, and see whether it is: some computers go back to their own at once.
+fn activate(plan: &GUID) -> std::result::Result<(), u32> {
+    let e = unsafe { PowerSetActiveScheme(None, Some(plan)) };
+    if e != ERROR_SUCCESS {
+        return Err(e.0);
+    }
+    (active() == Some(*plan)).then_some(()).ok_or(0)
+}
+/// A plan of that kind. Windows hides the ones that a computer does not come with, but can make them again.
+fn plan_for(m: Mode) -> std::result::Result<GUID, u32> {
+    if let Some(p) = plans().into_iter().map(|p| GUID::from_u128(p.id)).find(|g| kind(g) == m) {
+        return Ok(p);
+    }
+    let from = match m {
+        Mode::Efficiency => SAVER_PLAN,
+        Mode::Balanced => BALANCED_PLAN,
+        Mode::Performance => HIGH_PLAN,
+    };
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        let e = PowerDuplicateScheme(None, &from, &mut p);
+        if e != ERROR_SUCCESS || p.is_null() {
+            return Err(e.0);
+        }
+        let g = *p;
+        let _ = LocalFree(Some(HLOCAL(p as _)));
+        Ok(g)
     }
 }
-fn set_mode(m: Mode) {
-    unsafe {
-        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return };
-        let f: unsafe extern "system" fn(*const GUID) -> u32 = std::mem::transmute(f);
-        f(&match m {
-            Mode::Efficiency => EFFICIENCY,
-            Mode::Balanced => GUID::zeroed(),
-            Mode::Performance => BEST,
-        });
+fn saving() -> bool {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s).is_ok() && s.SystemStatusFlag == 1 }
+}
+fn set_mode(m: Mode) -> Answer {
+    let was = plans().into_iter().find(|p| p.active);
+    let mut why = 0;
+    let set: Option<Set> = powrprof(s!("PowerSetActiveOverlayScheme")).map(|f| unsafe { std::mem::transmute(f) });
+    if let Some(set) = set {
+        let mut left = None;
+        let mut ready = active().is_none_or(|p| kind(&p) == Mode::Balanced);
+        if !ready {
+            match plan_for(Mode::Balanced).and_then(|p| activate(&p)) {
+                Ok(()) => (ready, left) = (true, was.as_ref().map(|p| p.name.clone())),
+                Err(e) => why = e,
+            }
+        }
+        if ready {
+            let want = match m {
+                Mode::Efficiency => EFFICIENCY,
+                Mode::Balanced => GUID::zeroed(),
+                Mode::Performance => BEST,
+            };
+            let e = unsafe { set(&want) };
+            if e != 0 {
+                why = e;
+            }
+            // It takes Windows a moment.
+            for _ in 0..12 {
+                if e != 0 {
+                    break;
+                }
+                if overlay(s!("PowerGetActualOverlayScheme")).or_else(|| overlay(s!("PowerGetEffectiveOverlayScheme"))) == Some(want) {
+                    return if m != Mode::Efficiency && saving() { Answer::Saving(m) } else { Answer::On(m, left) };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+        }
     }
+    // No modes here, or they do nothing: the plans from before there were modes.
+    match plan_for(m).and_then(|p| activate(&p)) {
+        Ok(()) if m != Mode::Efficiency && saving() => Answer::Saving(m),
+        Ok(()) => Answer::On(m, None),
+        Err(e) => {
+            if let Some(p) = was {
+                set_plan(p.id);
+            }
+            Answer::Refused(m, if e != 0 { e } else { why })
+        }
+    }
+}
+/// For the report about errors: what Windows says about its power, and what came of the last wish.
+fn note(a: &Answer) {
+    let list: Vec<String> = plans().iter().map(|p| format!("{}{} ({:?})", if p.active { "* " } else { "  " }, p.name, kind(&GUID::from_u128(p.id)))).collect();
+    let g = |n| overlay(n).map_or("?".into(), |g| format!("{g:?}"));
+    let text = format!(
+        "Pedido: {a:?}\r\nModo agora: {:?}\r\nEscolhido: {}\r\nEm uso: {}\r\nEconomia ligada: {}\r\nPlanos:\r\n{}\r\n",
+        mode(),
+        g(s!("PowerGetActualOverlayScheme")),
+        g(s!("PowerGetEffectiveOverlayScheme")),
+        saving(),
+        list.join("\r\n")
+    );
+    let _ = std::fs::write(crate::util::data_dir().join("energia.txt"), text);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,14 +211,7 @@ pub struct Plan {
 }
 pub fn plans() -> Vec<Plan> {
     unsafe {
-        let mut p = std::ptr::null_mut();
-        let active = if PowerGetActiveScheme(None, &mut p).is_ok() && !p.is_null() {
-            let g = *p;
-            let _ = LocalFree(Some(HLOCAL(p as _)));
-            g
-        } else {
-            GUID::zeroed()
-        };
+        let active = active().unwrap_or(GUID::zeroed());
         let mut out = vec![];
         for i in 0.. {
             let (mut g, mut n) = (GUID::zeroed(), 16u32);
@@ -151,24 +275,29 @@ pub enum Pick {
     Saver(bool),
 }
 /// Sets and tells the mode and the plans away from the interface: Windows takes a third of a second to say which mode is on.
-pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
+pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>, Option<Answer>)>) -> Sender<Pick> {
     let (tx, rx) = channel::<Pick>();
     crate::util::thread("schemes", move || {
         let mut next = rx.recv().ok();
+        let mut told = None;
         while let Some(first) = next {
             for p in std::iter::once(first).chain(rx.try_iter()) {
                 match p {
                     Pick::Refresh => {}
-                    Pick::Mode(m) => set_mode(m),
+                    Pick::Mode(m) => {
+                        let a = set_mode(m);
+                        note(&a);
+                        told = Some(a);
+                    }
                     Pick::Plan(id) => set_plan(id),
                     Pick::Saver(on) => set_saver(on),
                 }
             }
-            let now = (mode(), plans());
+            let (m, p) = (mode(), plans());
             // What was picked meanwhile makes this answer an old one.
             next = rx.try_recv().ok();
             if next.is_none() {
-                post(now);
+                post((m, p, told.take()));
                 next = rx.recv().ok();
             }
         }

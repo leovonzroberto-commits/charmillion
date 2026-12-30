@@ -3,6 +3,14 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.0.1 | 30 de dezembro de 2026
+
+### Consertado
+
+- Economia, Equilibrado e Desempenho agora trocam de verdade, também quando o Windows usa outro plano de energia. Antes o clique não fazia nada nesses PCs, e não havia aviso.
+- Um aviso diz qual modo ligou, ou por que o Windows não deixou.
+- O modo mostrado na central é o que está valendo, mesmo quando foi escolhido no Painel de Controle.
+
 ## 1.0.0 | 30 de dezembro de 2026
 
 O Horizonte agora se chama Charmillion.

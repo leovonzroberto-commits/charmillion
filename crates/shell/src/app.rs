@@ -1219,10 +1219,28 @@ impl App {
                     }
                 }
             }
-            Msg::Schemes((mode, plans)) => {
+            Msg::Schemes((mode, plans, told)) => {
                 if (st.mode, &st.plans) != (mode, &plans) {
                     (st.mode, st.plans) = (mode, plans);
                     self.dirty |= topic::POWER;
+                }
+                match told {
+                    Some(power::Answer::On(m, left)) => {
+                        let what = match m {
+                            power::Mode::Efficiency => "Gasta menos energia. O PC pode ficar um pouco mais lento",
+                            power::Mode::Balanced => "O Windows acelera quando precisa e economiza no resto",
+                            power::Mode::Performance => "Mais velocidade. Gasta mais energia e pode esquentar",
+                        };
+                        let body = left.map_or(what.to_string(), |p| format!("{what}. O plano \"{p}\" deu lugar ao Equilibrado, que aceita os modos"));
+                        self.say(&format!("{} ligado", crate::views::quick::mode_name(m)), &body);
+                    }
+                    Some(power::Answer::Saving(m)) => {
+                        self.say(&format!("{} escolhido, mas a economia está ligada", crate::views::quick::mode_name(m)), "O Windows está economizando energia, e isso vem antes. Desligue a economia para valer");
+                    }
+                    Some(power::Answer::Refused(_, e)) => {
+                        self.say("O Windows não aceitou trocar o modo", &format!("O programa do fabricante do PC pode estar cuidando disso. Código {e}"));
+                    }
+                    None => {}
                 }
             }
             Msg::InUse(v) => {
