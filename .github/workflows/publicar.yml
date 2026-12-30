@@ -1,0 +1,87 @@
+# Publica sozinho: quando o número da versão muda no Cargo.toml, monta o programa e coloca para baixar.
+# Se a versão já foi publicada, não faz nada.
+name: publicar
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publicar
+
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      versao: ${{ steps.v.outputs.versao }}
+      nova: ${{ steps.v.outputs.nova }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
+          test -n "$v"
+          echo "versao=$v" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$v" > /dev/null 2>&1; then nova=nao; else nova=sim; fi
+          echo "nova=$nova" >> "$GITHUB_OUTPUT"
+
+  # Aqui roda código de bibliotecas, então só pode ler.
+  montar:
+    needs: ver
+    if: needs.ver.outputs.nova == 'sim'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes
+      # Estes mexem com janelas de verdade, e a máquina do GitHub não tem uma tela comum. Uma falha aparece, mas não impede.
+      - run: cargo test --locked --workspace
+        continue-on-error: true
+      - run: cargo build --release --locked -p smooth-shell
+      - name: Diz a versão certa
+        env:
+          V: ${{ needs.ver.outputs.versao }}
+        run: test "$(target/release/charmillion.exe --version | tr -d '\r')" = "Charmillion $V"
+      - run: python pacote/montar.py target/release/charmillion.exe saida
+      - run: cd saida && sha256sum -t Charmillion.zip charmillion.exe > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: saida
+          path: saida
+          if-no-files-found: error
+
+  # Só esta parte pode publicar, e não roda mais nada.
+  publicar:
+    needs: [ver, montar]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.ver.outputs.versao }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: saida
+          path: saida
+      - run: sha256sum --check --strict SHA256SUMS.txt
+        working-directory: saida
+      - run: gh release create "v$V" saida/Charmillion.zip saida/charmillion.exe saida/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Charmillion $V" --notes-file saida/notas.md
