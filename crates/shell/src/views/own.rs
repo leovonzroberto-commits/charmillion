@@ -244,7 +244,8 @@ pub fn paint(ui: &mut Ui, o: &Own, all: Rect, live: bool) {
                 } else {
                     a.cut_left(18.0);
                     bold(ui, if o.name.is_empty() { "Bateria" } else { &o.name }, rect(a.x, a.cy() - 24.0, a.w, 24.0), 17.0);
-                    ui.text(state, rect(a.x, a.cy() + 2.0, a.w, 18.0), 12.5, 400, k.dim);
+                    let state = ui.st.mode.map_or(state.to_string(), |m| format!("{state} · {}", super::quick::mode_name(m)));
+                    ui.text(&state, rect(a.x, a.cy() + 2.0, a.w, 18.0), 12.5, 400, k.dim);
                 }
             }
         },

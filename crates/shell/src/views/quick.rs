@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::Control;
@@ -244,10 +244,12 @@ pub(super) fn foot(ui: &mut Ui, a: &mut Rect) {
     ui.icon_button(foot.cut_right(36.0), g::BRUSH, "Trocar modelo da central", Act::Open(What::Settings(Page::Control))).tip = Some("Trocar modelo da central".into());
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
-        foot.cut_left(6.0);
+        let k = st.cfg.bar.battery;
+        super::battery::draw(ui, foot.cut_left(super::battery::width(17.0, b, st.mode, k)), 17.0, b, st.mode, k);
+        foot.cut_left(8.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
-        ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
+        let charge = if super::battery::tells(k) { String::new() } else { smooth_core::i18n::percent(b.percent) };
+        ui.text((charge + &left).trim_start_matches(" · "), foot, 12.5, 400, c.dim);
     } else if let Some(m) = st.in_use.microphone.first() {
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);

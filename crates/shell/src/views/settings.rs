@@ -386,6 +386,52 @@ impl List<'_, '_, '_> {
         }
     }
     /// The models of the quick settings.
+    /// Small pictures to choose from, each drawn as it would be now.
+    fn tiles(&mut self, all: &[(&str, bool, Change)], draw: &dyn Fn(&mut Ui, Rect, usize)) {
+        let cols = crate::frame::columns(self.a.w, 104.0).max(3);
+        const GAP: f32 = 10.0;
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
+        for (row, chunk) in all.chunks(cols).enumerate() {
+            let line = self.a.cut_top(84.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (n, (name, on, to)) in chunk.iter().enumerate() {
+                let r = rect(line.x + n as f32 * (w + GAP), line.y, w, 78.0);
+                self.ui.spot(r, name, 12.0, Act::Set(to.clone())).role = Role::Radio(*on);
+                let pic = rect(r.x, r.y, w, 52.0);
+                self.ui.card(pic);
+                draw(self.ui, pic, row * cols + n);
+                if *on {
+                    self.ui.p.stroke(pic, 16.0, 2.2, c.accent);
+                }
+                self.ui.center(name, rect(r.x, pic.bottom() + 5.0, w, 17.0), 12.0, 600, if *on { c.accent } else { c.text });
+            }
+        }
+    }
+    fn icons(&mut self) {
+        use super::{bar, battery, signals};
+        let st = self.ui.st;
+        let b = &st.cfg.bar;
+        if let Some(charge) = &st.battery {
+            self.section("Desenho da bateria");
+            let all: Vec<_> = battery::ALL.iter().map(|(k, name)| (*name, b.battery == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.battery = k) as Change })).collect();
+            self.tiles(&all, &|ui, r, n| battery::draw(ui, r, 24.0, charge, st.mode, battery::ALL[n].0));
+        }
+        self.section("Desenho do Wi-Fi");
+        let all: Vec<_> = signals::NET.iter().map(|(k, name)| (*name, b.wifi == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.wifi = k) as Change })).collect();
+        // On a cable, or without a connection, an example says more.
+        let bars = if st.net.online && st.net.wireless { st.net.bars } else { 3 };
+        self.tiles(&all, &|ui, r, n| signals::net(ui, r, 25.0, Some(bars), g::WIFI[bars.min(4) as usize], signals::NET[n].0, b.tinted));
+        if st.net.online && !st.net.wireless {
+            self.note("Este PC está no cabo de rede. O desenho aparece quando ele usar o Wi-Fi.");
+        }
+        self.section("Desenho do volume");
+        let all: Vec<_> = signals::SOUND.iter().map(|(k, name)| (*name, b.volume == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.volume = k) as Change })).collect();
+        self.tiles(&all, &|ui, r, n| signals::sound(ui, r, 25.0, st.sound.volume, st.sound.muted, bar::volume_glyph(st), signals::SOUND[n].0, b.tinted));
+        self.toggle("Wi-Fi e volume coloridos", "O Wi-Fi fica verde, amarelo ou vermelho conforme o sinal, e o volume usa a cor do tema", b.tinted, |c| c.bar.tinted ^= true);
+    }
     fn controls(&mut self) {
         let cols = crate::frame::columns(self.a.w, 153.0).max(2);
         const GAP: f32 = 12.0;
@@ -860,6 +906,7 @@ fn rows(l: &mut List, p: Page) {
             l.button("Ver como ficou", "Abre a central no modelo escolhido", "Abrir", Act::Open(What::Quick(Quick::Main)));
         }
         Page::Bar => {
+            l.icons();
             l.section("Modelo");
             l.models();
             l.section("Monte a sua");

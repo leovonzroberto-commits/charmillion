@@ -3,6 +3,15 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.1.0 | 30 de dezembro de 2026
+
+### Novo
+
+- Ao lado da bateria, na barra, aparece o modo de energia: folha verde na Economia, dois traços no Equilibrado e chama laranja no Desempenho. Na tomada, aparece um raio ao lado.
+- Dez desenhos de bateria para escolher, em Configurações, Barra: ao lado, por dentro, pílula, anel, esfera, carinha, em pé, degraus, ponteiro e só símbolo.
+- Oito desenhos de Wi-Fi e oito de volume, na mesma página, e a opção de deixar os dois coloridos.
+- Em PC sem bateria, a folha ou a chama aparece sozinha. No Equilibrado, nada.
+
 ## 1.0.1 | 30 de dezembro de 2026
 
 ### Consertado

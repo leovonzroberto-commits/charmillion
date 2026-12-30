@@ -70,6 +70,18 @@ choice!(
     FolderSize { Big, Huge, Small }
 );
 choice!(
+    /// How the battery is drawn.
+    Cell { Lado, Dentro, Pilula, Anel, Esfera, Carinha, EmPe, Degraus, Ponteiro, Simbolo }
+);
+choice!(
+    /// How Wi-Fi is drawn on the bar.
+    Waves { Padrao, Barras, Arcos, Leque, Pontos, Anel, Pilha, Antena }
+);
+choice!(
+    /// How the volume is drawn on the bar.
+    Loud { Padrao, Ondas, Equalizador, Botao, Nota, Caixa, Coluna, Fone }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -366,6 +378,11 @@ pub struct Mine {
 #[serde(default)]
 pub struct Bar {
     pub model: Model,
+    pub battery: Cell,
+    pub wifi: Waves,
+    pub volume: Loud,
+    /// Wi-Fi in the colour of its quality, the volume in that of the theme.
+    pub tinted: bool,
     pub align: Align,
     pub corners: Corners,
     pub mark: Mark,
@@ -560,6 +577,10 @@ impl Default for Bar {
         use Island::*;
         Self {
             model: Model::Doca,
+            battery: Cell::Lado,
+            wifi: Waves::Padrao,
+            volume: Loud::Padrao,
+            tinted: false,
             align: Align::Center,
             corners: Corners::Auto,
             mark: Mark::Dot,

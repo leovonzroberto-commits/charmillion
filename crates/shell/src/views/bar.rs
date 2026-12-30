@@ -203,10 +203,15 @@ fn tall(mut ui: Option<&mut Ui>, st: &State, ctx: Ctx, i: Island) -> f32 {
                     ui.center(&degrees(st, w.temp), rect(r.x, r.y + 27.0, r.w, 17.0), 12.5, 600, c.text);
                 });
             }
-            let signs: Vec<(char, Color)> = [Some((net_glyph(st), if st.net.online { c.text } else { c.dim })), Some((volume_glyph(st), if st.sound.muted { c.dim } else { c.text })), st.battery.as_ref().map(|b| (battery_glyph(b), if b.percent <= 10 && !b.plugged { c.bad } else { c.text }))].into_iter().flatten().collect();
-            part(signs.len() as f32 * 28.0 + 10.0, tr("Quick settings"), Act::Toggle(What::Quick(Quick::Main)), &mut |ui, r| {
-                for (k, (gl, col)) in signs.iter().enumerate() {
-                    ui.p.icon(*gl, rect(r.x, r.y + 5.0 + k as f32 * 28.0, r.w, 28.0), 16.0, *col);
+            let power = st.battery.is_some() || lively(st).is_some();
+            part((2 + power as usize) as f32 * 28.0 + 10.0, tr("Quick settings"), Act::Toggle(What::Quick(Quick::Main)), &mut |ui, r| {
+                net_sign(ui, rect(r.x, r.y + 5.0, r.w, 28.0), 17.0);
+                sound_sign(ui, rect(r.x, r.y + 33.0, r.w, 28.0), 17.0);
+                let last = rect(r.x, r.y + 61.0, r.w, 28.0);
+                match (&st.battery, lively(st)) {
+                    (Some(b), _) => super::battery::draw(ui, last, 16.0, b, st.mode, st.cfg.bar.battery),
+                    (None, Some(m)) => super::battery::sign(ui, m, last.cx(), last.cy(), 7.5, super::battery::tint(ui, m)),
+                    _ => {}
                 }
             });
             let time = st.clock(minutes(st.now));
@@ -419,6 +424,23 @@ pub fn volume_glyph(st: &State) -> char {
         _ => g::VOLUME[3],
     }
 }
+/// The connection as the user wants it drawn. A cable has no waves, so it stays as Windows shows it.
+fn net_sign(ui: &Ui, r: Rect, h: f32) {
+    let (n, b) = (&ui.st.net, &ui.st.cfg.bar);
+    let glyph = net_glyph(ui.st);
+    if n.online && !n.wireless {
+        return ui.p.icon(glyph, r, h * 0.94, ui.c.text);
+    }
+    super::signals::net(ui, r, h, n.online.then_some(n.bars), glyph, b.wifi, b.tinted);
+}
+fn sound_sign(ui: &mut Ui, r: Rect, h: f32) {
+    let (s, b) = (&ui.st.sound, &ui.st.cfg.bar);
+    super::signals::sound(ui, r, h, s.volume, s.muted, volume_glyph(ui.st), b.volume, b.tinted);
+}
+/// A mode other than the usual one.
+fn lively(st: &State) -> Option<smooth_platform::power::Mode> {
+    st.mode.filter(|m| *m != smooth_platform::power::Mode::Balanced)
+}
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
@@ -495,7 +517,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            let mut now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            if let Some(m) = st.mode {
+                now += &format!(", {}", super::quick::mode_name(m));
+            }
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
@@ -505,14 +530,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
-                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+                f.add(18.0, |ui, r| net_sign(ui, r, 16.0));
+                f.gap(7.0);
+                f.add(18.0, |ui, r| sound_sign(ui, r, 16.0));
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    let k = st.cfg.bar.battery;
+                    f.add(super::battery::width(16.0, b, st.mode, k), |ui, r| super::battery::draw(ui, r, 16.0, b, st.mode, k));
+                    if !super::battery::tells(k) {
+                        f.gap(5.0);
+                        f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    }
+                } else if let Some(m) = lively(st) {
+                    // Without a battery only the sign, and only when there is something to tell.
+                    f.gap(8.0);
+                    f.add(16.0, |ui, r| super::battery::sign(ui, m, r.cx(), r.cy(), 7.5, super::battery::tint(ui, m)));
                 }
             });
             if timed(st.cfg.bar.model) {
