@@ -767,6 +767,9 @@ impl App {
                         let picture = mine.wallpaper.clone();
                         self.set(|c| {
                             (c.look.theme, c.look.accent, c.look.tint, c.bar.model) = (mine.theme, mine.accent, mine.tint, mine.model);
+                            if c.look.control == smooth_core::config::Control::Janela {
+                                c.look.control = Default::default();
+                            }
                             c.look.gallery.clear();
                             c.look.mine = Default::default();
                         });

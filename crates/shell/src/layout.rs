@@ -97,6 +97,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 fn axis(m: Model, i: Island) -> f32 {
     match (m, i) {
         (Model::Moldura, _) => 29.0,
+        (Model::Classica, _) => THIN / 2.0,
         (Model::Degrau, Island::Pill) => 48.0,
         (Model::Degrau, _) => 31.0,
         (Model::Topo, Island::Pill) => 27.0,
@@ -121,6 +122,7 @@ pub fn strip(st: &State) -> f32 {
         Model::Pomar => 78.0,
         // It stands at the side.
         Model::Lateral => 0.0,
+        Model::Classica => THIN + 4.0,
         _ => STRIP,
     }
 }
@@ -134,6 +136,7 @@ pub fn across(st: &State) -> f32 {
 pub fn reach(st: &State) -> f32 {
     match st.cfg.bar.model {
         Model::Console => 122.0,
+        Model::Classica => THIN + 14.0,
         Model::Canto => 146.0,
         Model::Degrau | Model::Arco => 104.0,
         Model::Sobrado => 126.0,
@@ -169,7 +172,11 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
         Model::Console => 26.0,
         _ => TOGETHER,
     };
-    let side = if model == Model::Moldura { 20.0 } else { SIDE };
+    let side = match model {
+        Model::Moldura => 20.0,
+        Model::Classica => 8.0,
+        _ => SIDE,
+    };
     let pill = item(*ctx, Island::Pill);
     // A notification may be wider than what is kept free for it.
     let wide = pill.w.max(PILL);
@@ -192,7 +199,7 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
         Model::Topo => ctx.w - 2.0 * SIDE - 40.0 - long(&right),
         _ if close => ctx.w - 2.0 * SIDE - 60.0 - 2.0 * between - if model == Model::Gotas { 2.0 * NECK } else { 0.0 } - pill.w.max(200.0) - long(&right),
         // In the middle of the screen the longer side counts twice.
-        Model::Central => ctx.w - 2.0 * (SIDE + GAP + wide.max(long(&right))),
+        Model::Central | Model::Classica => ctx.w - 2.0 * (SIDE + GAP + wide.max(long(&right))),
         _ => half,
     };
     ctx.apps = fit_apps(n, bar::slot(st), bar::first(st), room);
@@ -235,10 +242,10 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
             }
             v
         }
-        Model::Central => flank(pill, apps, &right, ctx.w, GAP, side),
+        Model::Central | Model::Classica => flank(pill, apps, &right, ctx.w, GAP, side),
         _ => flank(apps, pill, &right, ctx.w, GAP, side),
     };
-    let centred = !close && model != Model::Central || model == Model::Topo;
+    let centred = !close && !matches!(model, Model::Central | Model::Classica) || model == Model::Topo;
     row.into_iter()
         .map(|p| {
             let rest = bar::rest(st, p.kind);
@@ -383,6 +390,8 @@ fn dock(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32
 /// Between the islands of a bar that is one piece.
 const TOGETHER: f32 = 4.0;
 const EDGE_H: f32 = 62.0;
+/// How high the bar of `Classica` is.
+const THIN: f32 = 52.0;
 const BEYOND: f32 = 40.0;
 
 /// The glass under all islands: places and corners. `rest`: the islands, none of them grown.
@@ -407,6 +416,7 @@ pub fn bands(st: &State, ctx: Ctx, rest: &[(Island, Rect)]) -> Vec<(Rect, f32)> 
         Model::Doca => vec![(float(l - 8.0, r - l + 16.0, 8.0, 52.0), round(20.0, 52.0))],
         Model::Aba => vec![(grow(l - 20.0, r - l + 40.0, EDGE_H, bottom), round(28.0, 62.0))],
         Model::Faixa => vec![(grow(-BEYOND, ctx.w + 2.0 * BEYOND, EDGE_H, bottom), 0.0)],
+        Model::Classica => vec![(grow(-BEYOND, ctx.w + 2.0 * BEYOND, THIN, bottom), 0.0)],
         Model::Console => vec![(float(l - 26.0, r - l + 52.0, 12.0, 104.0), round(30.0, 104.0))],
         Model::Topo => {
             let (l, r) = span(Some(Island::Pill));

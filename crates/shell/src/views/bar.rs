@@ -69,6 +69,7 @@ pub const TALL: f32 = 52.0;
 pub fn slot(st: &State) -> f32 {
     match st.cfg.bar.model {
         Model::Bolhas => 52.0,
+        Model::Classica => 44.0,
         Model::Console => 82.0,
         Model::Letras => 120.0,
         Model::Pomar => (st.cfg.bar.icon_size + 26.0).clamp(48.0, 62.0),
@@ -83,7 +84,7 @@ pub fn first(st: &State) -> f32 {
 }
 /// The window in use has its name next to its icon.
 fn titled(m: Model) -> bool {
-    !matches!(m, Model::Horizonte | Model::Console | Model::Letras | Model::Lateral | Model::Canto | Model::Pomar | Model::Sobrado)
+    !matches!(m, Model::Classica | Model::Horizonte | Model::Console | Model::Letras | Model::Lateral | Model::Canto | Model::Pomar | Model::Sobrado)
 }
 /// The pill shows the time by itself, so the status does not say it again.
 fn timed(m: Model) -> bool {
@@ -249,7 +250,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, if st.cfg.bar.model == Model::Blocos { 9.0 } else { (a.h / 2.0).min(23.0) }, whole.1);
+        let s = ui.spot(a, &whole.0, if matches!(st.cfg.bar.model, Model::Blocos | Model::Classica) { 8.0 } else { (a.h / 2.0).min(23.0) }, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
@@ -487,7 +488,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.bar.model != Model::Topo) {
+            if let Some(w) = st.weather.as_ref().filter(|_| !matches!(st.cfg.bar.model, Model::Topo | Model::Classica)) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
@@ -519,6 +520,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 return;
             }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            if st.cfg.bar.model == Model::Classica {
+                // The time above the date, both at the right.
+                let (time, date) = (st.clock(minutes(st.now)), format!("{:02}/{:02}/{}", day.d, day.m, day.y));
+                let w = f.sh.measure(&date, 12.0, 400, None).0.max(f.sh.measure("20:00", 12.5, 600, None).0).ceil() + 2.0;
+                chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+                    f.add(w, |ui, r| {
+                        ui.right(&time, rect(r.x, r.cy() - 17.0, r.w, 17.0), 12.5, 600, c.text);
+                        ui.right(&date, rect(r.x, r.cy(), r.w, 16.0), 12.0, 400, c.text);
+                    });
+                });
+                return f.gap(4.0);
+            }
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
@@ -718,6 +731,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 bubble(ui, all.inset(6.0, 0.0), used);
             } else if mark == Mark::Glow && !t.windows.is_empty() && title.is_none() {
                 ui.p.fill(r.center(40.0, 36.0), 12.0, if used { c.accent.alpha(0.30) } else { c.raised.alpha(c.raised.a * 0.6) });
+            }
+            if used && st.cfg.bar.model == Model::Classica {
+                ui.p.fill(r.center(40.0, 38.0), 7.0, c.raised);
             }
             if let Some(s) = &title {
                 if !bubbles {
@@ -1005,6 +1021,19 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.p.circle(r.cx(), r.cy(), 4.5, smooth_core::color::rgb(0x10161f));
                 ui.p.circle(r.cx(), r.cy(), 2.0, smooth_core::color::rgb(0x2b4a78));
             });
+        }
+        Pill::Idle if st.cfg.bar.model == Model::Classica && st.weather.is_some() => {
+            let Some(w) = &st.weather else { return };
+            f.gap(12.0);
+            f.text(sky_glyph(w.sky, w.day), 21.0, 400, c.accent);
+            f.gap(9.0);
+            let hello = greeting(st);
+            let (temp, wide) = (degrees(st, w.temp), f.sh.measure(&hello, 12.0, 400, None).0.ceil().min(200.0) + 2.0);
+            f.add(wide.max(44.0), |ui, r| {
+                ui.text(&temp, rect(r.x, r.cy() - 17.0, r.w, 17.0), 12.5, 600, c.text);
+                ui.text(&hello, rect(r.x, r.cy(), r.w, 16.0), 12.0, 400, c.dim);
+            });
+            f.gap(12.0);
         }
         Pill::Idle if st.cfg.bar.model != Model::Horizonte => {
             f.gap(18.0);

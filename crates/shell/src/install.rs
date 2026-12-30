@@ -21,6 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 type Done = windows::core::Result<()>;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// The task that does not wait.
+const TASK: &str = "Horizonte - abrir com o Windows";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// Kept with the entry in Installed apps. Whatever is not `BESIDE_MODE` is in place of the taskbar.
@@ -48,8 +50,12 @@ pub fn set_autostart(on: bool) -> Done {
 fn start_with_windows(on: bool, exe: &Path) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe.display()))
+        // The entry is what Windows shows and switches. The task only does the same sooner, and whoever comes second leaves.
+        // Without it, it is as before.
+        let _ = smooth_platform::logon::add(TASK, &exe.to_string_lossy(), "--boot");
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\" --boot", exe.display()))
     } else {
+        smooth_platform::logon::remove(TASK);
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
     }
@@ -194,7 +200,7 @@ fn install_as(full: Option<bool>, auto: Option<bool>) -> Done {
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\" --boot"))?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }

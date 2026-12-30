@@ -1,5 +1,5 @@
 //! The gallery of themes: a wallpaper with the colours and the bar that go with it, chosen with one click.
-use smooth_core::config::{Config, Mine, Model, Theme};
+use smooth_core::config::{Config, Control, Mine, Model, Theme};
 use smooth_platform::{util, wallpaper};
 use std::path::PathBuf;
 
@@ -21,6 +21,8 @@ macro_rules! looks {
 }
 
 pub const ALL: &[Look] = looks! {
+    "classico-dia", "Clássico claro", "Jeito do Windows, com tudo nosso", false, "#0a5bb5", 0.80, Classica;
+    "classico-noite", "Clássico escuro", "Jeito do Windows, com tudo nosso", true, "#6cc4ff", 0.74, Classica;
     "fluido", "Fluido", "Cores que se misturam, gotas", true, "#ffb38a", 0.60, Gotas;
     "cristal", "Cristal", "Facetas em violeta, bolhas", true, "#f3b0ff", 0.62, Bolhas;
     "cubos", "Cubos", "Blocos em 3D, trilho", true, "#8fe6cf", 0.64, Trilho;
@@ -68,6 +70,12 @@ impl Look {
         c.look.accent = self.accent.into();
         c.look.tint = self.tint;
         c.bar.model = self.model;
+        // The control centre goes with it, unless another one was chosen.
+        c.look.control = match (self.model, c.look.control) {
+            (Model::Classica, Control::Classico) => Control::Janela,
+            (m, Control::Janela) if m != Model::Classica => Control::Classico,
+            (_, k) => k,
+        };
     }
     /// Still as it was chosen, and not changed by hand since.
     pub fn on(&self, c: &Config) -> bool {

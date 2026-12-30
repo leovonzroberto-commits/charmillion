@@ -27,7 +27,7 @@ choice!(
     /// a notch at the other edge. `Gotas`: three drops that hold on to each other. `Onda`: a band that swells under the islands.
     /// `Berco`: a band with a hollow for the pill. `Arco`: its upper edge is one wide arch. `Cockpit`: three pieces with
     /// slanting ends. `Contorno`: only lines of light. `Sobrado`: two rows in one piece. `Trilho`: islands on a rail.
-    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar, Gotas, Onda, Berco, Arco, Cockpit, Contorno, Sobrado, Trilho }
+    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar, Gotas, Onda, Berco, Arco, Cockpit, Contorno, Sobrado, Trilho, Classica }
 );
 choice!(
     /// Where a bar that does not fill the screen goes. `Lateral` and `Canto` take `Center` for the left.
@@ -129,7 +129,7 @@ impl Model {
     /// The islands lie on one piece of glass.
     pub fn one_piece(self) -> bool {
         use Model::*;
-        matches!(self, Doca | Aba | Faixa | Topo | Lateral | Console | Canto | Pomar | Sobrado) || self.drawn()
+        matches!(self, Doca | Aba | Faixa | Classica | Topo | Lateral | Console | Canto | Pomar | Sobrado) || self.drawn()
     }
     /// That piece is no rounded box.
     pub fn drawn(self) -> bool {
@@ -315,6 +315,7 @@ pub enum Control {
     Controle,
     RaioX,
     Bilhetes,
+    Janela,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

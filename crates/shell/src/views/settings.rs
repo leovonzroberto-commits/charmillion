@@ -108,6 +108,13 @@ fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent
             ui.p.fill(r, 6.0, glass);
             dots(pic.cx() - 43.0, y + 7.0);
         }
+        Model::Classica => {
+            ui.p.fill(rect(pic.x, y + 2.0, pic.w, 12.0), 0.0, glass);
+            ui.p.circle(pic.x + 9.0, y + 8.0, 2.5, accent);
+            dots(pic.cx() - 11.0, y + 8.0);
+            ui.p.fill(rect(pic.right() - 20.0, y + 5.0, 14.0, 1.5), 0.7, smooth_core::color::Color::WHITE.alpha(0.85));
+            ui.p.fill(rect(pic.right() - 20.0, y + 9.0, 14.0, 1.5), 0.7, smooth_core::color::Color::WHITE.alpha(0.6));
+        }
         Model::Faixa => {
             ui.p.fill(rect(pic.x, y, pic.w, 14.0), 0.0, glass);
             dots(pic.x + 12.0, y + 7.0);
@@ -322,7 +329,7 @@ impl List<'_, '_, '_> {
     /// The gallery: a small picture of each theme, with its bar.
     /// The models of the bar, to choose from by their looks.
     fn models(&mut self) {
-        const ALL: [(Model, &str, &str); 25] = [
+        const ALL: [(Model, &str, &str); 26] = [
             (Model::Gotas, "Gotas", "Três gotas que se seguram"),
             (Model::Onda, "Onda", "A borda sobe e desce"),
             (Model::Berco, "Berço", "Relógio flutua num vão"),
@@ -333,6 +340,7 @@ impl List<'_, '_, '_> {
             (Model::Trilho, "Trilho", "Ilhas presas num fio"),
             (Model::Pomar, "Pomar", "Estilo Mac: doca e barra no topo"),
             (Model::Degrau, "Degrau", "Relógio mais alto no meio"),
+            (Model::Classica, "Clássica", "Como a do Windows"),
             (Model::Topo, "Topo", "Ilha pendurada em cima"),
             (Model::Moldura, "Moldura", "Contorno em volta da tela"),
             (Model::Lateral, "Lateral", "Em pé, ao lado"),
@@ -610,7 +618,8 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
-            l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+            let took = st.booted.map_or(String::new(), |s| format!("Desta vez ficou pronto {} s depois de entrar", format!("{s:.1}").replace('.', ",")));
+            l.switch(tr("Start with Windows"), &took, st.autostart, Act::Autostart(!st.autostart));
             l.switch("Só o Horizonte", "Esconde a barra do Windows e assume a tecla Win e o Alt + Tab. Ele fecha e abre de novo", st.full, Act::Full(!st.full));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
@@ -784,7 +793,7 @@ fn rows(l: &mut List, p: Page) {
                 let right = cfg.bar.align == Align::Right;
                 l.pick("Lado da tela", "", &[("Esquerda", !right, Rc::new(|c: &mut Config| c.bar.align = Align::Left) as Change), ("Direita", right, Rc::new(|c: &mut Config| c.bar.align = Align::Right) as Change)]);
             }
-            if cfg.bar.model != Model::Faixa && !cfg.bar.model.drawn() {
+            if !matches!(cfg.bar.model, Model::Faixa | Model::Classica) && !cfg.bar.model.drawn() {
                 l.pick("Cantos", "", picks!(cfg.bar.corners, bar.corners; "Do layout" => Corners::Auto, "Retos" => Corners::Square, "Suaves" => Corners::Soft, "Redondos" => Corners::Round));
             }
             l.pick("Cor do vidro", "Mistura a cor do tema no vidro", picks!(cfg.look.hue, look.hue; "Neutra" => Hue::Neutral, "Leve" => Hue::Light, "Forte" => Hue::Strong));

@@ -731,6 +731,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// How many seconds after signing in the bar was there, if Windows has started it.
+    pub booted: Option<f32>,
     /// In place of the taskbar of Windows.
     pub full: bool,
 }
@@ -841,6 +843,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            booted: None,
             full: false,
         }
     }

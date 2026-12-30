@@ -25,6 +25,7 @@ pub mod own;
 pub mod quickadd;
 pub mod release;
 pub mod removal;
+pub mod logon;
 pub mod night;
 pub mod search;
 pub mod stash;

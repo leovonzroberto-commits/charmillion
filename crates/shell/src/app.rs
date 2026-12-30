@@ -36,6 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// What can wait until the computer has calmed down after signing in.
+    Late,
     Minute,
     Second,
     Stats,
@@ -159,6 +161,8 @@ pub struct Run {
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+    /// By Windows itself, right after signing in.
+    pub boot: bool,
 }
 
 pub struct App {
@@ -296,6 +300,11 @@ impl App {
         let _ = std::fs::create_dir_all(util::data_dir());
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
+        if run.boot && !run.trial && cfg.general.replace_taskbar {
+            // Out of sight before ours is even built.
+            taskbar::hide();
+            smooth_platform::logon::keep_covered();
+        }
         win::register()?;
         let host = win::host()?;
         let (link, rx) = Link::new(host);
@@ -426,22 +435,43 @@ impl App {
         a.wallpaper();
         a.tuck();
         a.hotkeys();
-        jobs::explain_limits();
-        jobs::learn_files();
-        util::thread("themes", crate::themes::unpack);
+        a.after(Tick::Late, if run.boot { 15_000 } else { 0 });
         a.power();
-        let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        // None of these is worth a second of waiting for the bar, and so early there is no network yet.
+        let now = Instant::now() + Duration::from_secs(if run.boot { 6 } else { 0 });
+        a.at(Tick::Minute, Instant::now());
+        for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
-        } else if !run.hands_off {
+        } else if !run.hands_off && !run.boot {
             // Show at once what the island does.
             a.say("Ilha ligada", "Clique aqui para abrir o painel");
         }
         Ok(a)
+    }
+
+    /// The heavy things: reading files, unpacking pictures.
+    fn late(&mut self) {
+        jobs::explain_limits();
+        jobs::learn_files();
+        util::thread("themes", crate::themes::unpack);
+        if self.run.boot {
+            smooth_platform::logon::hurry(false);
+        }
+    }
+    /// The bar is there. Write down how long that took.
+    fn on_stage(&mut self) {
+        let Some(s) = smooth_platform::logon::since().filter(|s| *s < 900.0) else { return };
+        let line = format!("{}   {s:.1} s depois de entrar no Windows", smooth_core::date::stamp(util::local_now())).replace('.', ",");
+        util::thread("diary", move || {
+            let f = file("inicio.txt");
+            let old = std::fs::read_to_string(&f).unwrap_or_default();
+            let _ = std::fs::write(&f, smooth_core::logon::diary(&old, &line));
+        });
+        self.st.booted = Some(s);
     }
 
     // Time.
@@ -469,6 +499,10 @@ impl App {
     }
 
     pub fn main_loop(&mut self) {
+        if self.run.boot {
+            self.settle();
+            self.on_stage();
+        }
         while !self.quit {
             let next = self.settle();
             // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
@@ -633,6 +667,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Late => self.late(),
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;

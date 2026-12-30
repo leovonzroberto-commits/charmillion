@@ -16,8 +16,9 @@ use std::rc::Rc;
 const PAD: f32 = 16.0;
 const GAP: f32 = 10.0;
 
-pub const ALL: [(Control, &str, &str); 24] = [
+pub const ALL: [(Control, &str, &str); 25] = [
     (Control::Classico, "Clássico", "O que você já usa"),
+    (Control::Janela, "Janela", "Como a do Windows"),
     (Control::Mosaico, "Mosaico", "Blocos, como no celular"),
     (Control::Colunas, "Colunas", "Largo, tudo de uma vez"),
     (Control::Medidores, "Medidores", "Som, brilho e energia em anéis"),
@@ -69,6 +70,12 @@ struct Key {
     on: Option<bool>,
     act: Act,
     more: Option<Act>,
+}
+impl Key {
+    /// A click on it switches something here, so that its list needs a place of its own.
+    fn act_is_switch(&self) -> bool {
+        matches!(self.act, Act::Wifi(_) | Act::Bluetooth(_))
+    }
 }
 fn flag(on: bool) -> String {
     if on { tr("On") } else { tr("Off") }.to_string()
@@ -552,6 +559,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let way = |h: f32| if has_ways(st) { h } else { 0.0 };
     let (w, h) = match st.cfg.look.control {
         Control::Classico => return (0.0, 0.0),
+        Control::Janela => (372.0, 3.0 * 80.0 + 4.0 + n * 40.0 + way(50.0)),
         Control::Mosaico => (372.0, 160.0 * 2.0 + 2.0 * 12.0 + 2.0 * 80.0),
         Control::Colunas => (780.0, 268.0 + 12.0 + 82.0),
         Control::Medidores => (420.0, 122.0 + 8.0 + 24.0 + 14.0 + way(62.0) + 2.0 * 58.0 + GAP + 12.0 + 80.0),
@@ -586,6 +594,44 @@ pub fn draw(ui: &mut Ui) {
     let gauge = |m: &mut Rect, h: f32| if has_ways(st) { Some(m.cut_top(h)) } else { None };
     match st.cfg.look.control {
         Control::Classico => {}
+        Control::Janela => {
+            let last = if st.battery.is_some() { K::Saver } else { K::Focus };
+            for ks in [[K::Net, K::Blue, K::Plane], [last, K::Night, K::Dark], [K::Shot, K::Film, K::Quiet]] {
+                let r = a.cut_top(80.0);
+                for (k, q) in ks.into_iter().zip(r.columns(3, 12.0)) {
+                    let k = key(ui, k);
+                    let on = k.on == Some(true);
+                    let b = rect(q.x, q.y, q.w, 46.0);
+                    let ink = if on { c.on_accent } else { c.text };
+                    ui.p.fill(b, 7.0, if on { c.accent } else { c.raised });
+                    ui.p.stroke(b, 7.0, 1.0, c.line);
+                    let name = match k.name.as_str() {
+                        "Economia de bateria" => "Economia".to_string(),
+                        _ if k.sub.is_empty() || k.on != Some(true) || k.sub == tr("On") => k.name.clone(),
+                        _ => k.sub.clone(),
+                    };
+                    let (glyph, more) = (k.glyph, k.more.clone().filter(|_| k.act_is_switch()));
+                    press(ui, b, 7.0, k);
+                    let mut i = b;
+                    if let Some(m) = more {
+                        // The right part leads to the list, as there.
+                        let e = i.cut_right(b.w * 0.42);
+                        ui.p.fill(rect(e.x, e.y + 9.0, 1.0, e.h - 18.0), 0.0, ink.alpha(0.25));
+                        ui.p.icon(g::RIGHT, e, 11.0, ink);
+                        ui.spot(e, &format!("{name}: {}", tr("more")), 7.0, m);
+                    }
+                    ui.p.icon(glyph, i, 17.0, ink);
+                    snug(ui, &name, rect(q.x, b.bottom() + 6.0, q.w, 17.0), 12.0, 400, c.text);
+                }
+            }
+            a.cut_top(4.0);
+            sliders(ui, &mut a, 30.0, How::Thin);
+            if let Some(mut r) = gauge(&mut a, 50.0) {
+                r.cut_bottom(10.0);
+                let v: Vec<_> = ways(st).into_iter().map(|w| (w.name, w.on, w.act)).collect();
+                ui.segments(r, &v);
+            }
+        }
         Control::Mosaico => {
             let mut top = a.cut_top(160.0);
             a.cut_top(12.0);
@@ -1503,6 +1549,15 @@ pub fn sketch(ui: &Ui, pic: Rect, m: Control) {
             for r in row(&mut b, h * 0.15).columns(4, 3.0) {
                 f(r, 3.0, dim);
             }
+        }
+        Control::Janela => {
+            for n in 0..3 {
+                for (i, q) in row(&mut b, h * 0.17).columns(3, 4.0).into_iter().enumerate() {
+                    f(q, 2.0, if n == 0 && i < 2 { hot } else { dim });
+                }
+            }
+            f(row(&mut b, 4.0), 2.0, hot);
+            f(row(&mut b, 4.0), 2.0, dim);
         }
         Control::Mosaico => {
             let u = (b.h - 4.0) / 2.0;
