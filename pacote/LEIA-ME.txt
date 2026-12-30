@@ -1,0 +1,159 @@
+﻿CHARMILLION {versao}
+
+Precisa de Windows 11 de 64 bits.
+
+PARA INSTALAR
+1. Clique com o botão direito no arquivo .zip e escolha "Extrair tudo".
+2. Se a versão anterior estiver aberta, abra o "2 FECHAR" dela.
+3. Abra "Instalar Charmillion". Ele já vem marcado para ficar só o Charmillion, sem a barra do Windows.
+   Para trocar depois: botão direito na barra, "Mostrar a barra do Windows" ou "Usar só o Charmillion".
+   Se o Windows mostrar um aviso azul, clique em "Mais informações" e "Executar assim mesmo":
+   ele aparece porque o programa não tem assinatura digital paga.
+4. Para atualizar no futuro, abra o "Instalar Charmillion" novo. Suas pastas e configurações ficam.
+5. Para tirar, abra "Instalar Charmillion" de novo e escolha Desinstalar, ou use Aplicativos instalados do Windows.
+   Tudo o que estava escondido na tela volta.
+
+VEIO DO HORIZONTE?
+O Horizonte agora se chama Charmillion. Abra o "Instalar Charmillion": ele fecha o Horizonte, traz suas pastas,
+temas e configurações e tira o programa antigo. Prints e gravações antigos ficam nas pastas de antes.
+
+PARA SÓ TESTAR, SEM INSTALAR
+Abra "1 TESTAR". Para sair, abra "2 FECHAR".
+Se algo travar ou fechar sozinho, abra "3 RELATORIO DE ERRO" e copie o texto.
+
+NOVIDADES
+A lista de cada versão está em "NOTAS DAS VERSOES.txt" e, no programa, em Configurações, Sobre.
+Na mesma página ficam a versão instalada e o botão de procurar atualizações.
+
+Botão direito na barra do Charmillion abre quase tudo o que está abaixo.
+
+Mapa: Ctrl + Alt + M, ou botão direito na barra, Mapa. Junte as janelas de um mesmo trabalho num "assunto".
+  Aperte o número (1, 2, 3...) para trocar: as janelas dele aparecem e as dos outros minimizam. 0 mostra tudo.
+  Botão direito numa janela do Mapa muda ela de assunto. A barra e as janelas funcionam como sempre.
+Meus widgets: Configurações, Meus widgets, ou botão direito na barra. Escolha entre 12, mude nome, cor, fundo e
+  tamanho e arraste na tela para onde quiser. Botão direito no widget: Personalizar, Duplicar ou Tirar da tela.
+Efeitos: janelas, abas do navegador, painéis e o que você excluir viram poeira. A pasta cresce de dentro do ícone.
+  Para mudar: Configurações, Aparência, "Virar poeira ao fechar" (Tudo, Menos painéis ou Nada).
+Janelas do Charmillion: minimizar, aumentar/diminuir e fechar no canto. Minimizada, volta pelo botão direito na barra.
+Manter por cima: botão direito num app da barra, "Manter por cima das outras".
+NOVO: quatro funções
+- Espiar arquivo: selecione um arquivo no Explorer, na área de trabalho ou no
+  Arquivos e aperte Espaço. Mostra PDF, foto, planilha, Word, texto e zip sem abrir.
+  Setas para os lados trocam de arquivo, para cima e para baixo mudam a página.
+  Espaço ou Esc fecha, Enter abre.
+- Continuar de onde parei: em Configurações, Continuar. O Charmillion anota o que
+  está aberto e, depois de ligar o computador, oferece reabrir. "Salvar" guarda
+  um momento para abrir quando quiser.
+- Cantos da tela: encoste o mouse no canto superior esquerdo para o Mapa e no
+  inferior direito para a área de trabalho. Troque em Configurações, Atalhos.
+- Faxina: em Configurações, Faxina. Separa os Downloads por tipo, com desfazer,
+  e mostra arquivos repetidos. O automático vem desligado.
+
+NOVO: abre mais rápido com o Windows
+O Charmillion não espera mais na fila dos programas que abrem com o Windows.
+Rode o Instalar Charmillion e deixe marcado "Abrir junto com o Windows".
+Em Configurações, Geral, aparece quantos segundos levou na última vez.
+
+NOVO: tema Clássico, claro e escuro
+Em Configurações, Temas. Barra de ponta a ponta com os ícones no meio, clima à
+esquerda, hora e data à direita, e uma central no mesmo estilo. Todas as
+funções do Charmillion continuam lá.
+
+NOVO: janelas que mudam de tamanho
+Arquivos, Configurações, Mapa, Espiar e pasta aberta: puxe por qualquer borda
+ou canto. Arraste pelo topo para mudar de lugar; dois cliques no topo deixam
+grande e voltam. O tamanho e o lugar ficam guardados. Para voltar ao original:
+Configurações, Aparência, Restaurar.
+Pastas e widgets da biblioteca na área de trabalho: puxe pelo canto de baixo à
+direita. Eles passam de um tamanho pronto para outro.
+
+NOVO: central de controle com 24 modelos
+Em Configurações, Central de controle, ou no pincel no rodapé da própria
+central: Clássico, Mosaico, Colunas, Medidores, Órbita, Energia, Linhas,
+Compacto, Régua, Colmeia, Estúdio, Velocímetro, Vinil, Interruptores,
+Letras, Relógio, Holograma, Teclado, Rádio, Metrô, Paisagem, Videogame,
+Raio-X e Bilhetes. Todos trocam o modo de energia (Economia, Equilibrado, Desempenho)
+com um clique. A luz noturna agora liga e desliga direto, e há Modo avião
+(desliga Wi-Fi e Bluetooth). Em notebook, há também Economia de bateria, que
+funciona fora da tomada.
+Clique com o botão direito num botão redondo para abrir as opções dele.
+
+NOVO: 4 ferramentas
+Copiar texto da tela: aperte Ctrl+Alt+T, marque a área e cole o texto. Serve
+para foto, PDF escaneado e vídeo pausado. O print também tem o botão
+"Copiar texto".
+
+Textos prontos: em Configurações, Textos prontos. Você cadastra "pix" e, ao
+digitar ;pix em qualquer programa, entra o texto todo. Não guarde senhas ali.
+
+Fotos e PDFs: na tela de arquivos do Charmillion ou dentro das pastas da área
+de trabalho, clique com o botão direito numa foto (diminuir, converter, fazer
+PDF) ou num PDF (juntar com outros). O original nunca é alterado.
+Não aparece no menu do próprio Windows. PDF com senha não é aceito.
+
+Gravar a tela: Ctrl+Alt+G começa e para. Marque uma área, clique numa janela
+ou aperte Enter para a tela toda. O vídeo fica em Vídeos, na pasta
+Gravações Charmillion. O microfone vem desligado; ligue em Configurações,
+na página dos atalhos.
+
+NOVO: 8 modelos de barra
+- Gotas, Onda, Berço, Arco, Cockpit, Contorno, Sobrado e Trilho.
+- Em Configurações, na página da barra, são os 8 primeiros. Vários temas novos
+  já usam um deles.
+
+NOVO: 12 temas e 12 widgets
+- Temas: Configurações, Temas. Os novos são os 12 primeiros da galeria.
+- Widgets: Configurações, Meus widgets. Clique em um para pôr na tela.
+- Clima e Sol usam a cidade escolhida em Configurações. A Cotação busca os
+  valores na internet, na AwesomeAPI, a cada dez minutos, só se estiver na tela.
+
+NOVO: só os nossos avisos
+- Os avisos do Windows, que entravam pela lateral, ficam escondidos.
+- Ligações, alarmes e lembretes continuam aparecendo, por causa dos botões.
+- Para voltar como era: Configurações, Notificações, "Esconder os avisos do Windows".
+
+NOVO: poeira
+- Fechar: a poeira vai do canto superior direito ao inferior esquerdo.
+- Abrir: a poeira se junta e forma a janela.
+- Minimizar: a janela escorre em poeira até o ícone. Ao voltar, sai dele.
+- Para desligar: Configurações, Aparência.
+
+Arquivos: gerenciador do Charmillion no lugar do Explorer. Botão direito na barra, Arquivos.
+  Botão direito num arquivo: abrir com, recortar, copiar, renomear, compactar, propriedades.
+  "Mais opções do Windows" abre o menu completo, com WinRAR, OneDrive e os outros programas.
+  Seis modos: Grade, Lista, Compacta, Galeria, Por tipo e Por data.
+Estilo da barra: Configurações, Barra. São 17: Pomar (estilo Mac), Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras,
+  Doca, Aba, Faixa, Horizonte, Central, Livre, Blocos e Ilhas.
+Monte a sua: na mesma página. Lado, cantos, cor do vidro, contorno e sinal dos apps. Salve com um nome.
+Temas: galeria com 20 temas. Pomar dia e Pomar noite são no estilo Mac. "Voltar ao meu visual" desfaz.
+Animações: widgets em sequência, molejo e luz ao trocar o tema. Para desligar: Configurações, Aparência, Mais animações.
+Widgets e pastas: em Configurações, Área de trabalho. Ligue, desligue e escolha o lado.
+Organizar arquivos da tela: junta o que está solto em pastas por tipo. Botão direito na barra.
+Pastas: clique abre, clique fora fecha. Com ela aberta, arraste um item para fora para tirar,
+  para outra pasta para mudar, ou dentro dela para trocar a ordem. "Organizar meus apps" cria pastas por assunto. Arraste a pasta para mudar de lugar.
+  Solte arquivos do Windows em cima dela para guardar. O que entra na pasta some da tela,
+  mas o arquivo não sai do lugar. Ao tirar da pasta, desfazer a pasta ou fechar o Charmillion, ele reaparece.
+  Se faltar algum ícone na tela, abra o "2 FECHAR": ele traz todos de volta.
+Buscar na pasta: abra a pasta, digite o nome e aperte Enter.
+Limites de IA: o widget mostra há quanto tempo o número foi lido. Em Configurações, Limites de IA, conecte Claude, ChatGPT (Codex), Gemini (Antigravity) e Grok para ver todos juntos, lidos a cada 5 minutos.
+Notificações: "Limpar tudo", X em cada uma, ou botão do meio do mouse.
+Anotar no print: depois de recortar, use Seta, Texto, Destaque e Borrão. Enter salva, Ctrl + Z desfaz, Esc cancela.
+  Para voltar a salvar direto: Configurações, Atalhos, Anotar antes de salvar.
+Separar por tipo: abra uma pasta da tela e clique em "Separar por tipo". Desmarque o que quiser deixar.
+Guardar arquivos novos sozinho e Mostrar tudo de volta: Configurações, Área de trabalho.
+Voz: Configurações, Voz. Escolha o microfone e veja o volume.
+Captura de tela: Ctrl + Alt + P (ou Print Screen). Troque o atalho em Configurações, Atalhos. Pelo atalho, as janelas do Charmillion ficam abertas.
+  Salva em Imagens, pasta "Capturas Charmillion", e já deixa copiado.
+Falar (experimental): Ctrl + Alt + F ou o microfone. Exemplos: "abrir Chrome", "fechar Spotify",
+  "procurar contrato", "pesquisar na internet carros", "aumentar o volume".
+  Para achar um arquivo: "procurar" e uma palavra do nome.
+  Tudo aparece só na ilha. Para usar também a janelinha de ditado do Windows: Configurações, Voz.
+  Usa o reconhecimento de fala do Windows, que pode enviar o áudio para a Microsoft.
+
+Os papéis de parede estão na pasta "Papel de parede".
+
+ORIGEM E LICENÇA
+O Charmillion é uma versão modificada do Smooth 0.6.0 (github.com/fursonek/smooth),
+de fursonek e colaboradores, modificada em 28/12/2026.
+Licença GPL-3.0, no arquivo LICENSE. O código completo está em "codigo-fonte.zip".
+Sem garantia de qualquer tipo.
