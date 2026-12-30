@@ -162,6 +162,10 @@ pub struct Run {
 }
 
 pub struct App {
+    /// The pointer is on an edge of one of our windows.
+    pub on_side: bool,
+    /// When and where one was last taken by its head.
+    pub headed: Option<(Instant, (i32, i32))>,
     pub gfx: Rc<Gfx>,
     pub st: State,
     pub motion: Motion,
@@ -344,6 +348,8 @@ impl App {
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
+            on_side: false,
+            headed: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),

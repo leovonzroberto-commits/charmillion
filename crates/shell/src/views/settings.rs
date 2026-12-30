@@ -349,11 +349,11 @@ impl List<'_, '_, '_> {
             (Model::Blocos, "Blocos", "Cantos retos"),
             (Model::Vidro, "Ilhas", "Três ilhas soltas"),
         ];
-        const COLS: usize = 4;
+        let cols = crate::frame::columns(self.a.w, 153.0).max(2);
         const GAP: f32 = 12.0;
-        let w = (self.a.w - GAP * (COLS - 1) as f32) / COLS as f32;
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         let tall = (w * 0.56).round();
-        for chunk in ALL.chunks(COLS) {
+        for chunk in ALL.chunks(cols) {
             let line = self.a.cut_top(tall + 54.0);
             if self.dry {
                 continue;
@@ -379,11 +379,11 @@ impl List<'_, '_, '_> {
     }
     /// The models of the quick settings.
     fn controls(&mut self) {
-        const COLS: usize = 4;
+        let cols = crate::frame::columns(self.a.w, 153.0).max(2);
         const GAP: f32 = 12.0;
-        let w = (self.a.w - GAP * (COLS - 1) as f32) / COLS as f32;
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         let tall = (w * 0.72).round();
-        for chunk in super::control::ALL.chunks(COLS) {
+        for chunk in super::control::ALL.chunks(cols) {
             let line = self.a.cut_top(tall + 54.0);
             if self.dry {
                 continue;
@@ -408,11 +408,11 @@ impl List<'_, '_, '_> {
         }
     }
     fn themes(&mut self) {
-        const COLS: usize = 3;
+        let cols = crate::frame::columns(self.a.w, 204.0).max(2);
         const GAP: f32 = 14.0;
-        let w = (self.a.w - GAP * (COLS - 1) as f32) / COLS as f32;
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         let tall = (w * 9.0 / 16.0).round();
-        for (row, chunk) in crate::themes::ALL.chunks(COLS).enumerate() {
+        for (row, chunk) in crate::themes::ALL.chunks(cols).enumerate() {
             let line = self.a.cut_top(tall + 62.0);
             if self.dry {
                 continue;
@@ -421,7 +421,7 @@ impl List<'_, '_, '_> {
             for (k, l) in chunk.iter().enumerate() {
                 let on = l.on(&self.ui.st.cfg);
                 let r = rect(line.x + k as f32 * (w + GAP), line.y, w, tall + 50.0);
-                let act = Act::Theme(Some(row * COLS + k));
+                let act = Act::Theme(Some(row * cols + k));
                 let s = self.ui.spot(r, l.name, 16.0, act);
                 s.role = Role::Radio(on);
                 s.detail = l.sub.into();
@@ -735,6 +735,10 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Look => {
+            if !cfg.frames.is_empty() {
+                l.section("Janelas");
+                l.button("Tamanho e lugar das janelas", "Você mudou algumas. Aqui todas voltam ao original", "Restaurar", Act::Set(Rc::new(|c: &mut Config| c.frames.clear())));
+            }
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(

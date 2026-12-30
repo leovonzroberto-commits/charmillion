@@ -34,6 +34,8 @@ struct Down {
     grip: Option<(What, f32, f32)>,
     /// On the bar at the side of its list.
     rail: bool,
+    /// By its lower right corner: its size changes.
+    size: bool,
 }
 
 pub struct Desk {
@@ -358,6 +360,11 @@ impl Drop for Desk {
     }
 }
 
+/// Whether this is the corner it can be pulled by.
+fn corner(w: &What, r: Rect, x: f32, y: f32) -> bool {
+    matches!(w, What::Tile(_) | What::Own(..)) && r.right() - x < 20.0 && r.bottom() - y < 20.0
+}
+
 impl App {
     fn desk_of(&self, h: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.desk.as_ref().is_some_and(|d| d.input == h))
@@ -399,6 +406,10 @@ impl App {
             if down.rail {
                 return self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.rail_to(cx, y));
             }
+            if down.size {
+                let what = down.at.0.clone();
+                return self.desk_resize(n, &what, x, y);
+            }
             let Some((f, gx, gy)) = down.grip.clone() else { return };
             if self.st.carry.is_some() || (x - down.from.0).hypot(y - down.from.1) > DRAG {
                 self.st.carry = Some((f, x - gx, y - gy));
@@ -407,7 +418,8 @@ impl App {
             return;
         }
         let at = d.hit(x, y).and_then(|(s, p)| Some((s.what.clone(), p?)));
-        win::text_cursor(false);
+        let pull = d.hit(x, y).is_some_and(|(s, _)| corner(&s.what, s.rect, x, y));
+        win::cursor(if pull { win::Look::Down } else { win::Look::Arrow });
         self.desk_point(n, at);
         if self.st.cfg.look.liquid && !self.motion.reduced {
             self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.shine(cx, Some((x, y))));
@@ -443,11 +455,13 @@ impl App {
                 return;
             }
         }
+        let size = button == Button::Left && corner(&what, r, x, y);
+        let rail = rail && !size;
         let grip = match what {
-            What::Tile(_) | What::Own(..) if button == Button::Left && !rail => Some((what.clone(), x - r.x, y - r.y)),
+            What::Tile(_) | What::Own(..) if button == Button::Left && !rail && !size => Some((what.clone(), x - r.x, y - r.y)),
             _ => None,
         };
-        d.down = Some(Down { at: (what, place), button, from: (x, y), grip, rail });
+        d.down = Some(Down { at: (what, place), button, from: (x, y), grip, rail, size });
         win::capture(Some(d.input));
         if rail {
             self.screens[n].desk_do(&self.st, self.motion, |cx, k| k.rail_to(cx, y));
@@ -473,7 +487,7 @@ impl App {
             self.dirty |= crate::views::topic::VIEW;
             return;
         }
-        let Some(down) = down.filter(|d| d.button == button && !d.rail) else { return };
+        let Some(down) = down.filter(|d| d.button == button && !d.rail && !d.size) else { return };
         let Some(d) = &self.screens[n].desk else { return };
         // Letting go elsewhere does nothing.
         if d.hit(x, y).is_none_or(|(s, p)| s.what != down.at.0 || p != Some(down.at.1)) {
@@ -490,6 +504,32 @@ impl App {
             Button::Right => spot.alt,
         };
         self.act(act, At { monitor, slot: Slot::Pop, from, x, y });
+    }
+    /// A folder or a widget is pulled by its corner: it takes the size that comes nearest.
+    fn desk_resize(&mut self, n: usize, what: &What, x: f32, y: f32) {
+        let Some(r) = self.screens[n].desk.as_ref().and_then(|d| d.cards.iter().find(|c| c.what == *what)).map(|c| c.rect) else { return };
+        let want = (x - r.x, y - r.y);
+        let far = |s: &(f32, f32)| (s.0 - want.0).hypot(s.1 - want.1);
+        // It stays where it is while the others make room.
+        let at = Some((r.x, r.y));
+        match what {
+            What::Tile(k) => {
+                let Some(s) = folder::sizes(&self.st, *k).into_iter().min_by(|a, b| far(&a.1).total_cmp(&far(&b.1))) else { return };
+                let k = *k;
+                if (s.1.0 - r.w).abs() + (s.1.1 - r.h).abs() > 1.0 {
+                    self.set(|c| c.desk.folders.get_mut(k).into_iter().for_each(|f| (f.size, f.hand, f.at) = (s.0, true, at)));
+                }
+            }
+            What::Own(id, _) => {
+                use smooth_core::own::Size;
+                let Some(s) = [Size::Pequeno, Size::Largo, Size::Grande].into_iter().min_by(|a, b| far(&a.units()).total_cmp(&far(&b.units()))) else { return };
+                if self.st.cfg.desk.own.iter().any(|o| o.id == *id && o.size != s) {
+                    self.set(|c| c.desk.own.iter_mut().filter(|o| o.id == *id).for_each(|o| (o.size, o.at) = (s, at)));
+                }
+            }
+            _ => return,
+        }
+        self.dirty |= crate::views::topic::VIEW;
     }
     /// Files let go over a folder go into it.
     pub fn dropped_on_desk(&mut self, h: isize, files: &[String]) -> bool {

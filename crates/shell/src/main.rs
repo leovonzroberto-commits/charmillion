@@ -6,6 +6,7 @@ mod desk;
 mod drop;
 mod files;
 mod film;
+mod frame;
 mod guard;
 mod horizon;
 mod icons;

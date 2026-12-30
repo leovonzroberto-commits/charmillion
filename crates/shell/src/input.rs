@@ -45,6 +45,8 @@ pub enum Grab {
     Rail(Slot),
     /// An app or a file on its way into a folder of the desktop, out of one, or both.
     Thing(Thing),
+    /// One of our windows, by an edge or its head.
+    Frame(crate::frame::Hold),
 }
 pub struct Thing {
     id: String,
@@ -202,6 +204,7 @@ impl App {
                 let slot = *slot;
                 self.rail(n, slot, y);
             }
+            Grab::Frame(_) => self.pull_frame(x, y),
             Grab::Window | Grab::Thing(_) => {}
         }
     }
@@ -341,8 +344,20 @@ impl App {
 
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
+        let side = at.and_then(|(x, y)| self.at_side(n, x, y));
+        if side.is_none() && std::mem::take(&mut self.on_side) {
+            win::cursor(win::Look::Arrow);
+        }
+        self.point_in(n, at, side.is_some());
+        if let Some(s) = side {
+            self.on_side = true;
+            win::cursor(crate::frame::cursor(s));
+        }
+    }
+    /// `side`: it is on an edge, and what lies under that does not count.
+    fn point_in(&mut self, n: usize, at: Option<(f32, f32)>, side: bool) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p.filter(|_| !side)));
         self.pointer = at.map(|(x, y)| (win, x, y));
         if let (Some((_, slot, _)), true) = (hit, self.st.cfg.look.liquid && !self.motion.reduced) {
             self.screens[n].shine(slot, at, self.motion);
@@ -480,6 +495,9 @@ impl App {
         if matches!(self.panel(), Some(What::Folder(_))) && !matches!(slot, Slot::Sheet | Slot::Menu) {
             self.close(false);
         }
+        if button == Button::Left && slot == Slot::Sheet && self.take_frame(n, h, x, y, place.is_none()) {
+            return;
+        }
         if button == Button::Left && self.screens[n].surface(slot).is_some_and(|s| s.page.rail(x - s.rect.x, y - s.rect.y)) {
             win::capture(Some(h));
             self.grab = Grab::Rail(slot);
@@ -616,6 +634,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Frame(_) => self.drop_frame(),
             Grab::Thing(t) => {
                 self.last = (sx, sy);
                 self.drop_thing(n, t, x, y);
@@ -656,6 +675,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Frame(_) => self.drop_frame(),
             Grab::Text(..) | Grab::Rail(_) => {}
         }
     }
@@ -811,7 +831,7 @@ impl App {
     // Text.
 
     /// The field that has the caret when nothing else does.
-    fn home_field(&self) -> Option<Field> {
+    pub fn home_field(&self) -> Option<Field> {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
@@ -1451,7 +1471,7 @@ impl App {
     }
 
     /// Put a panel that opened by itself under the user's control.
-    fn keep_open(&mut self, h: isize) {
+    pub fn keep_open(&mut self, h: isize) {
         self.soft = false;
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {

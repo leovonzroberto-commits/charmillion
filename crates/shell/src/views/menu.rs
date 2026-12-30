@@ -147,7 +147,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Folder(n) => {
             let n = *n;
             let Some(f) = st.cfg.desk.folders.get(n) else { return vec![] };
-            let size = |label: &str, s: FolderSize| i(if f.size == s { g::CHECK } else { NONE }, label, Act::Set(Rc::new(move |c| c.desk.folders.get_mut(n).into_iter().for_each(|f| f.size = s))));
+            let size = |label: &str, s: FolderSize| i(if f.size == s { g::CHECK } else { NONE }, label, Act::Set(Rc::new(move |c| c.desk.folders.get_mut(n).into_iter().for_each(|f| (f.size, f.hand) = (s, false)))));
             vec![
                 i(g::FOLDER, "Abrir pasta", Act::Open(What::Folder(n))),
                 i(g::FILE, "Adicionar arquivo…", Act::FolderFile(n)),

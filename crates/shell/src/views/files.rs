@@ -15,13 +15,14 @@ const TITLE: f32 = 34.0;
 const VIEWS: [(FileView, &str); 6] =
     [(FileView::Grade, "Grade"), (FileView::Lista, "Lista"), (FileView::Compacta, "Compacta"), (FileView::Galeria, "Galeria"), (FileView::Tipos, "Por tipo"), (FileView::Datas, "Por data")];
 
-/// How many side by side, and how high.
-fn cells(v: FileView) -> (usize, f32) {
+/// How many side by side in this width, and how high.
+fn cells(v: FileView, w: f32) -> (usize, f32) {
+    let n = |each: f32| crate::frame::columns(w, each);
     match v {
         FileView::Lista => (1, 42.0),
-        FileView::Compacta => (3, 44.0),
-        FileView::Galeria => (3, 176.0),
-        _ => (5, 112.0),
+        FileView::Compacta => (n(253.0), 44.0),
+        FileView::Galeria => (n(253.0), 176.0),
+        _ => (n(152.0), 112.0),
     }
 }
 
@@ -203,7 +204,7 @@ pub fn draw(ui: &mut Ui) {
         };
         return ui.empty(a, g::FOLDER, title, sub);
     }
-    let (cols, tall) = cells(view);
+    let (cols, tall) = cells(view, a.w);
     let titled = |t: &str| if t.is_empty() && view != FileView::Lista { 0.0 } else { TITLE };
     ui.out.body = Some((a, list.iter().map(|g| titled(g.0) + g.1.len().div_ceil(cols) as f32 * tall).sum()));
 }
@@ -279,7 +280,7 @@ pub fn body(ui: &mut Ui) {
     let s = ui.spot(rect(a.x, a.y, a.w, a.h.max(2000.0)), "Opções desta pasta", 0.0, Act::None);
     (s.alt, s.glow) = (Act::Open(What::Menu(Menu::Here)), None);
     let mut chosen = !st.draft(Field::Find).trim().is_empty();
-    let (cols, tall) = cells(view);
+    let (cols, tall) = cells(view, a.w);
     for (title, list) in groups(st) {
         if view == FileView::Lista {
             let mut t = a.cut_top(TITLE).inset(10.0, 0.0);

@@ -79,7 +79,7 @@ pub enum Call {
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<Look> = const { Cell::new(Look::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -114,15 +114,40 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
-        unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
-                SetCursor(Some(c));
-            }
+/// What the pointer looks like. The last four: over an edge that can be pulled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Arrow,
+    Text,
+    Wide,
+    Tall,
+    /// From the upper left to the lower right, and the other way.
+    Down,
+    Up,
+}
+pub fn cursor(l: Look) {
+    if CURSOR.replace(l) != l {
+        draw_cursor();
+    }
+}
+fn draw_cursor() {
+    let id = match CURSOR.get() {
+        Look::Arrow => IDC_ARROW,
+        Look::Text => IDC_IBEAM,
+        Look::Wide => IDC_SIZEWE,
+        Look::Tall => IDC_SIZENS,
+        Look::Down => IDC_SIZENWSE,
+        Look::Up => IDC_SIZENESW,
+    };
+    unsafe {
+        if let Ok(c) = LoadCursorW(None, id) {
+            SetCursor(Some(c));
         }
     }
+}
+/// The pointer over text: a text cursor.
+pub fn text_cursor(on: bool) {
+    cursor(if on { Look::Text } else { Look::Arrow });
 }
 
 fn call_message() -> u32 {
@@ -182,9 +207,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                draw_cursor();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),

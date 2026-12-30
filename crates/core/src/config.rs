@@ -200,6 +200,17 @@ impl Island {
     }
 }
 
+/// The place and the size of one of our windows, in units of the interface.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Frame {
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
 /// `;pix` and what comes instead.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -220,9 +231,11 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub desk: Desk,
-    /// The subjects of the map.
     /// Short names for long texts.
     pub texts: Vec<Text>,
+    /// Our windows as the user has left them.
+    pub frames: Vec<Frame>,
+    /// The subjects of the map.
     pub map: Vec<Subject>,
     pub feeds: Feeds,
     pub ai: Ai,
@@ -580,6 +593,8 @@ pub struct Folder {
     pub items: Vec<String>,
     /// Where the user put it, in units of the interface; `None`: the first free place.
     pub at: Option<(f32, f32)>,
+    /// Its size was pulled by hand, so it stays that large however little is in it.
+    pub hand: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -783,6 +798,7 @@ impl Config {
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
+            frames: t.get("frames").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.clone().try_into().ok()).filter(|f: &Frame| [f.x, f.y, f.w, f.h].iter().all(|v| v.is_finite())).collect(),
             texts: t.get("texts").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.clone().try_into().ok()).collect(),
             general: section(&t, "general"),
             look: section(&t, "look"),
@@ -849,6 +865,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_are_kept() {
+        let c = Config { frames: vec![Frame { name: "arquivos".into(), x: 10.0, y: 20.0, w: 900.0, h: 500.5 }], ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert!(Config::parse("[[frames]]\nname = \"arquivos\"\nx = nan").frames.is_empty());
+    }
     #[test]
     fn texts_are_kept() {
         let one = |a: &str, b: &str| Text { name: a.into(), text: b.into() };

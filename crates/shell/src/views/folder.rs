@@ -10,7 +10,8 @@ const PLAIN: (f32, f32) = (62.0, 62.0);
 const NAMED: (f32, f32) = (84.0, 78.0);
 const PAD: f32 = 12.0;
 const NAME: f32 = 28.0;
-const COLS: usize = 5;
+/// About as wide as one place in an open folder.
+const EACH: f32 = 116.0;
 const ROW: f32 = 98.0;
 /// One kind, where a folder is about to be split up.
 const PART: f32 = 62.0;
@@ -63,7 +64,12 @@ fn side(s: FolderSize) -> usize {
 /// How many icons side by side, and how many lines of them.
 fn grid(st: &State, f: &Folder) -> (usize, usize) {
     let most = side(f.size);
-    if st.cfg.desk.fit { smooth_core::files::grid(f.items.len(), most) } else { (most, most) }
+    if st.cfg.desk.fit && !f.hand { smooth_core::files::grid(f.items.len(), most) } else { (most, most) }
+}
+/// The sizes it can be pulled to.
+pub fn sizes(st: &State, n: usize) -> Vec<(FolderSize, (f32, f32))> {
+    let c = get(st, n).map_or(PLAIN, cell);
+    [FolderSize::Small, FolderSize::Big, FolderSize::Huge].into_iter().map(|s| (s, (side(s) as f32 * c.0 + 2.0 * PAD, side(s) as f32 * c.1 + 2.0 * PAD + NAME))).collect()
 }
 pub fn tile_size(st: &State, n: usize) -> (f32, f32) {
     let ((cols, rows), c) = get(st, n).map_or(((3, 3), PLAIN), |f| (grid(st, f), cell(f)));
@@ -199,7 +205,7 @@ pub fn draw(ui: &mut Ui, n: usize) {
     if len == 0 {
         return ui.empty(a, g::FOLDER, "Pasta vazia", "Escolha apps ou arraste arquivos para ela");
     }
-    ui.out.body = Some((a, len.div_ceil(COLS) as f32 * ROW));
+    ui.out.body = Some((a, len.div_ceil(crate::frame::columns(a.w, EACH)) as f32 * ROW));
 }
 pub fn body(ui: &mut Ui, n: usize) {
     let (st, c) = (ui.st, ui.c);
@@ -228,8 +234,9 @@ pub fn body(ui: &mut Ui, n: usize) {
     }
     let ids = if st.choosing { offered(st) } else { found(st, n) };
     let searching = !st.choosing && !st.draft(Field::Find).trim().is_empty();
-    for (line, row) in ids.chunks(COLS).enumerate() {
-        for (k, ((own, id), r)) in row.iter().zip(a.cut_top(ROW).columns(COLS, 0.0)).enumerate() {
+    let cols = crate::frame::columns(a.w, EACH);
+    for (line, row) in ids.chunks(cols).enumerate() {
+        for (k, ((own, id), r)) in row.iter().zip(a.cut_top(ROW).columns(cols, 0.0)).enumerate() {
             let q = r.inset(4.0, 3.0);
             let name = st.app_name(id);
             let inside = f.items.iter().any(|i| i == id);

@@ -212,6 +212,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     if st.wide && matches!(w, What::Files | What::Settings(_) | What::Map | What::Folder(_) | What::Peek) {
         return (ctx.w - 28.0, ctx.h - 104.0);
     }
+    if let Some(s) = crate::frame::size(st, ctx, w) {
+        return s;
+    }
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
@@ -261,6 +264,13 @@ pub fn radius(w: &What, h: f32) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    // A sign that it can be pulled there.
+    let a = ui.p.area();
+    if crate::frame::name(w).is_some() && !ui.st.wide {
+        ui.p.arc(a.right() - 21.0, a.bottom() - 21.0, 14.0, 2.0, 0.29, 0.46, ui.c.faint);
+    } else if matches!(w, What::Tile(_) | What::Own(..)) {
+        ui.p.arc(a.right() - 20.0, a.bottom() - 20.0, 14.0, 1.5, 0.30, 0.45, ui.c.faint);
+    }
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
