@@ -25,7 +25,11 @@ pub struct Play {
     shards: Vec<Shard>,
     /// One number for each column, or for each row.
     line: Vec<(f32, f32)>,
+    /// Every few pixels: how far outside of what is alive it is, and how bright. Or when the ink gets there.
+    net: Vec<(f32, f32)>,
 }
+/// Pixels from one knot of that net to the next.
+const MESH: usize = 4;
 
 fn chance(n: usize, m: u32) -> f32 {
     let mut v = (n as u32).wrapping_mul(0x9E37_79B1) ^ m.wrapping_mul(0x85EB_CA77);
@@ -51,7 +55,7 @@ fn dim(p: Px, a: f32) -> Px {
 
 /// Whether it can go to a place, instead of only being gone.
 fn travels(kind: Effect) -> bool {
-    matches!(kind, Effect::Poeira | Effect::Genio | Effect::Zoom | Effect::Estilhacos | Effect::Redemoinho)
+    matches!(kind, Effect::Poeira | Effect::Genio | Effect::Zoom | Effect::Estilhacos | Effect::Redemoinho | Effect::Simbionte)
 }
 /// A bottle needs a neck: without a place to go to, it is below the picture.
 fn place(kind: Effect, w: usize, h: usize, k: f32, to: Option<(f32, f32)>) -> Option<(f32, f32)> {
@@ -67,6 +71,7 @@ pub fn room(kind: Effect, w: usize, h: usize, k: f32, to: Option<(f32, f32)>) ->
         (Effect::Poeira, to) | (_, to @ Some(_)) => pads(w, h, k, to),
         (Effect::Estilhacos, _) => [u(40.0), u(24.0), u(40.0), u(150.0)],
         (Effect::Liquido, _) => [0, 0, 0, u(120.0)],
+        (Effect::Simbionte, _) => [u(34.0); 4],
         (Effect::Giro, _) => [0, h / 10, 0, h / 10],
         _ => [0; 4],
     }
@@ -78,6 +83,8 @@ pub fn pace(kind: Effect) -> f32 {
         Effect::Estilhacos | Effect::Liquido => 0.62,
         Effect::Genio | Effect::Redemoinho => 0.56,
         Effect::Zoom => 0.38,
+        Effect::Simbionte => 0.86,
+        Effect::Tinta => 0.62,
         _ => 0.46,
     }
 }
@@ -87,7 +94,7 @@ impl Play {
     #[allow(clippy::too_many_arguments)]
     pub fn new(kind: Effect, w: usize, h: usize, src: Vec<u8>, cell: usize, k: f32, to: Option<(f32, f32)>, seed: u32) -> Play {
         let to = place(kind, w, h, k, to);
-        let mut p = Play { kind, w, h, k, to, pad: room(kind, w, h, k, to), src: vec![], dust: None, shards: vec![], line: vec![] };
+        let mut p = Play { kind, w, h, k, to, pad: room(kind, w, h, k, to), src: vec![], dust: None, shards: vec![], line: vec![], net: vec![] };
         if kind == Effect::Poeira {
             p.dust = Some(match to {
                 Some(to) => Dust::pour(w, h, src, cell, k, to, seed),
@@ -109,6 +116,7 @@ impl Play {
                     })
                     .collect()
             }
+            Effect::Tinta => p.drip(seed),
             _ => {}
         }
         p
@@ -177,6 +185,8 @@ impl Play {
             Effect::Giro => self.spin(t, all, to),
             Effect::Liquido => self.melt(t, all, to),
             Effect::Tv => self.tube(t, all, to),
+            Effect::Simbionte => self.alive(t, all, to),
+            Effect::Tinta => self.ink(t, all, to),
             _ => self.mask(t, all, to),
         }
     }
@@ -384,6 +394,181 @@ impl Play {
             }
         }
     }
+    /// Something black and wet creeps in from all sides, closes over the picture, and pulls itself together with it.
+    fn alive(&mut self, t: f32, all: usize, out: &mut [Px]) {
+        let (w, h, k) = (self.w as f32, self.h as f32, self.k);
+        let tall = out.len() / all;
+        let (nx, ny) = (all.div_ceil(MESH) + 1, tall.div_ceil(MESH) + 1);
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        const SHUT: f32 = 0.50;
+        let cover = part(t, 0.0, SHUT);
+        let pull = part(t, SHUT - 0.04, 0.97);
+        let time = t * 9.0;
+        let half = w.min(h) / 2.0;
+        // How far in the tongues are, all around.
+        let tongue = |a: f32, deep: f32| {
+            let a = a + (deep * 5.0 + time * 0.35).sin() * 0.16;
+            let v = 0.5 + 0.22 * (a * 7.0 + 1.0).sin() + 0.17 * (a * 13.0 - time * 0.5).sin() + 0.13 * (a * 23.0 + 2.0).sin();
+            v.clamp(0.0, 1.0).powf(1.8)
+        };
+        let e = soft(pull);
+        let goal = self.to.unwrap_or((cx, cy));
+        let (mx, my) = (mix(cx, goal.0, e * e), mix(cy, goal.1, e * e));
+        // The body is ahead, the arms still hold on to where it was.
+        let lump = (1.0 - e).powf(1.25);
+        let body = (cx * lump, cy * lump);
+        let end = 1.0 - part(t, 0.88, 0.995);
+        let arms: Vec<[(f32, f32, f32); 3]> = (0..11)
+            .filter(|_| pull > 0.0)
+            .map(|n| {
+                let a = (n as f32 + 0.7 * chance(n, 11)) / 11.0 * TAU;
+                let (s, c) = a.sin_cos();
+                // Where the edge of the picture was in that direction.
+                let edge = (cx / c.abs().max(1e-3)).min(cy / s.abs().max(1e-3));
+                let hold = 1.0 - part(pull, 0.30 + 0.30 * chance(n, 12), 0.72 + 0.26 * chance(n, 13)).powi(2);
+                let far = edge * hold * (0.86 + 0.14 * chance(n, 14));
+                let tip = (mix(mx, cx, hold) + c * far, mix(my, cy, hold) + s * far);
+                let sway = (time * 1.6 + n as f32 * 1.9).sin() * 0.16 * far;
+                let mid = ((mx + tip.0) / 2.0 - s * sway, (my + tip.1) / 2.0 + c * sway);
+                let fat = (10.0 + 9.0 * chance(n, 15)) * k * end;
+                [(mx, my, fat * 1.3), (mid.0, mid.1, fat * 0.62), (tip.0, tip.1, fat * 0.24)]
+            })
+            .collect();
+        let far = |a: (f32, f32, f32), b: (f32, f32, f32), x: f32, y: f32| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let u = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(1e-3)).clamp(0.0, 1.0);
+            let (px, py) = (x - a.0 - dx * u, y - a.1 - dy * u);
+            (px * px + py * py).sqrt() - a.2 - (b.2 - a.2) * u
+        };
+        let mut net = std::mem::take(&mut self.net);
+        net.clear();
+        for j in 0..ny {
+            let y = (j * MESH) as f32 - self.pad[1] as f32;
+            for i in 0..nx {
+                let x = (i * MESH) as f32 - self.pad[0] as f32;
+                let v = if pull <= 0.0 {
+                    let (dx, dy) = ((x - cx) / cx, (y - cy) / cy);
+                    let rho = dx.abs().max(dy.abs());
+                    let a = (y - cy).atan2(x - cx);
+                    let g = tongue(a, rho);
+                    let c = cover * (0.18 + 1.05 * g) + part(cover, 0.45, 1.0).powi(2) * 1.05;
+                    // A little of it swells over the edge.
+                    let over = (x - w).max(-x).max(y - h).max(-y);
+                    let out = over - (26.0 * g + 3.0) * k * soft(cover * 1.6);
+                    ((1.0 - c - rho) * half).max(out)
+                } else {
+                    let q = (body.0.min(body.1) * mix(0.25, 1.0, e)).max(0.0);
+                    let (dx, dy) = ((x - mx).abs() - body.0 + q, (y - my).abs() - body.1 + q);
+                    let b = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - q;
+                    let a = (y - my).atan2(x - mx);
+                    let skin = ((a * 5.0 + time * 1.3).sin() + (a * 9.0 - time * 1.9).sin() * 0.6) * 7.0 * k * (pull * 5.0).min(1.0) * (1.0 - e);
+                    // It has just closed, and reaches a little over the edge all around.
+                    let b = b + skin - 5.0 * k * (1.0 - pull) - 15.0 * k * e * end;
+                    let hold = arms.iter().fold(f32::MAX, |m, v| m.min(far(v[0], v[1], x, y)).min(far(v[1], v[2], x, y)));
+                    let n = 30.0 * k * end + 0.1;
+                    let m = (n - (b - hold).abs()).max(0.0) / n;
+                    b.min(hold) - m * m * n / 4.0 + (1.0 - end) * 24.0 * k
+                };
+                net.push((v, 0.0));
+            }
+        }
+        // It is wet: bright at the edge that looks to the light, and streaks on its back.
+        for j in 0..ny {
+            for i in 0..nx {
+                let at = j * nx + i;
+                let v = net[at].0;
+                if v > MESH as f32 * 1.5 {
+                    continue;
+                }
+                let gx = net[at + (i + 1 < nx) as usize].0 - net[at - (i > 0) as usize].0;
+                let gy = net[if j + 1 < ny { at + nx } else { at }].0 - net[if j > 0 { at - nx } else { at }].0;
+                let l = gx.hypot(gy).max(1e-3);
+                let light = -(gx * 0.50 + gy * 0.86) / l;
+                let deep = -v / k;
+                let brim = (-((deep - 6.0) / 4.5).powi(2)).exp();
+                let (x, y) = ((i * MESH) as f32 / k, (j * MESH) as f32 / k);
+                let flow = (x * 0.021 + (y * 0.017 + time * 0.8).sin() * 1.6).sin() + (y * 0.034 - (x * 0.013 - time * 0.6).sin() * 1.9).sin();
+                let streak = (1.0 - (flow - 0.9).abs() * 3.2).max(0.0).powi(2) * soft((deep - 8.0) / 16.0) * (0.5 + 0.5 * (x * 0.041 - y * 0.029 + 1.0).sin()).powi(2);
+                net[at].1 = (brim * light.max(0.0).powi(2) * 0.95 + brim * (-light).max(0.0) * 0.16 + streak * 0.42).min(1.0);
+            }
+        }
+        // Thin arms have no room for a knot at the brightest place, so it is spread a little.
+        for step in [1, nx] {
+            for at in step..net.len() - step {
+                net[at].1 = net[at].1 * 0.5 + (net[at - step].1 + net[at + step].1) * 0.25;
+            }
+        }
+        for y in 0..tall {
+            let (j, v) = (y / MESH, (y % MESH) as f32 / MESH as f32);
+            let (up, low) = (&net[j * nx..(j + 1) * nx], &net[(j + 1) * nx..(j + 2) * nx]);
+            let sy = y as i32 - self.pad[1] as i32;
+            let src = (pull <= 0.0 && sy >= 0 && (sy as usize) < self.h).then(|| &self.src[sy as usize * self.w..(sy as usize + 1) * self.w]);
+            for (i, cell) in out[y * all..(y + 1) * all].chunks_mut(MESH).enumerate() {
+                let ends = [i, i + 1].map(|n| (mix(up[n].0, low[n].0, v), mix(up[n].1, low[n].1, v)));
+                let none = ends[0].0 > 1.0 && ends[1].0 > 1.0;
+                for (n, p) in cell.iter_mut().enumerate() {
+                    let u = n as f32 / MESH as f32;
+                    let below = src.and_then(|s| s.get((i * MESH + n).wrapping_sub(self.pad[0]))).copied().unwrap_or([0; 4]);
+                    if none {
+                        *p = below;
+                        continue;
+                    }
+                    let a = (0.5 - mix(ends[0].0, ends[1].0, u)).clamp(0.0, 1.0);
+                    let s = mix(ends[0].1, ends[1].1, u);
+                    let c = [12.0 + 236.0 * s, 8.0 + 224.0 * s, 8.0 + 214.0 * s, 255.0];
+                    *p = std::array::from_fn(|n| (c[n] * a + below[n] as f32 * (1.0 - a)) as u8);
+                }
+            }
+        }
+        self.net = net;
+    }
+    /// Where drops of ink fall, and when it gets where.
+    fn drip(&mut self, seed: u32) {
+        let (w, h) = (self.w as f32, self.h as f32);
+        let long = w.hypot(h);
+        let drops: Vec<(f32, f32, f32)> = (0..7).map(|n| (w * (0.08 + 0.84 * (n as f32 + chance(n, seed + 21)) / 7.0), h * (0.12 + 0.76 * chance(n, seed + 22)), 0.20 * chance(n, seed + 23))).collect();
+        let k = 1.0 / self.k;
+        let (nx, ny) = (self.w.div_ceil(MESH) + 1, self.h.div_ceil(MESH) + 1);
+        self.net = (0..nx * ny)
+            .map(|i| {
+                let (x, y) = ((i % nx * MESH) as f32, (i / nx * MESH) as f32);
+                let (u, v) = (x * k, y * k);
+                let rough = (u * 0.031 + (v * 0.023).sin() * 2.0).sin() * 0.5 + (v * 0.043 + (u * 0.037).sin() * 1.7).sin() * 0.32 + (u * 0.11 + v * 0.09).sin() * (v * 0.10 - u * 0.05).sin() * 0.2;
+                let when = drops.iter().fold(f32::MAX, |m, d| m.min(d.2 + (x - d.0).hypot(y - d.1) / long * 1.9));
+                (when + rough * 0.10, 0.0)
+            })
+            .collect();
+        // From the first drop to the last corner.
+        let (a, b) = self.net.iter().fold((f32::MAX, f32::MIN), |m, v| (m.0.min(v.0), m.1.max(v.0)));
+        self.net.iter_mut().for_each(|v| v.0 = (v.0 - a) / (b - a).max(1e-3));
+    }
+    /// Ink spreads over the picture, and where it has been nothing is left.
+    fn ink(&self, t: f32, all: usize, out: &mut [Px]) {
+        let nx = self.w.div_ceil(MESH) + 1;
+        // Black from here to there.
+        let (front, back) = (t * 1.42 - 0.02, t * 1.42 - 0.40);
+        for y in 0..self.h {
+            let (j, v) = (y / MESH, (y % MESH) as f32 / MESH as f32);
+            let (up, low) = (&self.net[j * nx..(j + 1) * nx], &self.net[(j + 1) * nx..(j + 2) * nx]);
+            for (x, p) in out[y * all..y * all + self.w].iter_mut().enumerate() {
+                let (i, u) = (x / MESH, (x % MESH) as f32 / MESH as f32);
+                let when = mix(mix(up[i].0, up[i + 1].0, u), mix(low[i].0, low[i + 1].0, u), v);
+                let q = self.src[y * self.w + x];
+                let wet = ((front - when) * 70.0).clamp(0.0, 1.0);
+                if wet <= 0.0 {
+                    *p = q;
+                    continue;
+                }
+                let left = ((when - back) * 9.0).clamp(0.0, 1.0);
+                let shade = if left < 1.0 { left } else { 1.0 };
+                // A little blue where it is thin, as ink is.
+                let thin = (1.0 - ((front - when) * 14.0).min(1.0)) * 0.35;
+                let c = [46.0 + 120.0 * thin, 22.0 + 60.0 * thin, 18.0 + 30.0 * thin, 255.0];
+                let a = q[3] as f32 / 255.0;
+                *p = std::array::from_fn(|n| ((c[n] * a * wet + q[n] as f32 * (1.0 - wet)) * shade) as u8);
+            }
+        }
+    }
     /// As an old screen is switched off: a line, then a point.
     fn tube(&self, t: f32, all: usize, out: &mut [Px]) {
         let (w, h) = (self.w as f32, self.h as f32);
@@ -529,6 +714,8 @@ pub fn thumb(kind: Effect, w: usize, h: usize, away: bool, accent: crate::color:
         Effect::Redemoinho => 0.36,
         Effect::Tv => 0.36,
         Effect::Genio => 0.44,
+        Effect::Simbionte => if away { 0.66 } else { 0.36 },
+        Effect::Tinta => 0.34,
         _ => 0.42,
     };
     let mut p = Play::new(kind, sw, sh, px, 1, k * 1.6, to, 5);

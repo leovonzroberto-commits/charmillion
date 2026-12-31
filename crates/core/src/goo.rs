@@ -94,6 +94,18 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
     a.min(b) - h * h * h * k / 6.0
 }
+/// The same to a line that gets thinner.
+fn taper(a: (f32, f32, f32), b: (f32, f32, f32), x: f32, y: f32) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l = dx * dx + dy * dy;
+    let t = if l < 1e-6 { 0.0 } else { (((x - a.0) * dx + (y - a.1) * dy) / l).clamp(0.0, 1.0) };
+    (x - a.0 - dx * t).hypot(y - a.1 - dy * t) - a.2 - (b.2 - a.2) * t
+}
+/// A line and the box it is in.
+fn around(v: Vec<(f32, f32, f32)>) -> (Rect, Vec<(f32, f32, f32)>) {
+    let e = v.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |m, p| (m.0.min(p.0 - p.2), m.1.min(p.1 - p.2), m.2.max(p.0 + p.2), m.3.max(p.1 + p.2)));
+    (rect(e.0, e.1, e.2 - e.0, e.3 - e.1), v)
+}
 /// How near `at` is to a place, from 0 to 1.
 pub fn nearness(home: &Body, at: (f32, f32), r: f32, k: f32) -> f32 {
     soft(1.0 - (home.far(at.0, at.1) - r).max(0.0) / (REACH * k))
@@ -113,8 +125,8 @@ struct Form<'a> {
     mid: (f32, f32),
     /// What is dragged is on the home itself, where only the liquid makes sense.
     deep: f32,
-    /// The lines of the fingers, with their thickness.
-    arms: Vec<Vec<(f32, f32, f32)>>,
+    /// The lines of the fingers, with their thickness, and the place each of them takes.
+    arms: Vec<(Rect, Vec<(f32, f32, f32)>)>,
     /// Where the rubber is held.
     feet: [(f32, f32); 2],
 }
@@ -130,7 +142,13 @@ impl<'a> Form<'a> {
         let deep = if how == Catch::Liquido { 1.0 } else { soft((4.0 * s.k - dist) / (14.0 * s.k)) };
         let mut f = Form { how, s, g, n, dist, e, mid, deep, arms: vec![], feet: [g; 2] };
         if how == Catch::Dedos && e > 0.0 {
-            f.arms = (-1..=1).map(|i| f.arm(i as f32)).collect();
+            f.arms = (-1..=1).map(|i| f.arm(i as f32)).map(around).collect();
+        }
+        if how == Catch::Simbionte && e > 0.0 {
+            f.arms = (0..8).map(|i| f.tendril(i)).map(around).collect();
+        }
+        if how == Catch::Espinhos && e > 0.0 {
+            f.arms = (-3..=3).map(|i| f.spike(i as f32)).map(around).collect();
         }
         if how == Catch::Elastico {
             f.feet = [-1.0, 1.0].map(|i| f.root(i * (34.0 + 62.0 * e) * s.k, 12.0));
@@ -166,6 +184,61 @@ impl<'a> Form<'a> {
                 (on(root.0, bow.0, to.0) - self.n.1 * hum(u), on(root.1, bow.1, to.1) + self.n.0 * hum(u), (9.5 - 3.5 * u) * k * (e * 4.0).min(1.0))
             })
             .collect()
+    }
+    /// One of many that feel their way to it and wind around it. The last ones only wave beside it.
+    fn tendril(&self, i: usize) -> Vec<(f32, f32, f32)> {
+        let (k, r, e, time) = (self.s.k, self.s.r, self.e, self.s.time);
+        let of = |m: f32| ((i as f32 * 12.9898 + m * 78.233).sin() * 43_758.547).rem_euclid(1.0);
+        let left = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let swing = |u: f32| (time * (3.2 + 2.6 * of(1.0)) + i as f32 * 2.1 + u * 5.0).sin() * (5.0 + 5.0 * of(2.0)) * k * u;
+        let free = i >= 6;
+        let (from, bow, to, thick) = if free {
+            let t = left * (76.0 + 12.0 * of(3.0)) * k;
+            let tall = (26.0 + 30.0 * of(4.0)) * k;
+            (t, (t + left * 7.0 * k, tall * 0.6), (t - left * (12.0 + 16.0 * of(5.0)) * k, tall), 9.0)
+        } else {
+            let n = (i / 2) as f32;
+            let turn = left * (0.36 + 0.24 * n + 0.05 * of(3.0)) * PI;
+            let reach = r * (0.88 + 0.10 * n);
+            let to = (turn.sin() * reach, self.dist - turn.cos() * reach);
+            (left * (8.0 + 19.0 * n) * k, (left * (12.0 * k + r * (0.45 + 0.50 * n)), to.1 * 0.42 - 6.0 * k), to, 12.5 - 1.5 * n)
+        };
+        let root = self.root(from, 9.0);
+        let (bow, to) = (self.point(bow.0, bow.1), self.point(to.0, to.1));
+        // Each in its own time, but all there in the end.
+        let grown = (e * (1.25 + 0.5 * of(6.0)) - 0.25 * of(7.0)).clamp(0.0, 1.0);
+        (0..=6)
+            .map(|n| {
+                let u = n as f32 / 6.0 * grown;
+                let v = 1.0 - u;
+                let on = |a: f32, b: f32, c: f32| v * v * a + 2.0 * v * u * b + u * u * c;
+                let tip = 1.0 - n as f32 / 6.0;
+                (on(root.0, bow.0, to.0) - self.n.1 * swing(u), on(root.1, bow.1, to.1) + self.n.0 * swing(u), (2.6 + (thick - 2.6) * tip) * k * (grown * 5.0).min(1.0))
+            })
+            .collect()
+    }
+    /// One thorn that points to it.
+    fn spike(&self, i: f32) -> Vec<(f32, f32, f32)> {
+        let (k, r, e) = (self.s.k, self.s.r, self.e);
+        let root = self.root(i * 23.0 * k, 9.0);
+        let beat = 0.80 + 0.20 * (self.s.time * 7.0 + i * 2.4).sin();
+        let side = i / 3.6;
+        // Those in the middle reach it, those at the side only try.
+        let (dx, dy) = (self.s.at.0 - root.0, self.s.at.1 - root.1);
+        let long = dx.hypot(dy).max(1.0);
+        let far = ((long - r * 0.42).max(20.0 * k) * (1.0 - side * side * 0.62) * beat * e).max(1.0);
+        (0..=1).map(|n| n as f32).map(|u| (root.0 + dx / long * far * u, root.1 + dy / long * far * u, (11.0 - 8.6 * u) * k * (e * 5.0).min(1.0))).collect()
+    }
+    fn hand(&self, x: f32, y: f32) -> f32 {
+        let mut best = f32::MAX;
+        for (a, v) in &self.arms {
+            // It cannot be nearer than the box around it.
+            let (dx, dy) = ((a.x - x).max(x - a.right()).max(0.0), (a.y - y).max(y - a.bottom()).max(0.0));
+            if dx.hypot(dy) < best {
+                best = v.windows(2).fold(best, |m, w| m.min(taper(w[0], w[1], x, y)));
+            }
+        }
+        best
     }
     /// How far out the liquid has got.
     fn mid_up(&self) -> f32 {
@@ -214,9 +287,17 @@ impl<'a> Form<'a> {
                 melt(b, melt(cup - thick, stem, 12.0 * k * e + 0.1), 26.0 * k * e + 0.1)
             }
             Catch::Dedos => {
-                let hand = self.arms.iter().flat_map(|a| a.windows(2)).fold(f32::MAX, |m, w| m.min(apart((w[0].0, w[0].1), (w[1].0, w[1].1), x, y) - w[0].2.min(w[1].2)));
-                melt(b, hand, 18.0 * k * e + 0.1)
+                melt(b, self.hand(x, y), 18.0 * k * e + 0.1)
             }
+            // Something alive: a lump that climbs, many arms, and skin between them.
+            Catch::Simbionte => {
+                let (dx, dy) = (x - self.mid.0, y - self.mid.1);
+                let turn = dy.atan2(dx);
+                let skin = ((turn * 5.0 + s.time * 4.0).sin() + (turn * 3.0 - s.time * 5.5).sin()) * 1.5 * k * e;
+                let lump = melt(b, ball - r * (0.24 + 0.62 * e) + skin, (8.0 + 60.0 * e) * k);
+                melt(lump, self.hand(x, y), 22.0 * k * e + 0.1)
+            }
+            Catch::Espinhos => melt(b, self.hand(x, y), 12.0 * k * e + 0.1),
             // The edge itself runs in waves, away from the place.
             Catch::Ondas => {
                 let away = px.hypot(py);
@@ -436,7 +517,7 @@ mod tests {
     fn inside(v: &[Vec<(f32, f32)>], x: f32, y: f32) -> bool {
         edges(v).filter_map(|(a, b)| crosses(a, b, y)).filter(|c| x < *c).count() % 2 == 1
     }
-    const HOWS: [Catch; 7] = [Catch::Liquido, Catch::Bolha, Catch::Boca, Catch::Dedos, Catch::Ondas, Catch::Colina, Catch::Elastico];
+    const HOWS: [Catch; 9] = [Catch::Liquido, Catch::Bolha, Catch::Boca, Catch::Dedos, Catch::Ondas, Catch::Colina, Catch::Elastico, Catch::Simbionte, Catch::Espinhos];
     fn scene(home: &Body, at: (f32, f32), near: f32) -> Scene<'_> {
         Scene { home, at, r: 42.0, near, time: 0.4, k: 1.0 }
     }
@@ -505,7 +586,7 @@ mod tests {
                 let v = Blob::new(how, &s).unwrap().lines(0.0);
                 let low = home.door((x, y)).0 .1;
                 // Under it there is always something, and most forms are all around it.
-                assert!(inside(&v, x, low - 6.0) || how == Catch::Dedos, "{how:?}");
+                assert!(inside(&v, x, low - 6.0) || matches!(how, Catch::Dedos | Catch::Espinhos), "{how:?}");
                 if matches!(how, Catch::Liquido | Catch::Bolha) {
                     assert!((0..12).all(|n| inside(&v, x + (n as f32 / 12.0 * TAU).cos() * 34.0, y + (n as f32 / 12.0 * TAU).sin() * 34.0)), "{how:?}");
                 }

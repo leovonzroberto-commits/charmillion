@@ -73,11 +73,11 @@ choice!(
 );
 choice!(
     /// How a folder or the bar reaches for what is dragged to it.
-    Catch { Liquido, Bolha, Boca, Dedos, Ondas, Colina, Elastico, Nenhum }
+    Catch { Liquido, Bolha, Boca, Dedos, Ondas, Colina, Elastico, Simbionte, Espinhos, Nenhum }
 );
 choice!(
     /// How a window comes and goes.
-    Effect { Poeira, Genio, Liquido, Zoom, Estilhacos, Pixels, Persiana, Giro, Redemoinho, Tv, Cortina, Nenhum }
+    Effect { Poeira, Genio, Liquido, Zoom, Estilhacos, Pixels, Persiana, Giro, Redemoinho, Tv, Cortina, Simbionte, Tinta, Nenhum }
 );
 choice!(
     /// How many icons a folder on the desktop shows without being opened: 3×3, 4×4 or 2×2.

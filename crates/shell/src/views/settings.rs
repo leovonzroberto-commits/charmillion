@@ -498,7 +498,7 @@ impl List<'_, '_, '_> {
     fn effects(&mut self) {
         use crate::state::Fx;
         use smooth_core::config::{Catch, Dust, Effect};
-        const ALL: [(Effect, &str); 12] = [
+        const ALL: [(Effect, &str); 14] = [
             (Effect::Poeira, "Poeira"),
             (Effect::Genio, "Gênio"),
             (Effect::Liquido, "Líquido"),
@@ -510,9 +510,11 @@ impl List<'_, '_, '_> {
             (Effect::Redemoinho, "Redemoinho"),
             (Effect::Tv, "TV antiga"),
             (Effect::Cortina, "Cortina"),
+            (Effect::Simbionte, "Simbionte"),
+            (Effect::Tinta, "Tinta"),
             (Effect::Nenhum, "Sem efeito"),
         ];
-        const TAKE: [(Catch, &str); 8] = [
+        const TAKE: [(Catch, &str); 10] = [
             (Catch::Liquido, "Líquido"),
             (Catch::Bolha, "Bolha"),
             (Catch::Boca, "Boca"),
@@ -520,6 +522,8 @@ impl List<'_, '_, '_> {
             (Catch::Ondas, "Ondas"),
             (Catch::Colina, "Colina"),
             (Catch::Elastico, "Elástico"),
+            (Catch::Simbionte, "Simbionte"),
+            (Catch::Espinhos, "Espinhos"),
             (Catch::Nenhum, "Sem efeito"),
         ];
         let l = self.ui.st.cfg.look.clone();

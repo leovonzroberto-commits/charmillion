@@ -3,6 +3,14 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.5.0 | 31 de dezembro de 2026
+
+### Novo
+
+- Efeito Simbionte nas janelas: uma gosma preta e brilhante entra pelas bordas, engole o programa e se recolhe com tentáculos.
+- Efeito Tinta nas janelas: gotas se espalham e apagam o programa.
+- Simbionte e Espinhos ao arrastar: a pasta ou a barra solta tentáculos que agarram o app, ou espinhos que apontam para ele.
+
 ## 1.4.0 | 31 de dezembro de 2026
 
 ### Novo
