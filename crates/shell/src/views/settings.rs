@@ -10,6 +10,12 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
+macro_rules! picks {
+    ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
+        &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
+    };
+}
+
 pub const W: f32 = 880.0;
 pub const H: f32 = 632.0;
 const NAV: f32 = 216.0;
@@ -28,6 +34,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Effects => ('\u{E790}', "Efeitos"),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Drawer => ('\u{E8A0}', "Gaveta lateral"),
         Page::Control => (g::SPEED, "Central de controle"),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -552,6 +559,78 @@ impl List<'_, '_, '_> {
             ("Nada", l.dust == Dust::Nada, Rc::new(|c: &mut Config| c.look.dust = Dust::Nada) as Change),
         ]);
     }
+    /// The drawer at the side: what calls it, how it looks, what is in it.
+    fn drawer(&mut self) {
+        let st = self.ui.st;
+        let d = &st.cfg.drawer;
+        self.toggle("Gaveta lateral", "Encoste o mouse na borda da tela e espere um instante: seus apps aparecem", d.on, |c| c.drawer.on ^= true);
+        if !d.on {
+            return;
+        }
+        self.section("Estilo");
+        const LOOKS: [(Tray, &str); 10] = [
+            (Tray::Gaveta, "Gaveta"),
+            (Tray::Pilula, "Pílula"),
+            (Tray::Colada, "Colada"),
+            (Tray::Grade, "Grade"),
+            (Tray::Lista, "Lista"),
+            (Tray::Nomes, "Só nomes"),
+            (Tray::Bolhas, "Bolhas"),
+            (Tray::Leque, "Leque"),
+            (Tray::Onda, "Onda"),
+            (Tray::Colmeia, "Colmeia"),
+        ];
+        let all: Vec<_> = LOOKS.iter().map(|(t, name)| (*name, d.look == *t, { let t = *t; Act::Set(Rc::new(move |c: &mut Config| c.drawer.look = t)) })).collect();
+        self.grid(118.0, 150.0, &all, &|ui, r, n| super::drawer::small(ui, r, LOOKS[n].0));
+        if let Some(q) = self.row("Transparência", "Quanto do fundo aparece através dela", 270.0) {
+            let v = d.clear / Drawer::CLEAREST;
+            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+            self.ui.slider(r, v, None, "Transparência", Slide::Clear);
+            let c = self.ui.c;
+            self.ui.right(&format!("{:.0}%", v * 100.0), rect(r.x - 52.0, r.y, 42.0, r.h), 12.5, 600, c.dim);
+        }
+        self.button("Ver como ficou", "Abre a gaveta por alguns segundos", "Abrir", Act::Open(What::Drawer));
+        self.section("Onde e quando");
+        self.pick("Lado", "", picks!(d.left, drawer.left; "Esquerda" => true, "Direita" => false));
+        self.pick("Parte da borda", "Onde o mouse precisa parar", picks!(d.reach, drawer.reach; "Em cima" => Reach::Cima, "No meio" => Reach::Meio, "Embaixo" => Reach::Baixo, "Toda" => Reach::Toda));
+        self.pick("Tempo parado", "", picks!(d.patience, drawer.patience; "Curto" => Patience::Rapida, "Médio" => Patience::Normal, "Longo" => Patience::Calma));
+        self.toggle("Aparecer em tela cheia", "Também por cima de vídeos, apresentações e apps em tela cheia. Em jogos, não", d.full, |c| c.drawer.full ^= true);
+        self.note("Se ela abrir sem querer ao usar a barra de rolagem, escolha outra parte da borda ou um tempo maior.");
+        self.section("Apps");
+        self.toggle("Mostrar os que estão abertos", "Aparecem embaixo dos seus, até cinco", d.open, |c| c.drawer.open ^= true);
+        self.note("Clique para pôr ou tirar. Também dá para arrastar um app ou arquivo até a borda, e puxar para fora para tirar.");
+        self.a.cut_top(4.0);
+        let now = super::drawer::items(st);
+        // Those in it first, in their order.
+        let ids: Vec<&String> = now.iter().chain(st.apps.iter().map(|a| &a.id).filter(|i| !now.contains(i))).collect();
+        const GAP: f32 = 8.0;
+        let cols = crate::frame::columns(self.a.w, 200.0).max(2);
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
+        for row in ids.chunks(cols) {
+            let line = self.a.cut_top(48.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (k, id) in row.iter().enumerate() {
+                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, 42.0);
+                let on = now.contains(id);
+                let (it, had) = (id.to_string(), now.clone());
+                let act = Act::Set(Rc::new(move |c: &mut Config| if on { c.drawer.take(&had, &it) } else { c.drawer.put(&had, &it, None) }));
+                let name = st.app_name(id);
+                self.ui.p.fill(r, 13.0, c.card);
+                if on {
+                    self.ui.p.stroke(r, 13.0, 1.6, c.accent);
+                }
+                self.ui.spot(r, &name, 13.0, act).role = Role::Toggle(on);
+                if self.ui.p.sees(r) {
+                    super::folder::icon(self.ui, id, rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0));
+                }
+                self.ui.text(&name, rect(r.x + 46.0, r.y, r.w - 78.0, r.h), 12.5, if on { 600 } else { 400 }, c.text);
+                self.ui.p.icon(if on { g::CHECK } else { g::ADD }, rect(r.right() - 30.0, r.y, 20.0, r.h), 11.0, if on { c.accent } else { c.faint });
+            }
+        }
+    }
     /// The user's own pictures for the desktop: one to look for more, then those there are, to the end of the line.
     fn walls(&mut self) {
         use smooth_core::config::Fit;
@@ -912,12 +991,6 @@ impl List<'_, '_, '_> {
     }
 }
 
-macro_rules! picks {
-    ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
-        &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
-    };
-}
-
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -970,6 +1043,7 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Effects => l.effects(),
+        Page::Drawer => l.drawer(),
         Page::Library => match st.tuning.and_then(|id| super::own::get(st, id)) {
             Some(o) => l.tune(o),
             None => l.library(),
@@ -1103,7 +1177,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle("Vidro líquido", "Borda grossa que pega a luz, brilho em cima e um reflexo que segue o mouse", cfg.look.liquid, |c| c.look.liquid ^= true);
             l.toggle("Desfocar o fundo", "Ao abrir um menu ou uma pasta, o resto da tela sai de foco", cfg.look.veil, |c| c.look.veil ^= true);
-            l.button("Abrir, minimizar, fechar e arrastar", "Onze efeitos de janela e sete de arrastar", "Escolher", Act::Open(What::Settings(Page::Effects)));
+            l.button("Abrir, minimizar, fechar e arrastar", "Efeitos de janela e de arrastar apps", "Escolher", Act::Open(What::Settings(Page::Effects)));
             l.toggle("Mais animações", "O que é excluído vira poeira, janelas e pastas saem do ícone, ondas no clique e listas elásticas", cfg.look.lively, |c| c.look.lively ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);

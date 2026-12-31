@@ -819,6 +819,10 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Whether the list goes on above and below.
+    pub fn rest(&self) -> (bool, bool) {
+        self.body.as_ref().map_or((false, false), |b| (b.scroll > 0.5, b.scroll < b.limit() - 0.5))
+    }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     /// Whether a point of the page is on the bar at the side of the list.
     pub fn rail(&self, x: f32, y: f32) -> bool {
@@ -871,9 +875,13 @@ pub struct Surface {
     pub rect: Rect,
 }
 
+/// How much of its glass is left.
+fn left(st: &State, w: &What) -> f32 {
+    if *w == What::Drawer { views::drawer::veil(st) } else { 1.0 }
+}
 /// What rests on the line has no glass of its own.
 fn bare(st: &State, w: &What) -> bool {
-    matches!(w, What::Island(i) if views::bar::bare(st, *i))
+    matches!(w, What::Island(i) if views::bar::bare(st, *i)) || *w == What::Drawer && views::drawer::bare(st)
 }
 
 impl Surface {
@@ -887,6 +895,7 @@ impl Surface {
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.bare(bare(cx.st, what), Duration::ZERO)?;
+        s.glass.clear(left(cx.st, what), Duration::ZERO)?;
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -898,6 +907,7 @@ impl Surface {
             (What::Island(_), Corners::Square) => 4.0,
             (What::Island(_), Corners::Soft) => 14.0f32.min(auto),
             (What::Island(_), Corners::Auto) if cx.st.cfg.bar.model == Model::Blocos => 9.0,
+            (What::Drawer, _) => smooth_core::drawer::radius(cx.st.cfg.drawer.look),
             _ => auto,
         };
         Shape { rect: px(r, cx.scale), radius: radius * cx.scale }
@@ -950,6 +960,7 @@ impl Surface {
         }
         self.rect = r;
         self.glass.bare(bare(cx.st, what), cx.motion.content_in())?;
+        self.glass.clear(left(cx.st, what), cx.motion.content_in())?;
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over, without a transition.

@@ -93,11 +93,30 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 let id = id.clone();
                 v.push(i(g::FOLDER, &format!("Pôr em “{}”", f.name), Act::Set(Rc::new(move |c| c.desk.add(n, [id.clone()])))));
             }
+            let now = super::drawer::items(st);
+            if st.cfg.drawer.on && !now.contains(id) {
+                let id = id.clone();
+                v.push(i(g::ADD, "Pôr na gaveta lateral", Act::Set(Rc::new(move |c| c.drawer.put(&now, &id, None)))));
+            }
             v.push(i(g::ADD, "Nova pasta com ele", Act::NewFolder(Some(id.clone()))));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
+            v
+        }
+        Menu::Drawer(id) => {
+            let now = super::drawer::items(st);
+            let mine = now.contains(id);
+            let it = id.clone();
+            let mut v = vec![i(g::WINDOW, tr("Open"), super::folder::go(id))];
+            if !super::folder::is_file(id) {
+                v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
+                v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
+            }
+            v.push(None);
+            v.push(if mine { i(g::UNPIN, "Tirar da gaveta", Act::Set(Rc::new(move |c| c.drawer.take(&now, &it)))) } else { i(g::PIN, "Deixar na gaveta", Act::Set(Rc::new(move |c| c.drawer.put(&now, &it, None)))) });
+            v.push(i(g::SETTINGS, "Mudar o estilo", Act::Open(What::Settings(Page::Drawer))));
             v
         }
         Menu::Uninstall(id) => {
@@ -132,6 +151,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::APPS, "Organizar arquivos da tela", Act::ReadyFiles),
                 i(g::ADD, "Meus widgets", Act::OwnLibrary),
                 i(g::BACK, "Continuar de onde parei", Act::Open(What::Settings(Page::Moments))),
+                i('\u{E8A0}', "Gaveta lateral", Act::Open(What::Settings(Page::Drawer))),
                 i(g::SCREEN, "Widgets e pastas", Act::Open(What::Settings(Page::Desk))),
                 i(g::PICTURE, "Temas", Act::Open(What::Settings(Page::Themes))),
                 i(g::BRUSH, "Modelo da barra", Act::Shelf(Shelf::Models)),

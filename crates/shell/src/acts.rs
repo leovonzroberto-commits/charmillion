@@ -88,6 +88,12 @@ impl App {
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
+            Act::Open(What::Drawer) => {
+                self.close(false);
+                self.draw_out(at.monitor);
+                // Long enough to get there from the settings.
+                self.later(Tick::Unhover, 3000);
+            }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(What::Settings(Page::Sweep)) if !self.st.swept.looked && !self.st.swept.busy => {
@@ -364,6 +370,7 @@ impl App {
             },
             Act::Subject(n) => self.enter(n, None),
             Act::SubjectAll => self.enter_all(),
+            Act::Drift(down) => self.drift_by(down, if crate::views::drawer::bare(&self.st) { 3.0 } else { 320.0 }),
             Act::SubjectWindow(h) => match self.st.subject.get(&h).copied() {
                 Some(n) => self.enter(n, Some(h)),
                 None => {
@@ -840,7 +847,7 @@ impl App {
             }
             Act::Url(u) => {
                 self.expect();
-                self.close(false);
+                self.make_room();
                 let shot = u.starts_with("ms-screenclip:");
                 let kept = self.st.cfg.desk.folders.iter().any(|f| f.items.contains(&u)) && !smooth_core::tuck::is_link(&u);
                 if kept {
@@ -1339,18 +1346,18 @@ impl App {
         };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
-                self.close(false);
+                self.make_room();
                 self.poke(id, Poke::Dip);
                 self.send_away(w[i]);
             }
             Some(_) => {
-                self.close(false);
+                self.make_room();
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
                 self.bring(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                self.make_room();
                 self.poke(id, Poke::Hop(STEP));
                 self.bring(first);
             }
@@ -1363,13 +1370,13 @@ impl App {
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.make_room();
         self.poke(id, Poke::Hop(STEP));
         self.bring(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
-        self.close(false);
+        self.make_room();
         self.starts(&id);
         util::thread("launch", move || {
             apps::launch(&id, admin);

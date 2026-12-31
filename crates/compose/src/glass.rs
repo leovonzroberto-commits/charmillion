@@ -111,6 +111,8 @@ pub struct Glass {
     /// that of the line around it. The second of each is the other shape.
     outlines: [(CompositionRoundedRectangleGeometry, CompositionPathGeometry); 2],
     warped: Cell<bool>,
+    /// How much of the pane is left, see `clear`.
+    left: Cell<f32>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
     /// What makes it look thick: the light in its edge and on its top, and where the pointer is.
@@ -204,6 +206,7 @@ impl Glass {
             fade_until: Cell::new(None),
             outlines: [(geo, c.CreatePathGeometry()?), (line, c.CreatePathGeometry()?)],
             warped: Cell::new(false),
+            left: Cell::new(1.0),
             frost: RefCell::new(None),
             wet: RefCell::new(None),
         })
@@ -224,6 +227,7 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
+        self.left.set(1.0);
         let to = if on { 0.0 } else { 1.0 };
         for v in [&self.backdrop, &self.tint, &self.shadow] {
             fade(v, None, to, time, Duration::ZERO)?;
@@ -233,6 +237,16 @@ impl Glass {
             fade(&w.top, None, to, time, Duration::ZERO)?;
         }
         fade(&self.rim, None, to, time, Duration::ZERO)
+    }
+    /// Let more of what is behind through: this much of the pane is left. Its line stays longer than the rest.
+    pub fn clear(&self, left: f32, time: Duration) -> Result<()> {
+        if self.bare.get() || self.left.replace(left) == left {
+            return Ok(());
+        }
+        for v in [&self.backdrop, &self.tint, &self.shadow] {
+            fade(v, None, left, time, Duration::ZERO)?;
+        }
+        fade(&self.rim, None, 0.35 + 0.65 * left, time, Duration::ZERO)
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {

@@ -50,6 +50,8 @@ pub enum What {
     Folder(usize),
     /// The file manager.
     Files,
+    /// The apps at the side of the screen.
+    Drawer,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -80,6 +82,8 @@ pub enum Menu {
     /// A folder on the desktop, and one of the things in it.
     Folder(usize),
     InFolder(usize, usize),
+    /// Something in the drawer at the side.
+    Drawer(String),
     /// A notification.
     Note(u32),
     /// Something in the file manager: where it is, and whether it is a folder.
@@ -125,6 +129,7 @@ pub enum Page {
     Texts,
     Look,
     Bar,
+    Drawer,
     Control,
     Home,
     Search,
@@ -137,7 +142,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 20] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 21] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -233,6 +238,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    /// How clear the drawer at the side is.
+    Clear,
     IconSize,
 }
 
@@ -372,6 +379,8 @@ pub enum Act {
     Subject(usize),
     /// All windows again.
     SubjectAll,
+    /// The drawer goes on, down or up.
+    Drift(bool),
     SubjectWindow(isize),
     /// A new one with this window, or with all that are open and have none.
     SubjectNew(Option<isize>),
@@ -725,6 +734,9 @@ pub struct State {
     /// Our own window that was put away, and whether ours are large.
     pub parked: Option<What>,
     pub wide: bool,
+    /// How far the drawer has gone on, and whether there is more above and below.
+    pub drawer_from: usize,
+    pub drawer_rest: (bool, bool),
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
@@ -843,6 +855,8 @@ impl State {
             shelf: Shelf::Models,
             parked: None,
             wide: false,
+            drawer_from: 0,
+            drawer_rest: (false, true),
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],

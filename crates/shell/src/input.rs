@@ -54,6 +54,8 @@ pub struct Thing {
     from: Option<usize>,
     /// It was on the bar before: there it only goes back.
     bar: bool,
+    /// It was in the drawer: let go of anywhere else, it is taken out of there.
+    drawer: bool,
     look: std::rc::Rc<smooth_compose::Bitmap>,
 }
 /// The size of what hangs on the pointer.
@@ -140,6 +142,7 @@ impl App {
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
+                self.mind_ends();
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -206,7 +209,7 @@ impl App {
                     let id = id.clone();
                     if let Some(look) = self.look_of(n, &id) {
                         self.drop_app(n, &id);
-                        self.grab = Grab::Thing(Thing { id, from: None, bar: true, look });
+                        self.grab = Grab::Thing(Thing { id, from: None, bar: true, drawer: false, look });
                         return self.hang_thing();
                     }
                 }
@@ -244,13 +247,14 @@ impl App {
                 None => return false,
             },
             Some(Act::Open(What::Menu(Menu::Entry(path, _)))) => (path, None),
-            Some(Act::Open(What::Menu(Menu::StartApp(id)))) => (id, None),
+            Some(Act::Open(What::Menu(Menu::StartApp(id) | Menu::Drawer(id)))) => (id, None),
             _ => return false,
         };
+        let drawer = slot == Slot::Pop && self.panel() == Some(&What::Drawer);
         let Some(look) = self.look_of(n, &id) else { return false };
         self.feel(n, slot, place, None);
         self.point(n, None);
-        self.grab = Grab::Thing(Thing { id, from, bar: false, look });
+        self.grab = Grab::Thing(Thing { id, from, bar: false, drawer, look });
         true
     }
     /// What hangs on the pointer for an app or a file.
@@ -276,6 +280,18 @@ impl App {
             let at = (self.last.0 as f32, self.last.1 as f32 - THING * 0.36 * s.scale);
             s.reach_for(&self.st, self.motion, Some(at), 44.0, false);
         }
+        // Pushed to its side, the drawer opens to take it.
+        if self.st.cfg.drawer.on && self.panel() != Some(&What::Drawer) {
+            let left = self.st.cfg.drawer.left;
+            let (x, y) = self.last;
+            let to = self.screens.iter().find(|s| {
+                let (dx, dy) = (x - s.m.x, y - s.m.y);
+                (0..s.m.h).contains(&dy) && (0..s.m.w).contains(&dx) && if left { dx < 4 } else { dx >= s.m.w - 4 }
+            });
+            if let Some(m) = to.map(|s| s.m.id) {
+                self.draw_out(m);
+            }
+        }
     }
     /// It is let go of: over a folder it goes in there, over the desktop it leaves the one it was in.
     fn drop_thing(&mut self, n: usize, t: Thing, x: f32, y: f32) {
@@ -294,6 +310,29 @@ impl App {
                 Some(id) => self.pin_here(id),
                 None => self.say("Só aplicativos ficam na barra", "Arquivos ficam nas pastas da área de trabalho"),
             }
+            return;
+        }
+        if let (Some((Slot::Pop, place)), Some(What::Drawer)) = (over, self.panel()) {
+            // Before the one it was dropped on.
+            let before = place.and_then(|p| self.screens[n].spot(Slot::Pop, p)).and_then(|(s, _)| match &s.alt {
+                Act::Open(What::Menu(Menu::Drawer(b))) => Some(b.clone()),
+                _ => None,
+            });
+            // An app is kept as one, whatever it was dragged as.
+            let id = self.app_of(&t.id).unwrap_or(t.id);
+            let now = crate::views::drawer::items(&self.st);
+            self.set(|c| c.drawer.put(&now, &id, before.as_deref()));
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        if t.drawer && over.is_none() && tile.is_none() {
+            let now = crate::views::drawer::items(&self.st);
+            if now.contains(&t.id) {
+                self.set(|c| c.drawer.take(&now, &t.id));
+                let name = self.st.app_name(&t.id);
+                self.say("Saiu da gaveta", &name);
+            }
+            self.dirty |= topic::VIEW;
             return;
         }
         let id = t.id;
@@ -518,7 +557,8 @@ impl App {
             return self.open_soft(What::Shot, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
-            if self.soft {
+            // The names of what is in the drawer do not close it.
+            if self.soft && self.panel() != Some(&What::Drawer) {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
@@ -773,6 +813,7 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Clear => self.set(|c| c.drawer.clear = v * smooth_core::config::Drawer::CLEAREST),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
@@ -866,10 +907,20 @@ impl App {
             }
             return;
         }
+        if slot == Slot::Pop && self.panel() == Some(&What::Drawer) && crate::views::drawer::bare(&self.st) {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned -= steps * 120;
+                self.drift_by(steps < 0, steps.unsigned_abs() as f32);
+            }
+            return;
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
         });
+        self.mind_rest();
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();

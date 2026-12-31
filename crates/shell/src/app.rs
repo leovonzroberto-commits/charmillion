@@ -50,6 +50,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// The drawer goes on under a pointer at one of its ends.
+    Drift,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -205,6 +207,8 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// Since when the pointer is at an end of the drawer, which one, and when it last went on.
+    pub drift: Option<(bool, Instant, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -362,6 +366,7 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            drift: None,
             grab: crate::input::Grab::None,
             on_side: false,
             headed: None,
@@ -776,8 +781,11 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Drift => self.drift_on(),
             Tick::Unhover => {
-                if self.soft {
+                if self.at_drawer() {
+                    self.after(Tick::Unhover, 260);
+                } else if self.soft {
                     self.close(false);
                 }
             }
@@ -1953,13 +1961,14 @@ impl App {
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            let drawer = panel.is_some() && self.panel() == Some(&What::Drawer);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                used: panel == Some(false) && !shot && !drawer || panel.is_none() && menu,
+                middle: panel == Some(true) || drawer || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
             if s.side != side {
@@ -2464,10 +2473,118 @@ impl App {
         keys::PEEK.store(on && g.peek && wins::has_files(wins::foreground()), Relaxed);
         let bits = g.corners.iter().enumerate().filter(|c| *c.1 != smooth_core::config::Corner::Nada).fold(0, |b, c| b | 1 << c.0);
         smooth_platform::corners::ON.store(if on { bits } else { 0 }, Relaxed);
+        let d = &self.st.cfg.drawer;
+        smooth_platform::corners::strip((on && d.on).then(|| smooth_platform::corners::Strip { left: d.left, span: d.reach.span(), rest: d.patience.millis() }));
+    }
+    /// The pointer rests at the side the drawer is in, or something is dragged there.
+    pub fn draw_out(&mut self, monitor: isize) {
+        let (x, y) = self.pointer();
+        let Some(s) = self.screen(monitor) else { return };
+        let (_, y) = s.point(x - s.m.x, y - s.m.y);
+        self.st.drawer_from = 0;
+        self.st.drawer_rest = (false, true);
+        self.open_soft(What::Drawer, monitor, rect(0.0, y, 0.0, 0.0));
+        self.later(Tick::Unhover, 700);
+    }
+    /// Something was started: what is open goes, except for the drawer while the pointer is still on it.
+    pub fn make_room(&mut self) {
+        if self.at_drawer() {
+            self.close_menu();
+            self.shown.tip = None;
+            self.dirty |= topic::VIEW;
+        } else { self.close(false) }
+    }
+    /// At which end of the drawer the pointer is, if it goes on there. True: the lower one.
+    fn at_end(&self) -> Option<bool> {
+        let p = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer && self.shown.menu.is_none())?;
+        let s = self.screen(p.monitor)?;
+        let r = s.surface(crate::overlay::Slot::Pop).filter(|f| f.what == What::Drawer)?.rect;
+        let (x, y) = self.pointer();
+        let (x, y) = s.point(x - s.m.x, y - s.m.y);
+        let (ends, _, rest) = crate::views::drawer::ends(&self.st, s.ctx);
+        let rest = if crate::views::drawer::bare(&self.st) { rest } else { self.st.drawer_rest };
+        let [up, down] = ends?;
+        let on = |e: Rect| e.offset(r.x, r.y).inset(-10.0, -4.0).contains(x, y);
+        if on(up) && rest.0 { Some(false) } else if on(down) && rest.1 { Some(true) } else { None }
+    }
+    /// The pointer moved: is it at one of the ends?
+    pub fn mind_ends(&mut self) {
+        if self.panel() == Some(&What::Drawer) && self.at_end().is_some() && !self.waiting(Tick::Drift) {
+            self.after(Tick::Drift, 90);
+        }
+    }
+    /// Slowly at first, and faster the longer it lasts.
+    fn drift_on(&mut self) {
+        let Some(down) = self.at_end() else {
+            self.drift = None;
+            return;
+        };
+        let now = Instant::now();
+        let (since, last) = match self.drift {
+            Some((d, a, b)) if d == down && now - b < Duration::from_millis(500) => (a, b),
+            _ => (now, now),
+        };
+        let long = (now - since).as_secs_f32().min(1.6) / 1.6;
+        if crate::views::drawer::bare(&self.st) {
+            self.drift_by(down, 1.0);
+            self.drift = Some((down, since, now));
+            self.after(Tick::Drift, 280 - (170.0 * long) as u64);
+        } else {
+            let dt = (now - last).as_secs_f32().clamp(0.008, 0.05);
+            self.drift_by(down, (240.0 + 760.0 * long) * dt);
+            self.drift = Some((down, since, now));
+            self.after(Tick::Drift, 14);
+        }
+    }
+    /// Go on by so many units, or by so many things where there is no list to scroll.
+    pub fn drift_by(&mut self, down: bool, by: f32) {
+        let Some(n) = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer).and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)) else { return };
+        if crate::views::drawer::bare(&self.st) {
+            let from = crate::views::drawer::ends(&self.st, self.screens[n].ctx).1;
+            self.st.drawer_from = if down { from + by as usize } else { from.saturating_sub(by as usize) };
+            self.dirty |= topic::VIEW;
+        } else {
+            let _ = self.screens[n].with(&self.st, self.motion, crate::overlay::Slot::Pop, |cx, s| {
+                let what = s.what.clone();
+                s.page.scroll(cx, &what, if down { by } else { -by })
+            });
+            self.mind_rest();
+        }
+    }
+    /// The arrows at its ends show whether there is more that way.
+    pub fn mind_rest(&mut self) {
+        let Some(p) = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer) else { return };
+        let Some(rest) = self.screen(p.monitor).and_then(|s| s.surface(crate::overlay::Slot::Pop)).map(|f| f.page.rest()) else { return };
+        if self.st.drawer_rest != rest && !crate::views::drawer::bare(&self.st) {
+            self.st.drawer_rest = rest;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    /// The pointer is on the drawer or between it and the edge, or is still busy with something.
+    fn at_drawer(&self) -> bool {
+        let Some(p) = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer) else { return false };
+        if !matches!(self.grab, crate::input::Grab::None) || self.shown.menu.is_some() {
+            return true;
+        }
+        let (x, y) = self.pointer();
+        let Some(s) = self.screen(p.monitor).filter(|s| util::monitor_at(x, y) == s.m.id) else { return false };
+        let (x, y) = s.point(x - s.m.x, y - s.m.y);
+        s.surface(crate::overlay::Slot::Pop).is_some_and(|f| {
+            let r = f.rect;
+            let (l, e) = if self.st.cfg.drawer.left { (0.0, r.right() + 22.0) } else { (r.x - 22.0, s.ctx.w) };
+            rect(l, r.y - 22.0, e - l, r.h + 44.0).contains(x, y)
+        })
     }
     /// The pointer was pushed into a corner.
     fn corner(&mut self, n: u8, monitor: isize) {
         use smooth_core::config::Corner;
+        if n == smooth_platform::corners::SIDE {
+            let free = self.shown.panel.is_none() && self.shown.menu.is_none() && matches!(self.grab, crate::input::Grab::None);
+            if free && !self.game && !crate::snip::busy() && (self.st.cfg.drawer.full || wins::fullscreen(wins::foreground()).is_none()) {
+                self.draw_out(monitor);
+            }
+            return;
+        }
         if self.game || crate::snip::busy() || !matches!(self.grab, crate::input::Grab::None) || wins::fullscreen(wins::foreground()).is_some() {
             return;
         }
@@ -2960,6 +3077,9 @@ impl App {
                 self.say("Eles vão ficar só mais claros", "O Windows está mostrando arquivos ocultos");
             }
             self.tuck();
+        }
+        if was.drawer != now.drawer || was.general.corners != now.general.corners {
+            self.mind_front();
         }
         if was.general.print_key != now.general.print_key {
             self.hotkeys();

@@ -12,6 +12,7 @@ pub mod calc;
 pub mod codes;
 pub mod config;
 pub mod date;
+pub mod drawer;
 pub mod dust;
 pub mod effect;
 pub mod goo;

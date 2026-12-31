@@ -3,6 +3,16 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.6.0 | 31 de dezembro de 2026
+
+### Novo
+
+- Gaveta lateral: encoste o mouse na borda da tela, espere um instante e seus apps aparecem.
+- Dez estilos: Gaveta, Pílula, Colada, Grade, Lista, Só nomes, Bolhas, Leque, Onda e Colmeia.
+- Escolha o lado, a parte da borda, o tempo de espera, a transparência e se ela aparece em tela cheia.
+- Arraste apps e arquivos até a borda para guardar na gaveta, e puxe para fora para tirar.
+- Se tiver muitos apps, pare o mouse na ponta de cima ou de baixo da gaveta e ela rola sozinha. Ela só fecha quando o mouse sai.
+
 ## 1.5.0 | 31 de dezembro de 2026
 
 ### Novo

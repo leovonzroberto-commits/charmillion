@@ -65,6 +65,38 @@ choice!(
     /// What the pointer does in a corner of the screen.
     Corner { Nada, Mapa, Arquivos, Tela, Iniciar, Continuar }
 );
+choice!(
+    /// The looks of the drawer at the side.
+    Tray { Gaveta, Pilula, Colada, Grade, Lista, Nomes, Bolhas, Leque, Onda, Colmeia }
+);
+choice!(
+    /// Which part of the edge calls it.
+    Reach { Meio, Cima, Baixo, Toda }
+);
+choice!(
+    /// How long the pointer has to rest there.
+    Patience { Normal, Rapida, Calma }
+);
+impl Reach {
+    /// From where to where, as parts of the height.
+    pub fn span(self) -> (f32, f32) {
+        match self {
+            Reach::Meio => (0.30, 0.70),
+            Reach::Cima => (0.05, 0.38),
+            Reach::Baixo => (0.62, 0.90),
+            Reach::Toda => (0.05, 0.90),
+        }
+    }
+}
+impl Patience {
+    pub fn millis(self) -> u32 {
+        match self {
+            Patience::Rapida => 200,
+            Patience::Normal => 450,
+            Patience::Calma => 900,
+        }
+    }
+}
 // What turns into dust when it is closed.
 choice!(Dust { Tudo, Janelas, Nada });
 choice!(
@@ -257,6 +289,7 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub desk: Desk,
+    pub drawer: Drawer,
     /// Short names for long texts.
     pub texts: Vec<Text>,
     /// Our windows as the user has left them.
@@ -579,6 +612,46 @@ impl Default for General {
         }
     }
 }
+/// The apps that come out of the side of the screen when the pointer rests there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Drawer {
+    pub on: bool,
+    pub left: bool,
+    pub reach: Reach,
+    pub patience: Patience,
+    pub look: Tray,
+    /// Apps and files. `None`: what is pinned to the bar.
+    pub items: Option<Vec<String>>,
+    /// Those that are open come below.
+    pub open: bool,
+    /// Over what is full screen too, except for games.
+    pub full: bool,
+    /// 0: like any other panel. Up to `CLEAREST`, where little is left of its glass.
+    pub clear: f32,
+}
+impl Default for Drawer {
+    fn default() -> Self {
+        Self { on: true, left: false, reach: Reach::default(), patience: Patience::default(), look: Tray::default(), items: None, open: true, full: false, clear: 0.0 }
+    }
+}
+impl Drawer {
+    pub const CLEAREST: f32 = 0.95;
+    /// Put something in, before another one or at the end; if it is there already, move it. `now`: what is in it.
+    pub fn put(&mut self, now: &[String], id: &str, before: Option<&str>) {
+        if before == Some(id) {
+            return;
+        }
+        let mut v: Vec<String> = now.iter().filter(|x| *x != id).cloned().collect();
+        let at = before.and_then(|b| v.iter().position(|x| x == b)).unwrap_or(v.len());
+        v.insert(at, id.into());
+        self.items = Some(v);
+    }
+    pub fn take(&mut self, now: &[String], id: &str) {
+        self.items = Some(now.iter().filter(|x| *x != id).cloned().collect());
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
@@ -870,6 +943,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             desk: section(&t, "desk"),
+            drawer: section(&t, "drawer"),
             map: section(&t, "map"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
@@ -898,6 +972,7 @@ impl Config {
             self.look.fx_open = Effect::Nenhum;
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.drawer.clear = if self.drawer.clear.is_finite() { self.drawer.clear.clamp(0.0, Drawer::CLEAREST) } else { 0.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();

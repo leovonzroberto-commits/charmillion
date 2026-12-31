@@ -698,6 +698,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Drawer => views::drawer::place(st, cx.ctx, s, p.from.cy()),
                 w if in_the_middle(w) => crate::frame::place(st, cx.ctx, w, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -709,7 +710,7 @@ impl Overlay {
         // Away from the nearer edge, like the place it goes to.
         let middle = self.ctx.h / 2.0;
         let foot = |p: &Option<Panel>| if p.as_ref().is_none_or(|p| p.from.cy() > middle) { (0.5, 1.0) } else { (0.5, 0.0) };
-        let (pop_foot, tip_foot) = (foot(&panel), foot(&tip));
+        let (pop_foot, tip_foot) = (if panel.as_ref().is_some_and(|p| p.what == What::Drawer) { (if st.cfg.drawer.left { 0.0 } else { 1.0 }, 0.5) } else { foot(&panel) }, foot(&tip));
         // A folder comes out of its place on the desktop and goes back there.
         let (desk, k) = (&self.desk, self.scale);
         let home = |w: &What, r: Rect| match w {
@@ -719,12 +720,15 @@ impl Overlay {
             }
             _ => None,
         };
+        // The drawer comes in from beyond the edge, and goes back there.
+        let (wide, left) = (self.ctx.w, st.cfg.drawer.left);
+        let beyond = |w: &What, r: Rect, now: smooth_compose::Shape| (*w == What::Drawer && !motion.reduced).then(|| smooth_compose::Shape { rect: now.rect.offset(if left { -(r.right() + 24.0) * k } else { (wide - r.x + 24.0) * k }, 0.0), ..now });
         // Panels fall to dust as well. A menu is only on the way to something else.
         let (mut parting, m) = (vec![], self.m.clone());
         let parked = st.parked.clone();
         let [fx_open, _, fx_close] = self.fx;
         let falls = |s: &Surface| {
-            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_));
+            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Drawer);
             if light || !motion.rich() || fx_close == Effect::Nenhum || st.cfg.look.dust != smooth_core::config::Dust::Tudo || parked.as_ref() == Some(&s.what) || crate::snip::busy() {
                 return None;
             }
@@ -736,7 +740,7 @@ impl Overlay {
         let explorer = self.icon(smooth_core::tasks::EXPLORER);
         let gfx = self.gfx.clone();
         let rises = |w: &What, r: Rect| {
-            let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Map | What::Welcome(_));
+            let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Drawer | What::Map | What::Welcome(_));
             if light || !motion.rich() || fx_open == Effect::Nenhum || st.cfg.look.dust != smooth_core::config::Dust::Tudo {
                 return None;
             }
@@ -766,7 +770,12 @@ impl Overlay {
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     let at = (at.0 * self.scale, at.1 * self.scale);
                     // What is only there for a moment comes without ado.
-                    if let Some((small, part)) = home(&p.what, r) {
+                    if let Some(out) = beyond(&p.what, r, s.glass.target()) {
+                        let full = s.glass.target();
+                        s.glass.move_to(out, None)?;
+                        s.glass.show()?;
+                        s.glass.move_to(full, motion.panel())?;
+                    } else if let Some((small, part)) = home(&p.what, r) {
                         let full = s.glass.target();
                         s.glass.move_to(small, None)?;
                         s.glass.show()?;
@@ -794,7 +803,9 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    if let Some((small, part)) = home(&s.what, s.rect) {
+                    if let Some(out) = beyond(&s.what, s.rect, s.glass.target()) {
+                        s.glass.sink(out, motion.retreat(), motion.popover() * 2)?;
+                    } else if let Some((small, part)) = home(&s.what, s.rect) {
                         s.page.fold(&cx, part)?;
                         s.glass.sink(small, motion.retreat(), motion.popover() * 2)?;
                     } else if let Some((r, px)) = falls(&s) {
