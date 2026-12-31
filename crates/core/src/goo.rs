@@ -106,6 +106,14 @@ fn around(v: Vec<(f32, f32, f32)>) -> (Rect, Vec<(f32, f32, f32)>) {
     let e = v.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |m, p| (m.0.min(p.0 - p.2), m.1.min(p.1 - p.2), m.2.max(p.0 + p.2), m.3.max(p.1 + p.2)));
     (rect(e.0, e.1, e.2 - e.0, e.3 - e.1), v)
 }
+/// Whole numbers only, so that it is the same on every computer.
+fn chance(n: u32) -> f32 {
+    let mut v = n.wrapping_mul(0x9E37_79B1);
+    v ^= v >> 15;
+    v = v.wrapping_mul(0x2C1B_3C6D);
+    v ^= v >> 13;
+    v as f32 / u32::MAX as f32
+}
 /// How near `at` is to a place, from 0 to 1.
 pub fn nearness(home: &Body, at: (f32, f32), r: f32, k: f32) -> f32 {
     soft(1.0 - (home.far(at.0, at.1) - r).max(0.0) / (REACH * k))
@@ -188,7 +196,7 @@ impl<'a> Form<'a> {
     /// One of many that feel their way to it and wind around it. The last ones only wave beside it.
     fn tendril(&self, i: usize) -> Vec<(f32, f32, f32)> {
         let (k, r, e, time) = (self.s.k, self.s.r, self.e, self.s.time);
-        let of = |m: f32| ((i as f32 * 12.9898 + m * 78.233).sin() * 43_758.547).rem_euclid(1.0);
+        let of = |m: f32| chance(i as u32 * 31 + m as u32);
         let left = if i % 2 == 0 { 1.0 } else { -1.0 };
         let swing = |u: f32| (time * (3.2 + 2.6 * of(1.0)) + i as f32 * 2.1 + u * 5.0).sin() * (5.0 + 5.0 * of(2.0)) * k * u;
         let free = i >= 6;
@@ -434,7 +442,9 @@ impl Blob {
                 line.push(spot(at));
                 at = std::mem::replace(&mut next[at], u32::MAX) as usize;
             }
-            if line.len() > 2 {
+            // A speck between two arms is nothing to draw, whether it is a hole or not.
+            let size = line.iter().zip(line.iter().cycle().skip(1)).map(|(a, b)| (a.0 - self.x) * (b.1 - self.y) - (b.0 - self.x) * (a.1 - self.y)).sum::<f32>().abs() / 2.0;
+            if line.len() > 2 && size > 4.0 {
                 all.push(line);
             }
         }
@@ -570,6 +580,29 @@ mod tests {
                             let hole = l.iter().zip(l.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>() > 0.0;
                             let to = l.iter().map(|p| home.far(p.0, p.1)).fold(f32::MAX, f32::min);
                             assert!(hole || to < 0.5, "{how:?} {at:?} {n}: {to}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// What moves by itself must not tear at any moment.
+    #[test]
+    fn it_never_tears() {
+        for home in homes() {
+            for at in [(400.0, 570.0), (240.0, 600.0), (400.0, 240.0), (700.0, 610.0), (560.0, 420.0)] {
+                if nearness(&home, at, 42.0, 1.0) == 0.0 {
+                    continue;
+                }
+                for n in 0..40 {
+                    for how in [Catch::Simbionte, Catch::Espinhos, Catch::Dedos] {
+                        let mut s = scene(&home, at, (n % 10 + 1) as f32 / 10.0);
+                        s.time = n as f32 * 0.137;
+                        let Some(b) = Blob::new(how, &s) else { continue };
+                        for l in b.lines(0.0) {
+                            let area = l.iter().zip(l.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>() / 2.0;
+                            let to = l.iter().map(|p| home.far(p.0, p.1)).fold(f32::MAX, f32::min);
+                            assert!(area > 0.0 || to < 0.5, "{how:?} {at:?} {n}: {to}, {area}, {:?}", l[0]);
                         }
                     }
                 }
