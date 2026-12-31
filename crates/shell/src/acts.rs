@@ -74,6 +74,12 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            // As with any other program: a click on the icon of what is open puts it away.
+            Act::App(id) if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.panel() == Some(&What::Files) => {
+                let monitor = self.shown.panel.as_ref().map_or(at.monitor, |p| p.monitor);
+                self.poke(&id, Poke::Dip);
+                self.park(What::Files, monitor, false);
+            }
             Act::App(id) | Act::Launch(id) if self.st.cfg.desk.files && id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && (self.st.parked == Some(What::Files) || self.windows_of(&id, at.monitor).is_empty()) => self.files_at(None, false),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -480,16 +486,9 @@ impl App {
             }
             Act::OwnFocus(minutes) => self.timer(minutes.clamp(1, 600) * 60, true),
             Act::Park(w) => {
-                self.set_field(None);
-                let name = crate::views::title(&self.st, &w);
-                // A folder has its place on the desktop, the map its keys.
-                let back = !matches!(w, What::Folder(_) | What::Map);
-                self.st.parked = Some(w.clone()).filter(|_| back);
-                self.put_away(&w, at.monitor);
-                self.close(false);
-                if back {
-                    self.say(&format!("{name} minimizado"), "Botão direito na barra traz de volta");
-                }
+                // Whoever sees its icon knows where it went.
+                let icon = w == What::Files && self.screen(at.monitor).is_some_and(|s| s.icon(smooth_core::tasks::EXPLORER).is_some());
+                self.park(w, at.monitor, !icon);
             }
             Act::Wide => {
                 self.st.wide ^= true;
@@ -932,6 +931,19 @@ impl App {
             if let Some((r, _)) = wins::frame(h) {
                 smooth_platform::parting::expect(h, r);
             }
+        }
+    }
+    /// Put one of our own windows away, to come back later. `tell`: say how.
+    fn park(&mut self, w: What, monitor: isize, tell: bool) {
+        self.set_field(None);
+        let name = crate::views::title(&self.st, &w);
+        // A folder has its place on the desktop, the map its keys.
+        let back = !matches!(w, What::Folder(_) | What::Map);
+        self.st.parked = Some(w.clone()).filter(|_| back);
+        self.put_away(&w, monitor);
+        self.close(false);
+        if back && tell {
+            self.say(&format!("{name} minimizado"), "Botão direito na barra traz de volta");
         }
     }
     /// Our own window flows into the bar.

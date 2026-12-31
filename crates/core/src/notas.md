@@ -3,6 +3,22 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.3.0 | 31 de dezembro de 2026
+
+### Novo
+
+- Som na gravação da tela: escolha o som do computador e o microfone antes de gravar, ou ligue e desligue durante a gravação.
+- Enquanto grava, um botão vermelho na barra para a gravação.
+
+### Melhor
+
+- O menu Iniciar e os painéis sobem do botão da barra, como as janelas dos aplicativos.
+- A caixa do gravador fica sempre na frente das outras janelas.
+
+### Consertado
+
+- Com os Arquivos abertos, clicar de novo no ícone da barra minimiza.
+
 ## 1.2.0 | 31 de dezembro de 2026
 
 ### Novo

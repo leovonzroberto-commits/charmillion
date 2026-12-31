@@ -1503,12 +1503,17 @@ impl App {
             }
             Msg::Filming => {
                 self.st.filming = true;
-                self.dirty |= topic::VIEW;
+                self.dirty |= topic::VIEW | topic::UPDATE;
+            }
+            Msg::Ears(sound, voice) => {
+                if (self.st.cfg.general.film_sound, self.st.cfg.general.film_voice) != (sound, voice) {
+                    self.set(|c| (c.general.film_sound, c.general.film_voice) = (sound, voice));
+                }
             }
             Msg::Filmed(f) => {
                 use crate::film::Filmed;
                 self.st.filming = false;
-                self.dirty |= topic::VIEW;
+                self.dirty |= topic::VIEW | topic::UPDATE;
                 match f {
                     Filmed::Saved(p, true) => self.say_to("Gravação salva", "Clique para assistir", To::Play(p)),
                     Filmed::Saved(p, false) => self.say_to("Gravação salva, mas faltou um dos sons", "Clique para assistir", To::Play(p)),

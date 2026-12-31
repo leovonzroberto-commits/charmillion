@@ -124,6 +124,8 @@ struct Job {
     pen: HFONT,
     scale: f32,
     what: For,
+    /// What a film hears: the computer, the microphone.
+    ears: [bool; 2],
     edit: Option<Edit>,
     /// The picture, and where on it that was.
     done: Option<(Pixels, RECT)>,
@@ -158,7 +160,26 @@ impl Edit {
         }
     }
 }
+/// The sign of the sound of the computer or of the microphone.
+pub fn ear(n: usize, on: bool) -> &'static str {
+    match (n, on) {
+        (0, true) => "\u{e767}",
+        (0, false) => "\u{e74f}",
+        (_, true) => "\u{e720}",
+        _ => "\u{ec54}",
+    }
+}
 impl Job {
+    /// The switches for the sound of a film, while no area is being drawn.
+    fn ears(&self) -> Vec<RECT> {
+        if self.what != For::Film || self.area {
+            return vec![];
+        }
+        let s = self.screen();
+        let k = |v: f32| (v * self.scale) as i32;
+        let (mid, top) = ((s.left + s.right) / 2, s.top + 28 + k(54.0));
+        [-k(298.0), k(6.0)].map(|x| RECT { left: mid + x, top, right: mid + x + k(292.0), bottom: top + k(46.0) }).to_vec()
+    }
     fn screen(&self) -> RECT {
         self.screens.iter().find(|s| inside(s, self.at)).copied().unwrap_or(RECT { left: 0, top: 0, right: self.size.0, bottom: self.size.1 })
     }
@@ -417,6 +438,23 @@ impl Job {
                 _ => "Arraste para recortar    ·    Clique pega a janela    ·    Enter pega a tela toda    ·    Esc cancela",
             };
             self.label(dc, hint, ((s.left + s.right) / 2, s.top + 28), true);
+            for (n, (r, name)) in self.ears().into_iter().zip(["Som do computador", "Microfone"]).enumerate() {
+                let (on, k) = (self.ears[n], |v: f32| (v * self.scale) as i32);
+                self.panel(r, 14.0);
+                SetTextColor(dc, COLORREF(if on { 0x00f4f2f0 } else { 0x00908a86 }));
+                let put = |t: &str, mut r: RECT, how| {
+                    let mut t: Vec<u16> = t.encode_utf16().collect();
+                    DrawTextW(dc, &mut t, &mut r, how | DT_VCENTER | DT_SINGLELINE);
+                };
+                put(name, RECT { left: r.left + k(46.0), ..r }, DT_LEFT);
+                if on {
+                    SetTextColor(dc, GOLD);
+                }
+                put(if on { "Ligado" } else { "Desligado" }, RECT { right: r.right - k(16.0), ..r }, DT_RIGHT);
+                SelectObject(dc, self.icons.into());
+                put(ear(n, on), RECT { left: r.left + k(16.0), ..r }, DT_LEFT);
+                SelectObject(dc, self.font.into());
+            }
             if self.area {
                 let y = if r.top > 44 { r.top - 40 } else { r.top + 8 };
                 self.label(dc, &format!("{} × {}", r.right - r.left, r.bottom - r.top), (r.left, y), false);
@@ -471,6 +509,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             _ if e.tool == Tool::Text => IDC_IBEAM,
                             _ => IDC_CROSS,
                         };
+                    } else if j.ears().iter().any(|r| inside(r, j.at)) {
+                        over = IDC_HAND;
                     }
                 });
                 if let Ok(c) = LoadCursorW(None, over) {
@@ -485,6 +525,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     j.at = at;
                     if j.edit.is_some() {
                         over = j.press();
+                    } else if let Some(n) = j.ears().iter().position(|r| inside(r, at)) {
+                        j.ears[n] ^= true;
                     } else {
                         j.from = Some(at);
                     }
@@ -565,7 +607,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 /// Let the user choose. `windows`: from the front to the back.
 /// The place it returns is one of the desktop. Which of the uses it was in the end may have changed.
-fn choose(windows: Vec<isize>, what: For) -> Option<(Pixels, RECT, For)> {
+fn choose(windows: Vec<isize>, what: For, ears: [bool; 2]) -> Option<(Pixels, RECT, For, [bool; 2])> {
     unsafe {
         let m = |i| GetSystemMetrics(i);
         let (x, y, w, h) = (m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN), m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN));
@@ -597,7 +639,7 @@ fn choose(windows: Vec<isize>, what: For) -> Option<(Pixels, RECT, For)> {
         let icons = CreateFontW((-18.0 * scale) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe Fluent Icons"));
         let pen = CreateFontW((-24.0 * scale) as i32, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
         let (cx, cy) = util::cursor();
-        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, what, edit: None, done: None }));
+        JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, what, ears, edit: None, done: None }));
 
         let hi = GetModuleHandleW(None).ok()?;
         let name = w!("CharmillionSnip");
@@ -619,7 +661,7 @@ fn choose(windows: Vec<isize>, what: For) -> Option<(Pixels, RECT, For)> {
         let _ = DeleteObject(job.pen.into());
         let _ = DeleteObject(job.icons.into());
         let (p, r) = job.done?;
-        Some((p, RECT { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y }, job.what))
+        Some((p, RECT { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y }, job.what, job.ears))
     }
 }
 /// Part of a picture. The screen has no transparency, whatever its fourth byte says.
@@ -656,12 +698,15 @@ pub fn start(link: &Link, windows: Vec<isize>, wait: bool, what: For, sound: (bo
         if wait {
             std::thread::sleep(std::time::Duration::from_millis(320));
         }
-        let p = choose(windows, what);
+        let p = choose(windows, what, [sound.0, sound.1]);
         BUSY.store(false, SeqCst);
-        let Some((p, place, what)) = p else { return };
+        let Some((p, place, what, [sound, voice])) = p else { return };
         match what {
             For::Words => return link.send(Msg::Words(smooth_platform::ocr::read(&p))),
-            For::Film => return crate::film::start(&link, place, sound.0, sound.1),
+            For::Film => {
+                link.send(Msg::Ears(sound, voice));
+                return crate::film::start(&link, place, sound, voice);
+            }
             _ => {}
         }
         let dir = folder();

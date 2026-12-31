@@ -18,6 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
+/// What is to be heard: the computer, the microphone.
+static EARS: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+/// The user has changed that in the box.
+static TURNED: AtomicBool = AtomicBool::new(false);
 /// What the encoders of Windows take at most.
 const MOST: (i32, i32) = (4096, 2304);
 /// Too small for some of them.
@@ -68,26 +72,27 @@ fn size(w: i32, h: i32) -> (i32, i32) {
 
 struct Panel {
     font: HFONT,
+    icons: HFONT,
     scale: f32,
     said: String,
     size: (i32, i32),
 }
 thread_local!(static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) });
-const WIDE: f32 = 218.0;
-const TALL: f32 = 48.0;
-/// Where the button begins.
-const KEY: f32 = 124.0;
+const WIDE: f32 = 398.0;
+const TALL: f32 = 52.0;
+/// Where the buttons begin: the two for the sound, and the one that ends it.
+const KEYS: [f32; 3] = [116.0, 200.0, 288.0];
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let at = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
-    let key = || PANEL.with_borrow(|p| p.as_ref().map_or(0, |p| (KEY * p.scale) as i32));
+    let key = || PANEL.with_borrow(|p| p.as_ref().map_or([0; 3], |p| KEYS.map(|k| (k * p.scale) as i32)));
     unsafe {
         match m {
             WM_NCHITTEST => {
                 let mut r = RECT::default();
                 let _ = GetWindowRect(h, &mut r);
                 // Taken by its left part it can be moved.
-                return LRESULT(if at.0 - r.left >= key() { HTCLIENT } else { HTCAPTION } as isize);
+                return LRESULT(if at.0 - r.left >= key()[0] { HTCLIENT } else { HTCAPTION } as isize);
             }
             WM_SETCURSOR => {
                 let over = l.0 as u32 & 0xffff == HTCLIENT;
@@ -96,7 +101,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 return LRESULT(1);
             }
-            WM_LBUTTONDOWN => stop(),
+            WM_LBUTTONDOWN => match key().iter().rposition(|k| at.0 >= *k) {
+                Some(2) => stop(),
+                Some(n) => {
+                    EARS[n].fetch_xor(true, SeqCst);
+                    TURNED.store(true, SeqCst);
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                None => {}
+            },
             WM_ERASEBKGND => return LRESULT(1),
             WM_PAINT => {
                 let mut p = PAINTSTRUCT::default();
@@ -122,13 +135,29 @@ impl Panel {
             let red = [68, 59, 255];
             let (x, y) = (24.0 * k, h as f32 / 2.0);
             annotate::round(px, w as usize, clip, (x - 6.0 * k, y - 6.0 * k, x + 6.0 * k, y + 6.0 * k), 99.0 * k, red, 1.0);
-            annotate::round(px, w as usize, clip, (KEY * k, 7.0 * k, w as f32 - 7.0 * k, h as f32 - 7.0 * k), 11.0 * k, red, 1.0);
+            let on = EARS.each_ref().map(|e| e.load(SeqCst));
+            let place = |n: usize| (KEYS[n] * k, 8.0 * k, KEYS.get(n + 1).map_or(w as f32 - 2.0 * k, |x| x * k) - 6.0 * k, h as f32 - 8.0 * k);
+            for n in 0..2 {
+                annotate::round(px, w as usize, clip, place(n), 11.0 * k, [255; 3], if on[n] { 0.24 } else { 0.06 });
+            }
+            annotate::round(px, w as usize, clip, place(2), 11.0 * k, red, 1.0);
             let old = SelectObject(b.dc, self.font.into());
             SetBkMode(b.dc, TRANSPARENT);
             SetTextColor(b.dc, COLORREF(0x00ffffff));
-            for (t, l, r, how) in [(self.said.as_str(), s(42.0), s(KEY), DT_LEFT), ("Parar", s(KEY), w - s(7.0), DT_CENTER)] {
+            let write = |t: &str, l: i32, r: i32, how, ink: u32| {
                 let (mut t, mut r) = (t.encode_utf16().collect::<Vec<u16>>(), RECT { left: l, top: 0, right: r, bottom: h });
+                SetTextColor(b.dc, COLORREF(ink));
                 DrawTextW(b.dc, &mut t, &mut r, how | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+            };
+            const WHITE: u32 = 0x00ffffff;
+            write(&self.said, s(42.0), s(KEYS[0]), DT_LEFT, WHITE);
+            write("Parar", s(KEYS[2]), w - s(8.0), DT_CENTER, WHITE);
+            for (n, name) in ["Som", "Voz"].into_iter().enumerate() {
+                let ink = if on[n] { WHITE } else { 0x00908a86 };
+                write(name, s(KEYS[n] + 36.0), s(KEYS[n + 1]), DT_LEFT, ink);
+                SelectObject(b.dc, self.icons.into());
+                write(crate::snip::ear(n, on[n]), s(KEYS[n] + 10.0), s(KEYS[n] + 34.0), DT_LEFT, ink);
+                SelectObject(b.dc, self.font.into());
             }
             SelectObject(b.dc, old);
             let _ = BitBlt(to, 0, 0, w, h, Some(b.dc), 0, 0, SRCCOPY);
@@ -138,7 +167,7 @@ impl Panel {
 unsafe extern "system" fn edge(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(h, m, w, l) }
 }
-struct Windows(Vec<HWND>, HFONT);
+struct Windows(Vec<HWND>, [HFONT; 2]);
 impl Drop for Windows {
     fn drop(&mut self) {
         PANEL.set(None);
@@ -146,7 +175,9 @@ impl Drop for Windows {
             for h in &self.0 {
                 let _ = DestroyWindow(*h);
             }
-            let _ = DeleteObject(self.1.into());
+            for f in self.1 {
+                let _ = DeleteObject(f.into());
+            }
         }
     }
 }
@@ -163,8 +194,9 @@ fn windows(r: RECT) -> Option<Windows> {
         let k = m.scale;
         let (w, h, gap) = ((WIDE * k) as i32, (TALL * k) as i32, (14.0 * k) as i32);
         let font = CreateFontW((-15.0 * k) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI Variable Text"));
-        PANEL.set(Some(Panel { font, scale: k, said: time(0), size: (w, h) }));
-        let mut v = Windows(vec![], font);
+        let icons = CreateFontW((-17.0 * k) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe Fluent Icons"));
+        PANEL.set(Some(Panel { font, icons, scale: k, said: time(0), size: (w, h) }));
+        let mut v = Windows(vec![], [font, icons]);
         let y = if r.bottom + gap + h <= m.y + m.h { r.bottom + gap } else if r.top - gap - h >= m.y { r.top - gap - h } else { m.y + gap };
         let x = (mid.0 - w / 2).clamp(m.x + gap, (m.x + m.w - w - gap).max(m.x + gap));
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
@@ -214,15 +246,18 @@ pub fn start(link: &Link, r: RECT, sound: bool, microphone: bool) {
         return;
     }
     STOP.store(false, SeqCst);
+    TURNED.store(false, SeqCst);
+    EARS[0].store(sound, SeqCst);
+    EARS[1].store(microphone, SeqCst);
     let link = link.clone();
     link.send(Msg::Filming);
     util::thread("film", move || {
-        let out = if smooth_platform::film::able() { film(r, sound, microphone).unwrap_or_else(|e| Filmed::Failed(format!("{:08X}", e.code().0 as u32))) } else { Filmed::Unable };
+        let out = if smooth_platform::film::able() { film(&link, r).unwrap_or_else(|e| Filmed::Failed(format!("{:08X}", e.code().0 as u32))) } else { Filmed::Unable };
         ON.store(false, SeqCst);
         link.send(Msg::Filmed(out));
     });
 }
-fn film(r: RECT, sound: bool, microphone: bool) -> Result<Filmed> {
+fn film(link: &Link, r: RECT) -> Result<Filmed> {
     let gone = || Error::from(E_FAIL);
     unsafe {
         let m = |i| GetSystemMetrics(i);
@@ -233,22 +268,23 @@ fn film(r: RECT, sound: bool, microphone: bool) -> Result<Filmed> {
         let dir = folder();
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(format!("Gravação {}.mp4", date::stamp(util::local_now())));
-        let ears: Vec<Option<Ear>> = [(sound, false), (microphone, true)].into_iter().filter(|e| e.0).map(|e| Ear::new(e.1).ok()).collect();
-        let heard = ears.iter().all(|e| e.is_some());
-        let any = ears.iter().any(|e| e.is_some());
-        let out = Writer::new(&path, w as u32, h as u32, any)?;
+        // There is always room for sound, since it can be switched on later.
+        let (out, any) = match Writer::new(&path, w as u32, h as u32, true) {
+            Ok(o) => (o, true),
+            Err(_) => (Writer::new(&path, w as u32, h as u32, false)?, false),
+        };
+        let mut heard = any || !EARS.iter().any(|e| e.load(SeqCst));
         let page = crate::snip::Bits::new(w, h).ok_or_else(gone)?;
         let shown = windows(r).ok_or_else(gone)?;
-        let mut mix = Mixer::new(ears.len());
-        let mut ears: Vec<Option<Ear>> = ears;
+        let mut mix = Mixer::new(2);
+        let mut ears: [Option<Ear>; 2] = [None, None];
         let mut picture = vec![];
         let every = Duration::from_nanos(1_000_000_000 / FPS as u64);
         let screen = GetDC(None);
         SetStretchBltMode(page.dc, HALFTONE);
         timeBeginPeriod(1);
-        // What the sources have kept from before belongs to no picture.
-        ears.iter().flatten().for_each(|e| _ = e.listen(|_| {}));
         let begin = Instant::now();
+        let mut raised = begin;
         let (mut next, mut said, mut result, mut last) = (begin, 0, Ok(()), -1);
         loop {
             let mut msg = MSG::default();
@@ -256,9 +292,38 @@ fn film(r: RECT, sound: bool, microphone: bool) -> Result<Filmed> {
                 DispatchMessageW(&msg);
             }
             let end = STOP.load(SeqCst);
-            for (n, e) in ears.iter_mut().enumerate() {
+            if TURNED.swap(false, SeqCst) {
+                link.send(Msg::Ears(EARS[0].load(SeqCst), EARS[1].load(SeqCst)));
+            }
+            // Panels, menus and other programs come in front as well; whoever films has to find the button at any time.
+            if raised.elapsed() > Duration::from_millis(250) {
+                raised = Instant::now();
+                for h in shown.0.iter().rev() {
+                    let _ = SetWindowPos(*h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                }
+            }
+            for (n, e) in ears.iter_mut().enumerate().filter(|_| any) {
+                match (EARS[n].load(SeqCst), e.is_some()) {
+                    (true, false) => match Ear::new(n == 1) {
+                        Ok(new) => {
+                            // What it has kept from before belongs to no picture.
+                            new.listen(|_| {});
+                            *e = Some(new);
+                        }
+                        Err(_) => {
+                            heard = false;
+                            EARS[n].store(false, SeqCst);
+                            shown.0.first().into_iter().for_each(|h| _ = InvalidateRect(Some(*h), None, false));
+                        }
+                    },
+                    (false, true) => {
+                        *e = None;
+                        mix.forget(n);
+                    }
+                    _ => {}
+                }
                 if e.as_ref().is_some_and(|e| !e.listen(|v| mix.feed(n, v.iter().copied()))) {
-                    // Another device from now on: silence is better than no film.
+                    // Another device from now on: it is looked for in the next round.
                     *e = None;
                 }
             }

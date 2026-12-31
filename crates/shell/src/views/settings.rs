@@ -1124,7 +1124,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Gravação da tela");
             l.toggle("Som do computador", "Músicas, vídeos e chamadas entram na gravação", cfg.general.film_sound, |c| c.general.film_sound ^= true);
             l.toggle("Microfone", "Sua voz entra na gravação", cfg.general.film_voice, |c| c.general.film_voice ^= true);
-            l.note("Os vídeos ficam em Vídeos, na pasta Gravações Charmillion. Em chamadas, avise as pessoas antes de gravar.");
+            l.note("Dá para mudar os dois antes de gravar e durante a gravação. Os vídeos ficam em Vídeos, na pasta Gravações Charmillion. Em chamadas, avise as pessoas antes de gravar.");
             l.section("Cantos da tela");
             for (n, title) in ["Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito"].into_iter().enumerate() {
                 use smooth_core::config::Corner::*;

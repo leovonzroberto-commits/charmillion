@@ -63,6 +63,10 @@ impl Mixer {
             q.extend(stereo);
         }
     }
+    /// It was switched off: what it still had to say is not wanted any more.
+    pub fn forget(&mut self, source: usize) {
+        self.sources.get_mut(source).into_iter().for_each(|q| q.clear());
+    }
     /// Everything up to this moment of the film: where it begins, in frames, and the samples.
     pub fn take(&mut self, until: u64) -> (u64, Vec<i16>) {
         let (from, n) = (self.written, until.saturating_sub(self.written) as usize * 2);

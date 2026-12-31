@@ -659,6 +659,7 @@ impl Overlay {
             smooth_platform::wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32).map(|p| (r, p))
         };
         let mut rising = vec![];
+        let explorer = self.icon(smooth_core::tasks::EXPLORER);
         let gfx = self.gfx.clone();
         let rises = |w: &What, r: Rect| {
             let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Map | What::Welcome(_));
@@ -698,11 +699,13 @@ impl Overlay {
                         s.glass.move_to(full, motion.panel())?;
                         s.page.unfold(&cx, part)?;
                     } else if let Some(px) = rises(&p.what, r) {
-                        // Dust comes together, and what it was all along appears under it.
-                        let slow = motion.dust().mul_f32(if in_the_middle(&p.what) { 0.46 } else { 0.38 });
-                        // From the start on, and gently: glass that appears late appears with a jerk.
-                        s.glass.arrive(at, 0.97, 0.0, motion.panel(), slow.mul_f32(0.55), slow.mul_f32(0.06))?;
-                        rising.push((r, px, views::radius(&p.what, r.h) * k, slow));
+                        // Dust rises out of the button, as the windows of programs do, and what it was all along appears under it.
+                        let slow = motion.dust().mul_f32(if in_the_middle(&p.what) { 0.46 } else { 0.42 });
+                        let f = p.from;
+                        let out = explorer.filter(|_| p.what == What::Files).or((f.w > 0.0).then(|| rect(f.x * k, f.y * k, f.w * k, f.h * k))).map(|b| (b.cx(), b.cy()));
+                        let after = if out.is_some() { 0.36 } else { 0.06 };
+                        s.glass.arrive(out.unwrap_or(at), 0.97, 0.0, motion.panel(), slow.mul_f32(0.42), slow.mul_f32(after))?;
+                        rising.push((r, px, views::radius(&p.what, r.h) * k, slow, out));
                     } else if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
                         s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
                     } else {
@@ -726,11 +729,14 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        for (r, mut p, q, time) in rising {
+        for (r, mut p, q, time, out) in rising {
             let r = px(r, k);
             let r = rect(r.x, r.y, (r.w).trunc(), (r.h).trunc());
             crate::puff::round(&mut p, r.w as usize / 2, r.h as usize / 2, q / 2.0);
-            self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 2, k, time));
+            self.puffs.extend(match out {
+                Some(o) => crate::puff::Puff::pour(&self.gfx, &self.panels, r, p, 2, k, time, o, true),
+                None => crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 2, k, time),
+            });
         }
         for (r, p, q, slow) in parting {
             self.part(motion, r, p, q, slow);

@@ -77,6 +77,8 @@ pub enum Msg {
     Arrive(smooth_platform::arrive::Arrive),
     Words(smooth_platform::ocr::Read),
     Filming,
+    /// What the next film hears as well: the computer, the microphone.
+    Ears(bool, bool),
     Filmed(crate::film::Filmed),
     /// A tool is done: the new file and what to say, or why not.
     Made(Result<(String, String), String>),

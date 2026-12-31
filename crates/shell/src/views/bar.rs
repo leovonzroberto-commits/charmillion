@@ -497,6 +497,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if st.cfg.bar.model == Model::Console {
                 console(f, st);
             }
+            // The screen is being filmed: this ends it, wherever the box with the button is.
+            if st.filming {
+                f.add(34.0, |ui, r| {
+                    let b = r.center(28.0, 28.0);
+                    ui.p.fill(b, 14.0, smooth_core::color::rgb(0xff3b44));
+                    ui.p.fill(b.center(10.0, 10.0), 2.5, Color::WHITE);
+                    ui.spot(b, "Parar gravação", 14.0, Act::Film).tip = Some("Gravando a tela. Clique para parar".into());
+                });
+            }
             // A new version: it stays there until it is installed.
             if let Some(v) = st.update.newer().map(|r| r.version.to_string()) {
                 f.add(34.0, |ui, r| {
