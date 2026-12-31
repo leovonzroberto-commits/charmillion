@@ -9,8 +9,9 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island, Model};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Painter, Pen, Thumbs};
+use smooth_core::config::{Edge, Effect, Island, Model};
+use smooth_core::goo::Body;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -45,6 +46,80 @@ pub struct Cargo {
     pub to: Option<Landing>,
 }
 
+/// The outline of what is drawn below the islands, in pixels, if it has one.
+fn body(f: &layout::Figure, h: f32, k: f32) -> Option<Body> {
+    let a = f.area(h);
+    if let layout::Figure::Rule { .. } = f {
+        return Some(Body::Box(px(a, k), 0.5 * k));
+    }
+    let at = px(a, k);
+    let all: Vec<Vec<(f32, f32)>> = f
+        .outlines()
+        .iter()
+        .map(|o| {
+            let mut v: Vec<(f32, f32)> = vec![];
+            for p in o {
+                match *p {
+                    Pen::Line(x, y) => v.push((x, y)),
+                    Pen::Curve(a, b, c, d, x, y) => {
+                        let (sx, sy) = v.last().copied().unwrap_or((x, y));
+                        v.extend((1..=24).map(|n| {
+                            let t = n as f32 / 24.0;
+                            let u = 1.0 - t;
+                            let on = |p: f32, q: f32, r: f32, s: f32| u * u * u * p + 3.0 * u * u * t * q + 3.0 * u * t * t * r + t * t * t * s;
+                            (on(sx, a, c, x), on(sy, b, d, y))
+                        }));
+                    }
+                }
+            }
+            v.into_iter().map(|p| (at.x + p.0 * k, at.y + p.1 * k)).collect()
+        })
+        .collect();
+    (!all.is_empty()).then_some(Body::Lines(all))
+}
+/// Draw what lies under the islands and is no rounded box. `a`: where its part of the screen is on the layer, `more`: what
+/// it has gained.
+fn sketch(p: &Painter, f: layout::Figure, a: Rect, more: &[Vec<(f32, f32)>], pal: &smooth_core::color::Palette, rim: bool) {
+    let (fill, line) = (pal.solid.alpha(if pal.dark { 0.86 } else { 0.90 }), pal.rim);
+    let wide = if rim { 1.6 } else { 1.0 };
+    let v: Vec<Vec<Pen>> = f
+        .outlines()
+        .into_iter()
+        .map(|o| {
+            let go = |p| match p {
+                Pen::Line(x, y) => Pen::Line(x + a.x, y + a.y),
+                Pen::Curve(b, c, d, e, x, y) => Pen::Curve(b + a.x, c + a.y, d + a.x, e + a.y, x + a.x, y + a.y),
+            };
+            o.into_iter().map(go).collect()
+        })
+        .collect();
+    let v: Vec<&[Pen]> = v.iter().map(|o| o.as_slice()).collect();
+    match f {
+        layout::Figure::Rule { .. } => {
+            p.fill_gradient(a, 0.0, &[(0.0, pal.dim.alpha(0.0)), (0.06, pal.dim.alpha(0.45)), (0.94, pal.dim.alpha(0.45)), (1.0, pal.dim.alpha(0.0))], true);
+            if !more.is_empty() {
+                p.outline_with(&[], more, fill, line, wide);
+            }
+        }
+        layout::Figure::Rail { s, .. } => {
+            for (l, r) in s.into_iter().filter(|s| s.1 - s.0 > 1.0) {
+                p.fill(rect(a.x + l, a.y + 1.0, r - l, 2.0), 1.0, pal.accent.alpha(0.75));
+            }
+        }
+        layout::Figure::Trio { model: Model::Contorno, .. } => {
+            // Light spreads; dark enough inside for words on any picture.
+            for (w, s) in [(9.0, 0.10), (5.5, 0.16), (3.2, 0.28)] {
+                p.outline_with(&v, more, pal.accent.alpha(0.0), pal.accent.alpha(s), w);
+            }
+            p.outline_with(&v, more, pal.solid.alpha(if pal.dark { 0.46 } else { 0.62 }), pal.accent, 1.8);
+        }
+        _ => {
+            // The edges of a cockpit are lit.
+            let line = if matches!(f, layout::Figure::Trio { model: Model::Cockpit, .. }) { pal.accent.alpha(0.80) } else { line };
+            p.outline_with(&v, more, fill, line, wide);
+        }
+    }
+}
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     if floats(st, w) {
@@ -192,6 +267,13 @@ pub struct Overlay {
     briefs: Vec<(smooth_compose::fx::Fx, Instant)>,
     /// What is being blown away.
     puffs: Vec<crate::puff::Puff>,
+    /// The folder or the bar that reaches for what is dragged.
+    goo: Option<crate::goo::Reach>,
+    /// Which of them is out of shape.
+    drawn: Option<crate::goo::Home>,
+    last_motion: Motion,
+    /// How things open, go away and are closed.
+    fx: [Effect; 3],
     /// Below everything of ours: what hides windows that are still coming together.
     under: ContainerVisual,
     covers: Vec<Cover>,
@@ -207,6 +289,10 @@ pub struct Overlay {
     /// The glass under all islands, for the models that have it, and what is drawn there instead.
     bands: Vec<smooth_compose::Glass>,
     figure: Option<(Layer, layout::Figure)>,
+    /// What it is drawn with.
+    figure_ink: Option<(smooth_core::color::Palette, bool)>,
+    /// It is out of shape: the part of the screen its layer has now, and what was painted anew last, both in pixels.
+    spread: Option<(Rect, Rect)>,
     /// Widgets and folders, behind all windows.
     pub desk: Option<crate::desk::Desk>,
     pub side: Side,
@@ -282,6 +368,10 @@ impl Overlay {
             fading_drags: vec![],
             briefs: vec![],
             puffs: vec![],
+            goo: None,
+            drawn: None,
+            last_motion: Motion::default(),
+            fx: [Effect::Poeira; 3],
             under,
             covers: vec![],
             veils,
@@ -292,6 +382,8 @@ impl Overlay {
             region: vec![],
             bands: vec![],
             figure: None,
+            figure_ink: None,
+            spread: None,
             desk: None,
             side: Side::Here,
             alone: false,
@@ -382,30 +474,9 @@ impl Overlay {
         let Some(f) = f else { return Ok(()) };
         let a = f.area(self.ctx.h);
         let l = self.gfx.layer()?;
-        let (fill, line) = (st.pal.solid.alpha(if st.pal.dark { 0.86 } else { 0.90 }), st.pal.rim);
-        l.paint(a.w, a.h, self.scale, |p| match f {
-            layout::Figure::Rule { .. } => p.fill_gradient(p.area(), 0.0, &[(0.0, st.pal.dim.alpha(0.0)), (0.06, st.pal.dim.alpha(0.45)), (0.94, st.pal.dim.alpha(0.45)), (1.0, st.pal.dim.alpha(0.0))], true),
-            layout::Figure::Rail { s, .. } => {
-                for (l, r) in s.into_iter().filter(|s| s.1 - s.0 > 1.0) {
-                    p.fill(smooth_core::rect(l, 1.0, r - l, 2.0), 1.0, st.pal.accent.alpha(0.75));
-                }
-            }
-            layout::Figure::Trio { model: Model::Contorno, .. } => {
-                let v = f.outlines();
-                let v: Vec<_> = v.iter().map(|o| o.as_slice()).collect();
-                // Light spreads; dark enough inside for words on any picture.
-                for (w, a) in [(9.0, 0.10), (5.5, 0.16), (3.2, 0.28)] {
-                    p.outline(&v, st.pal.accent.alpha(0.0), st.pal.accent.alpha(a), w);
-                }
-                p.outline(&v, st.pal.solid.alpha(if st.pal.dark { 0.46 } else { 0.62 }), st.pal.accent, 1.8);
-            }
-            _ => {
-                // The edges of a cockpit are lit.
-                let line = if matches!(f, layout::Figure::Trio { model: Model::Cockpit, .. }) { st.pal.accent.alpha(0.80) } else { line };
-                let v = f.outlines();
-                p.outline(&v.iter().map(|o| o.as_slice()).collect::<Vec<_>>(), fill, line, if st.cfg.look.rim { 1.6 } else { 1.0 });
-            }
-        })?;
+        l.paint(a.w, a.h, self.scale, |p| sketch(p, f, rect(0.0, 0.0, a.w, a.h), &[], &st.pal, st.cfg.look.rim))?;
+        self.figure_ink = Some((st.pal.clone(), st.cfg.look.rim));
+        self.spread = None;
         let at = px(a, self.scale);
         l.visual.SetOffset(windows_numerics::Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
         self.bars.Children()?.InsertAtBottom(&l.visual)?;
@@ -513,6 +584,8 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        self.last_motion = motion;
+        self.fx = [st.cfg.look.fx_open, st.cfg.look.fx_away, st.cfg.look.fx_close];
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -649,9 +722,10 @@ impl Overlay {
         // Panels fall to dust as well. A menu is only on the way to something else.
         let (mut parting, m) = (vec![], self.m.clone());
         let parked = st.parked.clone();
+        let [fx_open, _, fx_close] = self.fx;
         let falls = |s: &Surface| {
             let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_));
-            if light || !motion.rich() || st.cfg.look.dust != smooth_core::config::Dust::Tudo || parked.as_ref() == Some(&s.what) || crate::snip::busy() {
+            if light || !motion.rich() || fx_close == Effect::Nenhum || st.cfg.look.dust != smooth_core::config::Dust::Tudo || parked.as_ref() == Some(&s.what) || crate::snip::busy() {
                 return None;
             }
             let r = px(s.rect, k).clip(rect(0.0, 0.0, m.w as f32, m.h as f32));
@@ -663,7 +737,7 @@ impl Overlay {
         let gfx = self.gfx.clone();
         let rises = |w: &What, r: Rect| {
             let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Map | What::Welcome(_));
-            if light || !motion.rich() || !st.cfg.look.gather || st.cfg.look.dust != smooth_core::config::Dust::Tudo {
+            if light || !motion.rich() || fx_open == Effect::Nenhum || st.cfg.look.dust != smooth_core::config::Dust::Tudo {
                 return None;
             }
             // Half as fine: it is dust, and it has to be there at once.
@@ -700,11 +774,16 @@ impl Overlay {
                         s.page.unfold(&cx, part)?;
                     } else if let Some(px) = rises(&p.what, r) {
                         // Dust rises out of the button, as the windows of programs do, and what it was all along appears under it.
-                        let slow = motion.dust().mul_f32(if in_the_middle(&p.what) { 0.46 } else { 0.42 });
+                        let slow = crate::puff::span(fx_open, motion.dust().mul_f32(if in_the_middle(&p.what) { 0.46 } else { 0.42 }), true);
                         let f = p.from;
                         let out = explorer.filter(|_| p.what == What::Files).or((f.w > 0.0).then(|| rect(f.x * k, f.y * k, f.w * k, f.h * k))).map(|b| (b.cx(), b.cy()));
-                        let after = if out.is_some() { 0.36 } else { 0.06 };
-                        s.glass.arrive(out.unwrap_or(at), 0.97, 0.0, motion.panel(), slow.mul_f32(0.42), slow.mul_f32(after))?;
+                        if fx_open == Effect::Poeira {
+                            let after = if out.is_some() { 0.36 } else { 0.06 };
+                            s.glass.arrive(out.unwrap_or(at), 0.97, 0.0, motion.panel(), slow.mul_f32(0.42), slow.mul_f32(after))?;
+                        } else {
+                            // The picture of it is on its way: the real thing is there when that has arrived.
+                            s.glass.arrive(at, 1.0, 0.0, motion.panel(), slow.mul_f32(0.16), slow.mul_f32(0.62))?;
+                        }
                         rising.push((r, px, views::radius(&p.what, r.h) * k, slow, out));
                     } else if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
                         s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
@@ -734,12 +813,12 @@ impl Overlay {
             let r = rect(r.x, r.y, (r.w).trunc(), (r.h).trunc());
             crate::puff::round(&mut p, r.w as usize / 2, r.h as usize / 2, q / 2.0);
             self.puffs.extend(match out {
-                Some(o) => crate::puff::Puff::pour(&self.gfx, &self.panels, r, p, 2, k, time, o, true),
-                None => crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 2, k, time),
+                Some(o) => crate::puff::Puff::pour(&self.gfx, &self.panels, fx_open, r, p, 2, k, time, o, true),
+                None => crate::puff::Puff::gather(&self.gfx, &self.panels, fx_open, r, p, 2, k, time),
             });
         }
         for (r, p, q, slow) in parting {
-            self.part(motion, r, p, q, slow);
+            self.part(motion, fx_close, r, p, q, slow);
         }
         self.rest(st, motion, dirty);
         // Without it everything still works.
@@ -1271,19 +1350,222 @@ impl Overlay {
         }
         let Some(p) = smooth_platform::wins::grab(self.m.x + r.x as i32, self.m.y + r.y as i32, r.w as i32, r.h as i32) else { return };
         let r = rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc()).offset(self.m.x as f32, self.m.y as f32);
-        self.part(motion, r, p, 12.0 * self.scale, 1.0);
+        self.part(motion, Effect::Poeira, r, p, 12.0 * self.scale, 1.0);
     }
     /// A picture of what was closed falls to dust where it was. `r`: pixels of the desktop.
-    pub fn part(&mut self, motion: Motion, r: Rect, mut px: Vec<u8>, corner: f32, slow: f32) {
+    pub fn part(&mut self, motion: Motion, how: Effect, r: Rect, mut px: Vec<u8>, corner: f32, slow: f32) {
         let (w, h) = (r.w as usize, r.h as usize);
-        if !motion.rich() || w < 4 || h < 4 || px.len() != w * h * 4 || self.puffs.len() > 4 {
+        if !motion.rich() || how == Effect::Nenhum || w < 4 || h < 4 || px.len() != w * h * 4 || self.puffs.len() > 4 {
             return;
         }
         crate::puff::round(&mut px, w, h, corner);
-        let step = if w * h > 1_300_000 { 2 } else { 1 };
+        let step = if w * h > if how == Effect::Poeira { 1_300_000 } else { 500_000 } { 2 } else { 1 };
         let px = if step == 2 { crate::puff::half(&px, w, h) } else { px };
         let r = r.offset(-self.m.x as f32, -self.m.y as f32);
-        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, px, step, self.scale, motion.dust().mul_f32(slow)));
+        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, how, r, px, step, self.scale, crate::puff::span(how, motion.dust().mul_f32(slow), false)));
+    }
+    /// Show an effect with a window that never was.
+    pub fn demo(&mut self, st: &State, motion: Motion, n: usize, how: Effect) {
+        use smooth_core::effect::sample;
+        if !motion.rich() || how == Effect::Nenhum || self.puffs.len() > 1 {
+            return;
+        }
+        let (k, w, h) = (self.scale, (430.0 * self.scale) as usize & !1, (290.0 * self.scale) as usize & !1);
+        let r = rect(((self.m.w as f32 - w as f32) / 2.0).round(), (self.m.h as f32 * 0.40 - h as f32 / 2.0).round(), w as f32, h as f32);
+        let mut px = sample(w, h, k, st.pal.accent, st.pal.dark);
+        crate::puff::round(&mut px, w, h, 12.0 * k);
+        let to = self.icon(smooth_core::tasks::EXPLORER).map_or((self.m.w as f32 / 2.0, self.m.h as f32 - 30.0 * k), |i| (i.cx(), i.cy()));
+        if n != 0 {
+            let time = crate::puff::span(how, motion.dust().mul_f32(0.85), false);
+            let puff = if n == 1 { crate::puff::Puff::pour(&self.gfx, &self.panels, how, r, px, 1, k, time, to, false) } else { crate::puff::Puff::new(&self.gfx, &self.panels, how, r, px, 1, k, time) };
+            return self.puffs.extend(puff);
+        }
+        let time = crate::puff::span(how, motion.dust().mul_f32(0.46), true);
+        // When it has come together it stays for a moment.
+        let mut stay = || -> Result<()> {
+            let l = self.gfx.layer()?;
+            l.paint(w as f32, h as f32, 1.0, |p| p.raw(w as u32, h as u32, &px))?;
+            l.visual.SetOffset(windows_numerics::Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+            smooth_compose::glass::fade(&l.visual, Some(0.0), 1.0, time.mul_f32(0.12), time.mul_f32(0.66))?;
+            self.panels.Children()?.InsertAtTop(&l.visual)?;
+            self.fading_drags.push((l.visual.cast()?, Instant::now() + time + Duration::from_millis(650)));
+            Ok(())
+        };
+        let _ = stay();
+        self.puffs.extend(crate::puff::Puff::pour(&self.gfx, &self.panels, how, r, px, 1, k, time, to, true));
+    }
+    /// What can take something that is dragged, in pixels of this screen: the folders and the bar.
+    fn homes(&self) -> Vec<(crate::goo::Home, Body)> {
+        use crate::goo::Home;
+        let k = self.scale;
+        let mut v: Vec<_> = self.desk.iter().flat_map(|d| d.tiles()).map(|(n, r, q)| (Home::Tile(n), Body::Box(px(r, k), q * k))).collect();
+        if let Some(s) = self.surface(Slot::Bar(Island::Apps)).filter(|s| self.side == Side::Here && matches!(s.what, What::Island(_))) {
+            let r = px(s.rect, k);
+            // The glass below it, if it lies on some, or what is drawn there.
+            let slab = self.bands.iter().map(|b| b.target()).find(|b| b.rect.contains(r.cx(), r.cy()));
+            v.push(match slab {
+                Some(b) => (Home::Bar, Body::Box(b.rect, b.radius)),
+                None if self.figure.as_ref().is_some_and(|f| body(&f.1, self.ctx.h, k).is_some()) => {
+                    let b = self.figure.as_ref().and_then(|f| body(&f.1, self.ctx.h, k)).unwrap_or_default();
+                    (Home::Bar, b)
+                }
+                None => {
+                    let t = s.glass.target();
+                    (Home::Bar, Body::Box(t.rect, t.radius))
+                }
+            });
+        }
+        v
+    }
+    /// Something is dragged to here, in pixels of the desktop, and reaches `r` units around that. `None`: no longer.
+    /// `inside`: it is one of the icons of the bar.
+    pub fn reach_for(&mut self, st: &State, motion: Motion, at: Option<(f32, f32)>, r: f32, inside: bool) {
+        use smooth_core::config::Catch;
+        let how = st.cfg.look.catch;
+        let off = !motion.rich() || how == Catch::Nenhum || crate::snip::busy();
+        let Some((x, y)) = at.filter(|_| !off) else {
+            if let Some(g) = &mut self.goo {
+                g.leave();
+            }
+            return;
+        };
+        let (at, r, k) = ((x - self.m.x as f32, y - self.m.y as f32), r * self.scale, self.scale);
+        // A long bar takes it only where the apps are.
+        let apps = self.surface(Slot::Bar(Island::Apps)).is_some_and(|s| px(s.rect, k).inset(-120.0 * k, -200.0 * k).contains(at.0, at.1));
+        let near = |h: &(crate::goo::Home, Body)| smooth_core::goo::nearness(&h.1, at, r, k);
+        let bar = |h: &(crate::goo::Home, Body)| h.0 == crate::goo::Home::Bar;
+        let best = self.homes().into_iter().filter(|h| if bar(h) { apps } else { !inside }).max_by(|a, b| near(a).total_cmp(&near(b))).filter(|h| near(h) > 0.0);
+        let Some(home) = best else {
+            if let Some(g) = &mut self.goo {
+                g.leave();
+            }
+            return;
+        };
+        match &mut self.goo {
+            Some(g) => g.follow(how, home, at, r),
+            None => self.goo = Some(crate::goo::Reach::new(how, home, at, r, k)),
+        }
+        self.grow(motion);
+    }
+    /// It was let go of, and what reached for it has it.
+    pub fn gulp(&mut self, motion: Motion) {
+        if let Some(g) = &mut self.goo {
+            g.swallow();
+        }
+        self.grow(motion);
+    }
+    /// Which folder is larger than it was.
+    fn grow(&mut self, motion: Motion) {
+        let Some(g) = &mut self.goo else { return };
+        let (old, new) = (g.grown, g.takes());
+        if old != new {
+            g.grown = new;
+            if let Some(d) = &self.desk {
+                d.swell(new, motion);
+            }
+        }
+    }
+    fn reach_on(&mut self, now: Instant) -> Option<Instant> {
+        use crate::goo::Home;
+        use crate::goo::Step;
+        let g = self.goo.as_mut()?;
+        let home = g.home.0;
+        match g.step(now) {
+            Step::Wait(t) => return Some(t),
+            Step::Shape(b) => {
+                // Without its shape it can still be dropped there.
+                let _ = self.warp(home, b.as_ref());
+                if let Some(g) = &mut self.goo {
+                    g.move_on();
+                }
+                return Some(now + Duration::from_millis(7));
+            }
+            Step::Over => {}
+        }
+        let _ = self.warp(home, None);
+        let g = self.goo.take()?;
+        let motion = self.last_motion;
+        if let (Some(d), Some(_)) = (&self.desk, g.grown) {
+            d.swell(None, motion);
+        }
+        if g.eaten {
+            match home {
+                Home::Tile(n) => self.desk.iter().for_each(|d| d.gulp(n, motion)),
+                Home::Bar => self.land(Island::Apps, motion),
+            }
+        }
+        None
+    }
+    /// A folder or the bar takes this shape; `None`: its own.
+    fn warp(&mut self, home: crate::goo::Home, to: Option<&smooth_core::goo::Blob>) -> Result<()> {
+        if let Some(old) = self.drawn.take().filter(|d| *d != home) {
+            self.warp(old, None)?;
+        }
+        self.drawn = to.map(|_| home);
+        if let crate::goo::Home::Tile(n) = home {
+            return self.desk.as_mut().map_or(Ok(()), |d| d.warp(n, to));
+        }
+        let change = |g: &smooth_compose::Glass| match to {
+            Some(b) => g.warp(b.bounds(), &|i| b.lines(i)),
+            None => g.unwarp(),
+        };
+        let apps = self.surface(Slot::Bar(Island::Apps));
+        let mid = apps.map(|s| px(s.rect, self.scale).center_point());
+        let slab = self.bands.iter().find(|b| mid.is_some_and(|m| b.target().rect.contains(m.0, m.1)));
+        let drawn = self.figure.as_ref().is_some_and(|f| body(&f.1, self.ctx.h, self.scale).is_some());
+        if let Some(b) = slab {
+            change(b)?;
+        }
+        // Without glass of its own it goes along, so that no icon is cut off where the bar has grown.
+        if let Some(s) = apps.filter(|s| s.glass.is_bare() || slab.is_none() && !drawn || to.is_none()) {
+            change(&s.glass)?;
+        }
+        if slab.is_none() && drawn { self.redraw(to) } else { Ok(()) }
+    }
+    /// The same for a bar that is drawn. Only the part that changes is painted.
+    fn redraw(&mut self, to: Option<&smooth_core::goo::Blob>) -> Result<()> {
+        let (Some((l, f)), Some((pal, rim))) = (&self.figure, &self.figure_ink) else { return Ok(()) };
+        let k = self.scale;
+        let a = f.area(self.ctx.h);
+        let put = |r: Rect| l.visual.SetOffset(windows_numerics::Vector3 { X: r.x, Y: r.y, Z: 0.0 });
+        let Some(b) = to else {
+            if self.spread.take().is_some() {
+                l.paint(a.w, a.h, k, |p| sketch(p, *f, rect(0.0, 0.0, a.w, a.h), &[], pal, *rim))?;
+                put(px(a, k))?;
+            }
+            return Ok(());
+        };
+        const MORE: f32 = 190.0;
+        let (all, before) = match self.spread {
+            Some(s) => s,
+            None => {
+                // Room for what it becomes, up to the edge of the screen.
+                let t = (a.y - MORE).max(0.0);
+                let d = rect(a.x, t, a.w, (a.bottom() + MORE).min(self.ctx.h) - t);
+                let d = if matches!(f, layout::Figure::Step { .. }) {
+                    let x = (d.x - MORE).max(0.0);
+                    rect(x, d.y, (d.right() + MORE).min(self.ctx.w) - x, d.h)
+                } else {
+                    d
+                };
+                if d != a {
+                    l.paint(d.w, d.h, k, |p| sketch(p, *f, a.offset(-d.x, -d.y), &[], pal, *rim))?;
+                    put(px(d, k))?;
+                }
+                (px(d, k), Rect::default())
+            }
+        };
+        let now = b.bounds().inset(-12.0 * k, -12.0 * k);
+        let part = if before.w > 0.0 {
+            let (x, y) = (before.x.min(now.x), before.y.min(now.y));
+            rect(x, y, before.right().max(now.right()) - x, before.bottom().max(now.bottom()) - y)
+        } else {
+            now
+        };
+        let more: Vec<Vec<(f32, f32)>> = b.lines(0.0).into_iter().map(|v| v.into_iter().map(|p| ((p.0 - all.x) / k, (p.1 - all.y) / k)).collect()).collect();
+        l.patch(part.offset(-all.x, -all.y), k, |p| sketch(p, *f, a.offset(-all.x / k, -all.y / k), &more, pal, *rim))?;
+        self.spread = Some((all, now));
+        Ok(())
     }
     /// What is behind our own things in a place of the desktop.
     pub fn behind(&self, r: Rect) -> Option<Vec<u8>> {
@@ -1336,11 +1618,12 @@ impl Overlay {
             c.until = Instant::now();
             return;
         }
-        let (all, time) = (self.m.clone(), motion.dust().mul_f32(0.46));
+        let how = self.fx[0];
+        let (all, time) = (self.m.clone(), crate::puff::span(how, motion.dust().mul_f32(0.46), true));
         let q = r.offset(-all.x as f32, -all.y as f32);
         let puff = match icon {
-            Some(i) => crate::puff::Puff::pour(&self.gfx, &self.under, q, px, 2, self.scale, time, (i.cx() - all.x as f32, i.cy() - all.y as f32), true),
-            None => crate::puff::Puff::gather(&self.gfx, &self.under, q, px, 2, self.scale, time),
+            Some(i) => crate::puff::Puff::pour(&self.gfx, &self.under, how, q, px, 2, self.scale, time, (i.cx() - all.x as f32, i.cy() - all.y as f32), true),
+            None => crate::puff::Puff::gather(&self.gfx, &self.under, how, q, px, 2, self.scale, time),
         };
         if let Ok(p) = puff {
             self.puffs.push(p);
@@ -1354,7 +1637,8 @@ impl Overlay {
     /// Without a picture it is glass that does.
     pub fn pour(&mut self, motion: Motion, r: Rect, px: Option<Vec<u8>>, icon: Rect, col: smooth_core::color::Color) -> bool {
         let all = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
-        if !motion.rich() || r.w < 60.0 || r.h < 60.0 || self.puffs.len() > 3 || self.side == Side::Gone || crate::snip::busy() {
+        let how = self.fx[1];
+        if !motion.rich() || how == Effect::Nenhum || r.w < 60.0 || r.h < 60.0 || self.puffs.len() > 3 || self.side == Side::Gone || crate::snip::busy() {
             return false;
         }
         let (mut r, mut px) = (rect(r.x.trunc(), r.y.trunc(), r.w.trunc(), r.h.trunc()), px);
@@ -1380,18 +1664,19 @@ impl Overlay {
             None => (3, crate::puff::pane(w / 3, h / 3, col)),
         };
         let to = (icon.cx() - all.x, icon.cy() - all.y);
-        self.puffs.extend(crate::puff::Puff::pour(&self.gfx, &self.panels, r.offset(-all.x, -all.y), px, step, self.scale, motion.dust().mul_f32(0.62), to, false));
+        self.puffs.extend(crate::puff::Puff::pour(&self.gfx, &self.panels, how, r.offset(-all.x, -all.y), px, step, self.scale, crate::puff::span(how, motion.dust().mul_f32(if how == Effect::Poeira { 0.62 } else { 0.85 }), false), to, false));
         true
     }
     /// A window was here, in pixels of the desktop: a pane of glass in its place falls to dust.
     pub fn shatter(&mut self, motion: Motion, r: Rect, col: smooth_core::color::Color) {
         const STEP: usize = 3;
         let r = r.offset(-self.m.x as f32, -self.m.y as f32).clip(rect(0.0, 0.0, self.m.w as f32, self.m.h as f32));
-        if !motion.rich() || r.w < 40.0 || r.h < 40.0 || self.puffs.len() > 2 || self.side == Side::Gone {
+        let how = self.fx[2];
+        if !motion.rich() || how == Effect::Nenhum || r.w < 40.0 || r.h < 40.0 || self.puffs.len() > 2 || self.side == Side::Gone {
             return;
         }
         let p = crate::puff::pane(r.w as usize / STEP, r.h as usize / STEP, col);
-        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, r, p, STEP, self.scale, motion.dust().mul_f32(0.72)));
+        self.puffs.extend(crate::puff::Puff::new(&self.gfx, &self.panels, how, r, p, STEP, self.scale, crate::puff::span(how, motion.dust().mul_f32(0.72), false)));
     }
     /// What the user means at a point: the row, the tile or the message that is there, not the small button on it.
     pub fn whole(&self, x: f32, y: f32, small: Rect) -> Option<Rect> {
@@ -1547,6 +1832,7 @@ impl Overlay {
             soon(t);
             t.is_some()
         });
+        soon(self.reach_on(now));
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             win::visible(self.show, false);

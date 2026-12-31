@@ -9,6 +9,7 @@ pub mod audio;
 pub mod banners;
 pub mod clipboard;
 pub mod corners;
+pub mod drags;
 pub mod explorer;
 pub mod files;
 pub mod film;

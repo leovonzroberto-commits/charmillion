@@ -79,6 +79,11 @@ pub enum Msg {
     Filming,
     /// What the next film hears as well: the computer, the microphone.
     Ears(bool, bool),
+    /// The user has chosen a picture for the desktop.
+    WallChosen(String),
+    WallFailed,
+    /// Something is dragged out of Explorer or over the desktop of Windows.
+    Near(Option<(i32, i32)>),
     Filmed(crate::film::Filmed),
     /// A tool is done: the new file and what to say, or why not.
     Made(Result<(String, String), String>),
@@ -1049,6 +1054,14 @@ pub fn choose_photo(link: &Link, id: u32) {
     thread("photo", move || {
         if let Some(p) = crate::pick::file(true) {
             link.send(Msg::OwnPhoto(id, p));
+        }
+    });
+}
+pub fn choose_wall(link: &Link) {
+    let link = link.clone();
+    thread("wall", move || {
+        if let Some(p) = crate::pick::file(true) {
+            link.send(Msg::WallChosen(p));
         }
     });
 }

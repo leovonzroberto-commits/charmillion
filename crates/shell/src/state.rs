@@ -105,10 +105,19 @@ pub enum Shelf {
     Signs,
     Rest,
 }
+/// An effect, and what it is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fx {
+    Open(smooth_core::config::Effect),
+    Away(smooth_core::config::Effect),
+    Close(smooth_core::config::Effect),
+    Catch(smooth_core::config::Catch),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
     Themes,
+    Effects,
     Desk,
     Library,
     Moments,
@@ -128,7 +137,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 19] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Bar, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 20] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -444,6 +453,12 @@ pub enum Act {
     LookForUpdate,
     /// A part of the page about the bar.
     Shelf(Shelf),
+    /// Choose an effect and see it.
+    Fx(Fx),
+    /// A picture of the user's own for the desktop: look for one, or take this one.
+    WallFind,
+    WallTake(String),
+    WallFit(smooth_core::config::Fit),
     Update,
     ColorPicker,
     Quit,

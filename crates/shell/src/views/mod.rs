@@ -149,6 +149,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(crate::state::Page::Voice) => VIEW | VOICE,
+        What::Settings(crate::state::Page::Themes) => VIEW | EDIT | ICONS | UPDATE | WALL,
         What::Settings(crate::state::Page::Library) => VIEW | EDIT | ICONS | CLOCK | POWER | WEATHER | MEDIA,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }

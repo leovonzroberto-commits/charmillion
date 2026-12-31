@@ -88,13 +88,13 @@ fn titled(m: Model) -> bool {
 }
 /// The pill shows the time by itself, so the status does not say it again.
 fn timed(m: Model) -> bool {
-    matches!(m, Model::Degrau | Model::Topo | Model::Console | Model::Canto | Model::Sobrado | Model::Onda | Model::Berco | Model::Arco | Model::Cockpit)
+    matches!(m, Model::Degrau | Model::Topo | Model::Console | Model::Canto | Model::Sobrado | Model::Onda | Model::Berco | Model::Arco | Model::Cockpit | Model::Escada)
 }
 /// How high an island is when nothing has grown out of it.
 pub fn rest(st: &State, i: Island) -> f32 {
     match (st.cfg.bar.model, i) {
         (Model::Horizonte, Island::Pill) => REST.1,
-        (Model::Degrau | Model::Onda | Model::Arco | Model::Cockpit, Island::Pill) => 64.0,
+        (Model::Degrau | Model::Onda | Model::Arco | Model::Cockpit | Model::Escada, Island::Pill) => 64.0,
         (Model::Berco, Island::Pill) => 62.0,
         (Model::Canto | Model::Sobrado, Island::Pill) => 50.0,
         (Model::Console, Island::Pill | Island::Status | Island::Ai) => 70.0,
@@ -425,9 +425,10 @@ pub fn volume_glyph(st: &State) -> char {
     }
 }
 /// The connection as the user wants it drawn. A cable has no waves, so it stays as Windows shows it.
-pub(super) fn net_sign(ui: &Ui, r: Rect, h: f32) {
-    let (n, b) = (&ui.st.net, &ui.st.cfg.bar);
-    let glyph = net_glyph(ui.st);
+pub(super) fn net_sign(ui: &mut Ui, r: Rect, h: f32) {
+    let st = ui.st;
+    let (n, b) = (&st.net, &st.cfg.bar);
+    let glyph = net_glyph(st);
     if n.online && !n.wireless {
         return ui.p.icon(glyph, r, h * 0.94, ui.c.text);
     }

@@ -286,6 +286,10 @@ impl<'a> Painter<'a> {
     }
     /// A shape of lines and curves, closed. Where two outlines lie in each other, the inner one is a hole.
     pub fn outline(&self, all: &[&[Pen]], fill: Color, line: Color, width: f32) {
+        self.outline_with(all, &[], fill, line, width)
+    }
+    /// The same, and `more` is one piece with it.
+    pub fn outline_with(&self, all: &[&[Pen]], more: &[Vec<(f32, f32)>], fill: Color, line: Color, width: f32) {
         let g = self.path(|s| unsafe {
             for one in all {
                 let Some(Pen::Line(x, y)) = one.first() else { continue };
@@ -299,7 +303,12 @@ impl<'a> Painter<'a> {
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             }
         });
-        if let Some(g) = g {
+        let grown = |g: ID2D1PathGeometry1| {
+            let f = &self.gfx.factory;
+            let both = || crate::shape::join(f, &g.cast()?, &crate::shape::polygon(f, more)?.cast()?);
+            if more.is_empty() { g.clone() } else { both().unwrap_or(g.clone()) }
+        };
+        if let Some(g) = g.map(grown) {
             unsafe {
                 if let Some(b) = self.brush(fill) {
                     self.dc.FillGeometry(&g, &b, None);

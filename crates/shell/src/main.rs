@@ -8,6 +8,7 @@ mod drop;
 mod files;
 mod film;
 mod frame;
+mod goo;
 mod guard;
 mod horizon;
 mod icons;

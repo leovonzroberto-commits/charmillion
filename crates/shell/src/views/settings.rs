@@ -26,6 +26,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Sweep => (g::DOWNLOAD, "Faxina"),
         Page::Texts => (g::EDIT, "Textos prontos"),
         Page::Look => (g::BRUSH, tr("Appearance")),
+        Page::Effects => ('\u{E790}', "Efeitos"),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Control => (g::SPEED, "Central de controle"),
         Page::Home => (g::HOME, tr("Home panel")),
@@ -88,8 +89,15 @@ pub fn body(ui: &mut Ui, p: Page) {
     rows(&mut List { ui, a, dry: false }, p);
 }
 
-const MODELS: [(Model, &str, &str); 26] = [
+const MODELS: [(Model, &str, &str); 33] = [
+    (Model::Mare, "Maré", "Líquido que sobe em volta"),
     (Model::Gotas, "Gotas", "Três gotas que se seguram"),
+    (Model::Nuvem, "Nuvem", "Três nuvens flutuando"),
+    (Model::Hexagono, "Hexágono", "Pontas de seis lados"),
+    (Model::Fita, "Fita", "Faixas com pontas dobradas"),
+    (Model::Ingresso, "Ingresso", "Um bilhete picotado"),
+    (Model::Ponte, "Ponte", "Arcos de um lado ao outro"),
+    (Model::Escada, "Escada", "Degraus até o relógio"),
     (Model::Onda, "Onda", "A borda sobe e desce"),
     (Model::Berco, "Berço", "Relógio flutua num vão"),
     (Model::Arco, "Arco", "Curva de ponta a ponta"),
@@ -117,8 +125,9 @@ const MODELS: [(Model, &str, &str); 26] = [
     (Model::Vidro, "Ilhas", "Três ilhas soltas"),
 ];
 /// Signs that go well together: Wi-Fi, volume, battery, and whether they have colour.
-const SETS: [(&str, Waves, Loud, Cell, bool); 8] = [
+const SETS: [(&str, Waves, Loud, Cell, bool); 10] = [
     ("Padrão", Waves::Padrao, Loud::Padrao, Cell::Lado, false),
+    ("Líquido", Waves::Liquido, Loud::Liquido, Cell::Liquida, true),
     ("Colorido", Waves::Arcos, Loud::Ondas, Cell::Lado, true),
     ("Barrinhas", Waves::Barras, Loud::Equalizador, Cell::Degraus, false),
     ("Anéis", Waves::Anel, Loud::Botao, Cell::Anel, true),
@@ -126,12 +135,37 @@ const SETS: [(&str, Waves, Loud, Cell, bool); 8] = [
     ("Discreto", Waves::Pontos, Loud::Coluna, Cell::Simbolo, false),
     ("Música", Waves::Leque, Loud::Nota, Cell::Esfera, true),
     ("Painel", Waves::Pilha, Loud::Caixa, Cell::Ponteiro, false),
+    ("Retrô", Waves::Radar, Loud::Fita, Cell::Blocos, false),
 ];
+/// Pictures of the effects, made once for each colour.
+type Shown = std::collections::HashMap<(u8, u8, bool, bool, u32), Rc<smooth_compose::Bitmap>>;
+thread_local!(static SHOWN: std::cell::RefCell<Shown> = Default::default());
+fn shown(ui: &Ui, how: Option<smooth_core::config::Effect>, take: Option<smooth_core::config::Catch>, into: bool) -> Rc<smooth_compose::Bitmap> {
+    let c = ui.c;
+    let col = [c.accent.r, c.accent.g, c.accent.b].iter().fold(0, |v, x| v << 8 | (x * 255.0) as u32);
+    let key = (how.map_or(255, |e| e as u8), take.map_or(255, |e| e as u8), into, c.dark, col);
+    SHOWN.with_borrow_mut(|all| {
+        if all.len() > 200 {
+            all.clear();
+        }
+        let make = || match (how, take) {
+            (Some(e), _) => smooth_compose::Bitmap::new(220, 132, smooth_core::effect::thumb(e, 220, 132, into, c.accent, c.dark)),
+            (_, t) => {
+                let ink = smooth_core::goo::Ink { glass: c.solid.mix(c.text, 0.10).alpha(0.95), line: c.text.alpha(0.30) };
+                smooth_compose::Bitmap::new(280, 168, smooth_core::goo::thumb(t.unwrap_or_default(), 280, 168, &ink))
+            }
+        };
+        all.entry(key).or_insert_with(make).clone()
+    })
+}
 /// A model on its little wallpaper.
 fn small(ui: &mut Ui, pic: Rect, m: Model) {
     let c = ui.c;
     ui.p.fill_gradient(pic, 12.0, &[(0.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.72)), (1.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.45))], false);
+    // Some of them are wider than a small picture.
+    ui.p.clip(pic);
     bar_of(ui, pic, m, smooth_core::color::Color::BLACK.alpha(0.62), c.accent);
+    ui.p.unclip();
 }
 /// A model of the bar on a small picture of the screen.
 fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent: smooth_core::color::Color) {
@@ -210,12 +244,12 @@ fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent
             ui.p.fill(rect(pic.x + 9.0, pic.bottom() - 21.0, 18.0, 4.0), 2.0, accent);
             dots(pic.x + 11.0, pic.bottom() - 9.0);
         }
-        Model::Gotas | Model::Onda | Model::Berco | Model::Arco | Model::Cockpit | Model::Contorno => {
+        m if m.drawn() && !matches!(m, Model::Degrau | Model::Moldura) => {
             // The real thing, only smaller.
             const WIDE: f32 = 560.0;
             let k = pic.w / WIDE;
             let s = match m {
-                Model::Gotas => [(74.0, 196.0), (262.0, 336.0), (402.0, 486.0)],
+                Model::Gotas | Model::Ingresso => [(74.0, 196.0), (262.0, 336.0), (402.0, 486.0)],
                 _ => [(18.0, 128.0), (232.0, 328.0), (442.0, 542.0)],
             };
             let put = |x: f32, y: f32| (pic.x + (x * k).clamp(0.5, pic.w - 0.5), pic.bottom() - ((112.0 - y) * k).clamp(0.5, pic.h));
@@ -239,7 +273,7 @@ fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent
             let v: Vec<_> = v.iter().map(|o| o.as_slice()).collect();
             ui.p.outline(&v, if m == Model::Contorno { glass.alpha(0.35) } else { glass }, if m == Model::Contorno { accent } else { glass }, if m == Model::Contorno { 1.4 } else { 0.5 });
             let up = match m {
-                Model::Gotas | Model::Contorno => 34.0,
+                Model::Gotas | Model::Contorno | Model::Nuvem | Model::Hexagono | Model::Ingresso => 34.0,
                 _ => 29.0,
             } * k;
             dots(pic.x + (s[0].0 + 14.0) * k, pic.bottom() - up);
@@ -373,7 +407,7 @@ impl List<'_, '_, '_> {
     }
     /// The models of the bar, to choose from by their looks.
     fn models(&mut self) {
-        let cols = crate::frame::columns(self.a.w, 114.0).max(3);
+        let cols = crate::frame::even(self.a.w, 114.0, MODELS.len()).max(3);
         const GAP: f32 = 10.0;
         let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         let tall = (w * 0.5).round();
@@ -433,19 +467,24 @@ impl List<'_, '_, '_> {
     /// The models of the quick settings.
     /// Small pictures to choose from, each drawn as it would be now.
     fn tiles(&mut self, least: f32, all: &[(&str, bool, Change)], draw: &dyn Fn(&mut Ui, Rect, usize)) {
-        let cols = crate::frame::columns(self.a.w, least).max(3);
+        let all: Vec<_> = all.iter().map(|(n, on, to)| (*n, *on, Act::Set(to.clone()))).collect();
+        self.grid(least, 44.0, &all, draw);
+    }
+    /// `high`: the pictures.
+    fn grid(&mut self, least: f32, high: f32, all: &[(&str, bool, Act)], draw: &dyn Fn(&mut Ui, Rect, usize)) {
+        let cols = crate::frame::even(self.a.w, least, all.len()).max(3);
         const GAP: f32 = 8.0;
         let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         for (row, chunk) in all.chunks(cols).enumerate() {
-            let line = self.a.cut_top(72.0);
+            let line = self.a.cut_top(high + 28.0);
             if self.dry {
                 continue;
             }
             let c = self.ui.c;
             for (n, (name, on, to)) in chunk.iter().enumerate() {
-                let r = rect(line.x + n as f32 * (w + GAP), line.y, w, 66.0);
-                self.ui.spot(r, name, 12.0, Act::Set(to.clone())).role = Role::Radio(*on);
-                let pic = rect(r.x, r.y, w, 44.0);
+                let r = rect(line.x + n as f32 * (w + GAP), line.y, w, high + 22.0);
+                self.ui.spot(r, name, 12.0, to.clone()).role = Role::Radio(*on);
+                let pic = rect(r.x, r.y, w, high);
                 self.ui.card(pic);
                 draw(self.ui, pic, row * cols + n);
                 if *on {
@@ -454,6 +493,103 @@ impl List<'_, '_, '_> {
                 self.ui.center(name, rect(r.x, pic.bottom() + 4.0, w, 16.0), 11.5, 600, if *on { c.accent } else { c.text });
             }
         }
+    }
+    /// How windows come and go, and how things are taken in. A click chooses and shows it.
+    fn effects(&mut self) {
+        use crate::state::Fx;
+        use smooth_core::config::{Catch, Dust, Effect};
+        const ALL: [(Effect, &str); 12] = [
+            (Effect::Poeira, "Poeira"),
+            (Effect::Genio, "Gênio"),
+            (Effect::Liquido, "Líquido"),
+            (Effect::Zoom, "Zoom"),
+            (Effect::Estilhacos, "Estilhaços"),
+            (Effect::Pixels, "Pixels"),
+            (Effect::Persiana, "Persiana"),
+            (Effect::Giro, "Giro"),
+            (Effect::Redemoinho, "Redemoinho"),
+            (Effect::Tv, "TV antiga"),
+            (Effect::Cortina, "Cortina"),
+            (Effect::Nenhum, "Sem efeito"),
+        ];
+        const TAKE: [(Catch, &str); 8] = [
+            (Catch::Liquido, "Líquido"),
+            (Catch::Bolha, "Bolha"),
+            (Catch::Boca, "Boca"),
+            (Catch::Dedos, "Dedos"),
+            (Catch::Ondas, "Ondas"),
+            (Catch::Colina, "Colina"),
+            (Catch::Elastico, "Elástico"),
+            (Catch::Nenhum, "Sem efeito"),
+        ];
+        let l = self.ui.st.cfg.look.clone();
+        self.note("Um clique escolhe o efeito e mostra como fica.");
+        let three: [(&str, Effect, fn(Effect) -> Fx, bool); 3] = [("Abrir programas", l.fx_open, Fx::Open, true), ("Minimizar", l.fx_away, Fx::Away, true), ("Fechar", l.fx_close, Fx::Close, false)];
+        for (title, now, to, into) in three {
+            self.section(title);
+            let all: Vec<_> = ALL.iter().map(|(e, name)| (*name, now == *e, Act::Fx(to(*e)))).collect();
+            self.grid(100.0, 66.0, &all, &|ui, r, n| {
+                let b = shown(ui, Some(ALL[n].0), None, into);
+                ui.p.image(&b, r.center(110.0, 66.0), 0.0, 1.0);
+            });
+        }
+        self.section("Arrastar para uma pasta ou para a barra");
+        self.note("Ao chegar perto, a pasta ou a barra puxa o app para dentro. Solte um app na barra para ele ficar lá, ou puxe um da barra para uma pasta.");
+        self.a.cut_top(4.0);
+        let all: Vec<_> = TAKE.iter().map(|(e, name)| (*name, l.catch == *e, Act::Fx(Fx::Catch(*e)))).collect();
+        self.grid(150.0, 84.0, &all, &|ui, r, n| {
+            let b = shown(ui, None, Some(TAKE[n].0), false);
+            ui.p.image(&b, r.center(140.0, 84.0), 0.0, 1.0);
+        });
+        self.section("Onde usar");
+        self.pick("Efeitos ao abrir e fechar", "Escolha se valem também para o menu Iniciar e os painéis", &[
+            ("Tudo", l.dust == Dust::Tudo, Rc::new(|c: &mut Config| c.look.dust = Dust::Tudo) as Change),
+            ("Só janelas", l.dust == Dust::Janelas, Rc::new(|c: &mut Config| c.look.dust = Dust::Janelas) as Change),
+            ("Nada", l.dust == Dust::Nada, Rc::new(|c: &mut Config| c.look.dust = Dust::Nada) as Change),
+        ]);
+    }
+    /// The user's own pictures for the desktop: one to look for more, then those there are, to the end of the line.
+    fn walls(&mut self) {
+        use smooth_core::config::Fit;
+        let st = self.ui.st;
+        let l = &st.cfg.look;
+        self.section("Papel de parede");
+        const GAP: f32 = 14.0;
+        let cols = crate::frame::even(self.a.w, 204.0, crate::themes::ALL.len()).max(2);
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
+        let tall = (w * 9.0 / 16.0).round();
+        let line = self.a.cut_top(tall + 16.0);
+        if !self.dry {
+            let c = self.ui.c;
+            let r = rect(line.x, line.y, w, tall);
+            self.ui.p.fill(r, 14.0, c.card);
+            self.ui.p.stroke(r, 14.0, 1.2, c.accent.alpha(0.55));
+            self.ui.p.icon(g::ADD, rect(r.x, r.cy() - 26.0, r.w, 28.0), 22.0, c.accent);
+            self.ui.center("Escolher uma foto", rect(r.x, r.cy() + 8.0, r.w, 18.0), 12.5, 600, c.text);
+            self.ui.spot(r, "Escolher uma foto do computador", 14.0, Act::WallFind);
+            let ours = crate::themes::folder().to_string_lossy().to_lowercase();
+            let others = st.wallpapers.iter().filter(|p| !l.walls.contains(p) && !p.to_lowercase().starts_with(&ours));
+            for (n, p) in l.walls.iter().chain(others).take(cols - 1).enumerate() {
+                let r = rect(line.x + (n + 1) as f32 * (w + GAP), line.y, w, tall);
+                self.ui.p.fill(r, 14.0, c.card);
+                if self.ui.p.sees(r) {
+                    if let Some(b) = st.icon(&format!("wall:{p}")) {
+                        self.ui.p.image(&b, r, 14.0, 1.0);
+                    }
+                }
+                let name = smooth_platform::util::file_stem(p);
+                let s = self.ui.spot(r, &name, 14.0, Act::WallTake(p.clone()));
+                s.tip = Some(name.clone());
+            }
+        }
+        let fits = [("Preencher", Fit::Preencher), ("Inteira", Fit::Inteira), ("Esticar", Fit::Esticar), ("Centro", Fit::Centro)].map(|(n, f)| (n.to_string(), l.fit == f, Act::WallFit(f)));
+        self.choose("Encaixe da foto", "Como ela ocupa a tela", &fits);
+        self.toggle("Usar as cores da foto", "Botões e destaques pegam a cor do papel de parede", l.accent.is_empty(), |c| {
+            // Without it the theme has its own colour again.
+            let own = crate::themes::ALL.iter().find(|l| l.id == c.look.gallery).map_or("#e8cda6", |l| l.accent);
+            c.look.accent = if c.look.accent.is_empty() { own.into() } else { String::new() };
+        });
+        self.toggle("Manter minha foto ao trocar de tema", "O tema muda as cores e a barra, e o fundo continua o mesmo", l.keep_wall, |c| c.look.keep_wall ^= true);
     }
     fn icons(&mut self) {
         use super::{bar, battery, signals};
@@ -472,19 +608,25 @@ impl List<'_, '_, '_> {
             .collect();
         self.tiles(130.0, &all, &|ui, r, n| {
             let (_, w, l, k, t) = SETS[n];
-            let last = st.battery.as_ref().map_or(0.0, |b| battery::width(17.0, b, st.mode, k) + 11.0);
-            let mut x = r.cx() - (18.0 + 11.0 + 18.0 + last) / 2.0;
-            signals::net(ui, rect(x, r.y, 18.0, r.h), 17.0, Some(bars), gl, w, t);
+            let last = |h: f32| st.battery.as_ref().map_or(0.0, |b| battery::width(h, b, st.mode, k) + 11.0);
+            // As large as there is room for, with some air at both ends.
+            let h = (17.0 * (r.w - 20.0) / (47.0 + last(17.0))).min(17.0);
+            let last = last(h);
+            let mut x = r.cx() - (47.0 + last) / 2.0;
+            signals::net(ui, rect(x, r.y, 18.0, r.h), h, Some(bars), gl, w, t);
             x += 29.0;
-            signals::sound(ui, rect(x, r.y, 18.0, r.h), 17.0, st.sound.volume, st.sound.muted, loud, l, t);
+            signals::sound(ui, rect(x, r.y, 18.0, r.h), h, st.sound.volume, st.sound.muted, loud, l, t);
             if let Some(charge) = &st.battery {
-                battery::draw(ui, rect(x + 29.0, r.y, last - 11.0, r.h), 17.0, charge, st.mode, k);
+                battery::draw(ui, rect(x + 29.0, r.y, last - 11.0, r.h), h, charge, st.mode, k);
             }
         });
         if let Some(charge) = &st.battery {
             self.section("Bateria");
             let all: Vec<_> = battery::ALL.iter().map(|(k, name)| (*name, b.battery == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.battery = k) as Change })).collect();
-            self.tiles(68.0, &all, &|ui, r, n| battery::draw(ui, r, 19.0, charge, st.mode, battery::ALL[n].0));
+            self.tiles(68.0, &all, &|ui, r, n| {
+                let k = battery::ALL[n].0;
+                battery::draw(ui, r, (19.0 * (r.w - 12.0) / battery::width(19.0, charge, st.mode, k)).min(19.0), charge, st.mode, k)
+            });
         }
         self.section("Wi-Fi");
         let all: Vec<_> = signals::NET.iter().map(|(k, name)| (*name, b.wifi == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.wifi = k) as Change })).collect();
@@ -498,7 +640,7 @@ impl List<'_, '_, '_> {
         self.toggle("Wi-Fi e volume coloridos", "O Wi-Fi fica verde, amarelo ou vermelho conforme o sinal, e o volume usa a cor do tema", b.tinted, |c| c.bar.tinted ^= true);
     }
     fn controls(&mut self) {
-        let cols = crate::frame::columns(self.a.w, 153.0).max(2);
+        let cols = crate::frame::even(self.a.w, 153.0, super::control::ALL.len()).max(2);
         const GAP: f32 = 12.0;
         let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         let tall = (w * 0.72).round();
@@ -527,7 +669,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn themes(&mut self) {
-        let cols = crate::frame::columns(self.a.w, 204.0).max(2);
+        let cols = crate::frame::even(self.a.w, 204.0, crate::themes::ALL.len()).max(2);
         const GAP: f32 = 14.0;
         let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         let tall = (w * 9.0 / 16.0).round();
@@ -813,6 +955,8 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Themes => {
+            l.walls();
+            l.section("Temas");
             l.note("Um clique troca o fundo da tela, as cores e o estilo da barra.");
             l.a.cut_top(6.0);
             l.themes();
@@ -821,6 +965,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Voltar ao meu visual", "Traz de volta o fundo e as cores de antes da galeria", "Voltar", Act::Theme(None));
             }
         }
+        Page::Effects => l.effects(),
         Page::Library => match st.tuning.and_then(|id| super::own::get(st, id)) {
             Some(o) => l.tune(o),
             None => l.library(),
@@ -954,8 +1099,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle("Vidro líquido", "Borda grossa que pega a luz, brilho em cima e um reflexo que segue o mouse", cfg.look.liquid, |c| c.look.liquid ^= true);
             l.toggle("Desfocar o fundo", "Ao abrir um menu ou uma pasta, o resto da tela sai de foco", cfg.look.veil, |c| c.look.veil ^= true);
-            l.pick("Virar poeira ao fechar", "Janelas, abas, painéis e o que você excluir", picks!(cfg.look.dust, look.dust; "Tudo" => Dust::Tudo, "Menos painéis" => Dust::Janelas, "Nada" => Dust::Nada));
-            l.toggle("Juntar a poeira ao abrir", "Janelas e painéis se formam a partir da poeira", cfg.look.gather, |c| c.look.gather ^= true);
+            l.button("Abrir, minimizar, fechar e arrastar", "Onze efeitos de janela e sete de arrastar", "Escolher", Act::Open(What::Settings(Page::Effects)));
             l.toggle("Mais animações", "O que é excluído vira poeira, janelas e pastas saem do ícone, ondas no clique e listas elásticas", cfg.look.lively, |c| c.look.lively ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
@@ -990,7 +1134,7 @@ fn rows(l: &mut List, p: Page) {
                 Shelf::Signs => l.icons(),
                 Shelf::Rest => {
                     l.section("Monte a sua");
-                    if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Sobrado) {
+                    if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Ingresso | Model::Sobrado) {
                         l.pick("Alinhamento", "", picks!(cfg.bar.align, bar.align; "Esquerda" => Align::Left, "Centro" => Align::Center, "Direita" => Align::Right));
                     }
                     if matches!(cfg.bar.model, Model::Lateral | Model::Canto) {

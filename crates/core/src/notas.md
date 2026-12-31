@@ -3,6 +3,29 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.4.0 | 31 de dezembro de 2026
+
+### Novo
+
+- Página Efeitos: dez efeitos novos para abrir, minimizar e fechar programas, cada um com a sua escolha. Um clique mostra como fica.
+- Pastas e barra líquidas: ao arrastar um app, a própria pasta ou barra muda de forma, vai até ele, envolve e puxa para dentro. Há mais seis estilos: Bolha, Boca, Dedos, Ondas, Colina e Elástico.
+- A gravação da tela vai para a área de transferência quando termina: é só colar com Ctrl+V.
+- Arraste um app do menu Iniciar ou de uma pasta até a barra para fixar, ou puxe um da barra para dentro de uma pasta.
+- Papel de parede próprio, em Temas: escolha uma foto, o encaixe dela, e se o tema usa as cores dela ou mantém o seu fundo.
+- Sete barras: Maré, Nuvem, Hexágono, Fita, Ingresso, Ponte e Escada.
+- Sete centrais de controle: Aquário, Cassete, Calculadora, Jornal, Constelação, Cidade e Anéis.
+- Dois temas: Líquido e Origami.
+- Oito ícones de bateria, entre eles Líquida, Gota, Frasco e Lava. Dez de Wi-Fi e dez de volume.
+- Dois conjuntos prontos: Líquido e Retrô.
+
+### Melhor
+
+- Nas páginas de escolha, as linhas ficam completas em tela cheia.
+
+### Consertado
+
+- Os ícones de bateria não encostam mais na borda dos quadros com o PC na tomada.
+
 ## 1.3.0 | 31 de dezembro de 2026
 
 ### Novo

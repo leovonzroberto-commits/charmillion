@@ -19,6 +19,8 @@ use windows_numerics::{Matrix3x2, Vector2};
 pub struct Gfx {
     pub compositor: Compositor,
     pub factory: ID2D1Factory1,
+    /// For outlines the compositor gets; it may read them from another thread.
+    pub(crate) paths: ID2D1Factory1,
     device: RefCell<ID2D1Device>,
     d3d: RefCell<ID3D11Device>,
     surfaces: CompositionGraphicsDevice,
@@ -50,10 +52,11 @@ impl Gfx {
         unsafe {
             let compositor = Compositor::new()?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let paths: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, paths, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
         }
     }
     /// Only what is needed to measure text.
@@ -172,6 +175,29 @@ impl Layer {
             interop.EndDraw()?;
             self.painted.set(self.gfx.generation());
             Ok(())
+        }
+    }
+    /// Paint a part of it anew, in pixels of the surface, and leave the rest as it is. `draw` sees the whole of it.
+    pub fn patch(&self, part: smooth_shapes::Rect, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<()> {
+        let (w, h) = self.size.get();
+        let (l, t) = (part.x.floor().clamp(0.0, w as f32) as i32, part.y.floor().clamp(0.0, h as f32) as i32);
+        let (r, b) = (part.right().ceil().clamp(0.0, w as f32) as i32, part.bottom().ceil().clamp(0.0, h as f32) as i32);
+        let slot = self.surface.borrow();
+        let Some(s) = slot.as_ref().filter(|_| l < r && t < b) else { return Ok(()) };
+        unsafe {
+            let interop: ICompositionDrawingSurfaceInterop = s.cast()?;
+            let mut at = POINT::default();
+            let dc: ID2D1DeviceContext = interop.BeginDraw(Some(&windows::Win32::Foundation::RECT { left: l, top: t, right: r, bottom: b }), &mut at)?;
+            dc.SetDpi(96.0, 96.0);
+            let (x, y) = ((at.x - l) as f32, (at.y - t) as f32);
+            dc.SetTransform(&Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: x, M32: y });
+            dc.PushAxisAlignedClip(&D2D_RECT_F { left: l as f32, top: t as f32, right: r as f32, bottom: b as f32 }, D2D1_ANTIALIAS_MODE_ALIASED);
+            dc.Clear(None);
+            let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: x, M32: y };
+            dc.SetTransform(&base);
+            draw(&mut Painter::new(&dc, &self.gfx, base, scale, (w as f32 / scale, h as f32 / scale)));
+            dc.PopAxisAlignedClip();
+            interop.EndDraw()
         }
     }
     /// Pixels that scale with the visual, for things that get magnified.

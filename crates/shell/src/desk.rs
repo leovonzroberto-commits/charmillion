@@ -11,6 +11,7 @@ use crate::win::{self, Button, Ev};
 use smooth_compose::{Gfx, GlassStyle};
 use smooth_core::config::{Edge, Model};
 use smooth_core::{rect, Rect};
+use smooth_motion::Motion;
 use smooth_platform::util::{self, Monitor};
 use std::rc::Rc;
 use std::time::Instant;
@@ -54,6 +55,8 @@ pub struct Desk {
     hot: Option<(What, Place)>,
     down: Option<Down>,
     front: bool,
+    /// The folder that is out of shape.
+    drawn: Option<usize>,
 }
 
 /// Cards from the top along one side; those that do not fit start another column towards the middle.
@@ -153,7 +156,7 @@ impl Desk {
             let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
             let root = c.CreateContainerVisual()?;
             target.SetRoot(&root)?;
-            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], leaving: vec![], puffs: vec![], held: vec![], region: vec![], hot: None, down: None, front: false })
+            Ok(Desk { m: m.clone(), show, input, _target: target, root, cards: vec![], leaving: vec![], puffs: vec![], held: vec![], region: vec![], hot: None, down: None, front: false, drawn: None })
         };
         let d = inside().inspect_err(|_| {
             win::destroy(input);
@@ -182,7 +185,7 @@ impl Desk {
             let gone = if rich && matches!(s.what, What::Desk(_)) && !crate::snip::busy() { smooth_platform::wins::grab(self.m.x + r.x as i32, self.m.y + r.y as i32, r.w as i32, r.h as i32) } else { None };
             if let Some(p) = gone {
                 // A widget that is taken off turns into dust.
-                self.puffs.push(crate::puff::Puff::new(cx.gfx, &self.root, r, p, 1, cx.scale, cx.motion.dust())?);
+                self.puffs.push(crate::puff::Puff::new(cx.gfx, &self.root, smooth_core::config::Effect::Poeira, r, p, 1, cx.scale, cx.motion.dust())?);
                 root.Remove(&s.glass.root)?;
             } else if rich {
                 s.glass.pop_out(cx.motion.popover())?;
@@ -275,6 +278,38 @@ impl Desk {
         match self.hit(x, y)?.0.what {
             What::Tile(n) => Some(n),
             _ => None,
+        }
+    }
+    /// The folders, as places on the screen, and how round they are.
+    pub fn tiles(&self) -> impl Iterator<Item = (usize, Rect, f32)> + '_ {
+        self.cards.iter().filter_map(|s| if let What::Tile(n) = s.what { Some((n, s.rect, views::radius(&s.what, s.rect.h))) } else { None })
+    }
+    /// A folder that is about to take something is a little larger than the others.
+    pub fn swell(&self, n: Option<usize>, motion: Motion) {
+        for s in &self.cards {
+            if let What::Tile(k) = s.what {
+                let _ = s.glass.swell(if n == Some(k) { 1.045 } else { 1.0 }, motion.follow());
+            }
+        }
+    }
+    /// A folder takes this shape; `None`: that of a folder.
+    pub fn warp(&mut self, n: usize, to: Option<&smooth_core::goo::Blob>) -> Result<()> {
+        let Some(s) = self.cards.iter().find(|s| s.what == What::Tile(n)) else { return Ok(()) };
+        let Some(b) = to else {
+            self.drawn = None;
+            return s.glass.unwarp();
+        };
+        if self.drawn.replace(n) != Some(n) {
+            // It reaches over the others.
+            let root = self.root.Children()?;
+            root.Remove(&s.glass.root)?;
+            root.InsertAtTop(&s.glass.root)?;
+        }
+        s.glass.warp(b.bounds(), &|i| b.lines(i))
+    }
+    pub fn gulp(&self, n: usize, motion: Motion) {
+        if let Some(s) = self.cards.iter().find(|s| s.what == What::Tile(n)) {
+            let _ = s.glass.wobble(1.0, motion.bounce());
         }
     }
     /// A place on a card and where that is on the screen.
@@ -542,6 +577,7 @@ impl App {
         });
         if let Some(f) = to {
             let files = files.to_vec();
+            self.screens[n].gulp(self.motion);
             self.set(|c| c.desk.add(f, files));
             return true;
         }

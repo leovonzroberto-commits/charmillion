@@ -7,7 +7,7 @@ use smooth_core::config::Cell;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::{Battery, Mode};
 
-pub const ALL: [(Cell, &str); 10] = [
+pub const ALL: [(Cell, &str); 18] = [
     (Cell::Lado, "Ao lado"),
     (Cell::Dentro, "Por dentro"),
     (Cell::Pilula, "Pílula"),
@@ -18,7 +18,97 @@ pub const ALL: [(Cell, &str); 10] = [
     (Cell::Degraus, "Degraus"),
     (Cell::Ponteiro, "Ponteiro"),
     (Cell::Simbolo, "Só símbolo"),
+    (Cell::Liquida, "Líquida"),
+    (Cell::Gota, "Gota"),
+    (Cell::Frasco, "Frasco"),
+    (Cell::Tubo, "Tubo"),
+    (Cell::Lava, "Lava"),
+    (Cell::Coracao, "Coração"),
+    (Cell::Broto, "Broto"),
+    (Cell::Blocos, "Blocos"),
 ];
+/// The sign of the mode stands before it.
+fn beside(k: Cell) -> bool {
+    matches!(k, Cell::Lado | Cell::EmPe | Cell::Degraus | Cell::Liquida | Cell::Gota | Cell::Frasco | Cell::Tubo | Cell::Lava | Cell::Coracao | Cell::Broto | Cell::Blocos)
+}
+/// An outline as points close to each other.
+fn points(v: &[Pen]) -> Vec<(f32, f32)> {
+    let (mut out, mut at) = (vec![], (0.0, 0.0));
+    for p in v {
+        match *p {
+            Pen::Line(x, y) => at = (x, y),
+            Pen::Curve(a, b, c, d, x, y) => {
+                for n in 1..8 {
+                    let t = n as f32 / 8.0;
+                    let u = 1.0 - t;
+                    let mix = |p: f32, q: f32, r: f32, s: f32| u * u * u * p + 3.0 * u * u * t * q + 3.0 * u * t * t * r + t * t * t * s;
+                    out.push((mix(at.0, a, c, x), mix(at.1, b, d, y)));
+                }
+                at = (x, y);
+            }
+        }
+        out.push(at);
+    }
+    out
+}
+/// What a vessel holds: the part of its outline below a surface with waves. `y`: where that is, `high`: the waves,
+/// `long`: from one to the next, `turn`: where the first begins, in turns.
+pub(super) fn liquid(vessel: &[Pen], y: f32, high: f32, long: f32, turn: f32) -> Vec<Pen> {
+    let wave = |x: f32| y + high * ((x / long + turn) * std::f32::consts::TAU).sin();
+    // Seen from the surface it is a straight cut.
+    let v: Vec<_> = points(vessel).into_iter().map(|(x, y)| (x, y - wave(x))).collect();
+    let mut cut: Vec<(f32, f32)> = vec![];
+    for (i, a) in v.iter().enumerate() {
+        let b = v[(i + 1) % v.len()];
+        if a.1 >= 0.0 {
+            cut.push(*a);
+        }
+        if (a.1 >= 0.0) != (b.1 >= 0.0) {
+            cut.push((a.0 + (b.0 - a.0) * a.1 / (a.1 - b.1), 0.0));
+        }
+    }
+    let mut out = vec![];
+    for (i, a) in cut.iter().enumerate() {
+        out.push(Pen::Line(a.0, a.1 + wave(a.0)));
+        let b = cut[(i + 1) % cut.len()];
+        if a.1.abs() < 1e-3 && b.1.abs() < 1e-3 {
+            for n in 1..16 {
+                let x = a.0 + (b.0 - a.0) * n as f32 / 16.0;
+                out.push(Pen::Line(x, wave(x)));
+            }
+        }
+    }
+    out
+}
+/// A box with round corners as an outline.
+pub(super) fn tub(r: Rect, q: f32) -> Vec<Pen> {
+    let (q, k) = (q.min(r.w / 2.0).min(r.h / 2.0), q.min(r.w / 2.0).min(r.h / 2.0) * 0.45);
+    let (l, t, e, b) = (r.x, r.y, r.right(), r.bottom());
+    vec![
+        Pen::Line(l + q, t),
+        Pen::Line(e - q, t),
+        Pen::Curve(e - k, t, e, t + k, e, t + q),
+        Pen::Line(e, b - q),
+        Pen::Curve(e, b - k, e - k, b, e - q, b),
+        Pen::Line(l + q, b),
+        Pen::Curve(l + k, b, l, b - k, l, b - q),
+        Pen::Line(l, t + q),
+        Pen::Curve(l, t + k, l + k, t, l + q, t),
+    ]
+}
+/// Fill a vessel up to `v` of its height; near the ends the surface is calm.
+pub(super) fn pour(ui: &Ui, vessel: &[Pen], v: f32, high: f32, col: Color) {
+    let p = points(vessel);
+    let (l, r, t, b) = p.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |m, p| (m.0.min(p.0), m.1.max(p.0), m.2.min(p.1), m.3.max(p.1)));
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0 {
+        return;
+    }
+    let one = liquid(vessel, b - (b - t) * v, high * (v * 6.0).min((1.0 - v) * 6.0).min(1.0), r - l, 0.12);
+    if one.len() > 2 {
+        ui.p.outline(&[&one], col, col.alpha(0.0), 0.1);
+    }
+}
 /// Whether the charge is written in it already.
 pub fn tells(k: Cell) -> bool {
     k == Cell::Pilula
@@ -40,6 +130,14 @@ pub fn width(h: f32, b: &Battery, mode: Option<Mode>, k: Cell) -> f32 {
         Cell::Degraus => 1.36 + sign,
         Cell::Ponteiro => 1.36,
         Cell::Simbolo => 1.2,
+        Cell::Liquida => 1.74 + sign,
+        Cell::Blocos => 1.68 + sign,
+        Cell::Gota => 0.94 + sign,
+        Cell::Frasco => 1.06 + sign,
+        Cell::Tubo => 0.62 + sign,
+        Cell::Lava => 0.78 + sign,
+        Cell::Coracao => 1.2 + sign,
+        Cell::Broto => 1.0 + sign,
     };
     (h * (w + if b.plugged { 0.6 } else { 0.0 })).round()
 }
@@ -157,7 +255,7 @@ pub fn draw(ui: &mut Ui, r: Rect, h: f32, b: &Battery, mode: Option<Mode>, k: Ce
         let q = r.cut_right(h * 0.6);
         ui.p.icon(g::BOLT, rect(q.right() - h * 0.56, q.y, h * 0.56, h), h * 0.66, c.text);
     }
-    if let (Cell::Lado | Cell::EmPe | Cell::Degraus, Some(m)) = (k, mode) {
+    if let (true, Some(m)) = (beside(k), mode) {
         let at = r.cut_left(h * 1.1);
         sign(ui, m, at.x + h * 0.48, at.cy(), h * 0.46, own);
     }
@@ -263,6 +361,106 @@ pub fn draw(ui: &mut Ui, r: Rect, h: f32, b: &Battery, mode: Option<Mode>, k: Ce
             let all = rect(x - s * 1.1, y - s * 1.1, s * 2.2, s * 2.2);
             let top = all.bottom() - all.h * (0.04 + 0.92 * v);
             twice(ui, all, rect(all.x, top, all.w, all.bottom() - top), col, own.alpha(0.3), &|ui, i| sign(ui, m, x, y, s, i));
+        }
+        Cell::Liquida => {
+            let line = c.text.alpha(0.8);
+            let tall = h * 0.92;
+            let body = rect(r.x + 0.7, y - tall / 2.0, h * 1.48, tall);
+            ui.p.stroke(body, tall * 0.36, 1.3, line);
+            ui.p.fill(rect(body.right() + 1.4, y - h * 0.15, h * 0.1, h * 0.3), h * 0.05, line);
+            let room = tub(body.inset(2.0, 2.0), tall * 0.26);
+            // A paler wave behind the other one.
+            let q = body.inset(2.0, 2.0);
+            let back = liquid(&room, q.bottom() - q.h * (0.08 + 0.84 * v), h * 0.09, q.w, 0.62);
+            if back.len() > 2 {
+                ui.p.outline(&[&back], col.alpha(0.45), col.alpha(0.0), 0.1);
+            }
+            pour(ui, &room, 0.08 + 0.84 * v, h * 0.09, col);
+            if v > 0.35 {
+                ui.p.circle(q.x + q.w * 0.30, q.bottom() - q.h * 0.24, h * 0.055, ink(col).alpha(0.55));
+                ui.p.circle(q.x + q.w * 0.62, q.bottom() - q.h * 0.16, h * 0.04, ink(col).alpha(0.55));
+            }
+        }
+        Cell::Gota | Cell::Coracao => {
+            let s = h * 0.54;
+            let x = r.x + if k == Cell::Gota { h * 0.46 } else { h * 0.6 };
+            let l = |a: f32, b: f32| Pen::Line(x + a * s, y + b * s);
+            let q = |a: f32, b: f32, c: f32, d: f32, e: f32, f: f32| Pen::Curve(x + a * s, y + b * s, x + c * s, y + d * s, x + e * s, y + f * s);
+            let one = if k == Cell::Gota {
+                vec![l(0.0, -1.12), q(0.22, -0.62, 0.8, -0.1, 0.8, 0.34), q(0.8, 0.78, 0.44, 1.08, 0.0, 1.08), q(-0.44, 1.08, -0.8, 0.78, -0.8, 0.34), q(-0.8, -0.1, -0.22, -0.62, 0.0, -1.12)]
+            } else {
+                vec![l(0.0, 1.0), q(-0.5, 0.62, -1.08, 0.2, -1.08, -0.34), q(-1.08, -0.78, -0.8, -0.98, -0.54, -0.98), q(-0.28, -0.98, -0.08, -0.82, 0.0, -0.58), q(0.08, -0.82, 0.28, -0.98, 0.54, -0.98), q(0.8, -0.98, 1.08, -0.78, 1.08, -0.34), q(1.08, 0.2, 0.5, 0.62, 0.0, 1.0)]
+            };
+            ui.p.outline(&[&one], col.alpha(0.26), col.alpha(0.0), 0.1);
+            pour(ui, &one, 0.06 + 0.9 * v, h * 0.06, col);
+        }
+        Cell::Frasco => {
+            let (x, s, line) = (r.x + h * 0.53, h * 0.54, c.text.alpha(0.8));
+            let l = |a: f32, b: f32| Pen::Line(x + a * s, y + b * s);
+            let q = |a: f32, b: f32, c: f32, d: f32, e: f32, f: f32| Pen::Curve(x + a * s, y + b * s, x + c * s, y + d * s, x + e * s, y + f * s);
+            let one = [l(-0.3, -0.92), l(0.3, -0.92), l(0.3, -0.32), l(0.86, 0.62), q(1.02, 0.9, 0.86, 1.04, 0.64, 1.04), l(-0.64, 1.04), q(-0.86, 1.04, -1.02, 0.9, -0.86, 0.62), l(-0.3, -0.32)];
+            // The neck is narrow, so what is in it counts for little.
+            pour(ui, &one, 0.1 + 0.72 * v, h * 0.06, col);
+            ui.p.outline(&[&one], line.alpha(0.0), line, 1.2);
+            ui.p.fill(rect(x - 0.48 * s, y - 1.1 * s, 0.96 * s, 0.2 * s), 0.1 * s, line);
+        }
+        Cell::Tubo => {
+            let line = c.text.alpha(0.8);
+            let body = rect(r.x + h * 0.08, y - h * 0.46, h * 0.46, h * 1.02);
+            let one = [
+                Pen::Line(body.x, body.y),
+                Pen::Line(body.right(), body.y),
+                Pen::Line(body.right(), body.bottom() - body.w / 2.0),
+                Pen::Curve(body.right(), body.bottom() - body.w * 0.22, body.cx() + body.w * 0.28, body.bottom(), body.cx(), body.bottom()),
+                Pen::Curve(body.cx() - body.w * 0.28, body.bottom(), body.x, body.bottom() - body.w * 0.22, body.x, body.bottom() - body.w / 2.0),
+            ];
+            pour(ui, &one, 0.1 + 0.82 * v, h * 0.05, col);
+            ui.p.outline(&[&one], line.alpha(0.0), line, 1.2);
+            ui.p.fill(rect(body.x - h * 0.08, body.y - h * 0.08, body.w + h * 0.16, h * 0.12), h * 0.05, line);
+        }
+        Cell::Lava => {
+            let (x, line) = (r.x + h * 0.38, c.text.alpha(0.8));
+            let l = |a: f32, b: f32| Pen::Line(x + a * h, y + b * h);
+            let q = |a: f32, b: f32, c: f32, d: f32, e: f32, f: f32| Pen::Curve(x + a * h, y + b * h, x + c * h, y + d * h, x + e * h, y + f * h);
+            let glass = [l(-0.13, -0.42), l(0.13, -0.42), q(0.22, -0.1, 0.3, 0.05, 0.24, 0.28), l(-0.24, 0.28), q(-0.3, 0.05, -0.22, -0.1, -0.13, -0.42)];
+            ui.p.outline(&[&glass], col.alpha(0.26), col.alpha(0.0), 0.1);
+            pour(ui, &glass, 0.14 + 0.46 * v, h * 0.05, col);
+            // The more there is, the higher it rises.
+            for (need, dx, dy, s) in [(0.2, 0.03, 0.02, 0.075), (0.5, -0.05, -0.14, 0.07), (0.8, 0.02, -0.3, 0.055)] {
+                if v >= need {
+                    ui.p.circle(x + dx * h, y + dy * h, s * h, col);
+                }
+            }
+            ui.p.fill(rect(x - 0.12 * h, y - 0.54 * h, 0.24 * h, 0.12 * h), 0.04 * h, line);
+            ui.p.outline(&[&[l(-0.24, 0.33), l(0.24, 0.33), l(0.17, 0.55), l(-0.17, 0.55)]], line, line, 0.8);
+        }
+        Cell::Broto => {
+            let (x, line) = (r.x + h * 0.5, c.text.alpha(0.8));
+            let l = |a: f32, b: f32| Pen::Line(x + a * h, y + b * h);
+            ui.p.outline(&[&[l(-0.27, 0.26), l(0.27, 0.26), l(0.19, 0.56), l(-0.19, 0.56)]], line, line, 1.0);
+            let off = c.text.alpha(0.24);
+            let up = 0.2 - 0.62 * v.max(0.12);
+            ui.p.fill(rect(x - 0.04 * h, y - 0.42 * h, 0.08 * h, 0.64 * h), 0.04 * h, off);
+            ui.p.fill(rect(x - 0.04 * h, y + up * h, 0.08 * h, (0.22 - up) * h), 0.04 * h, col);
+            // A leaf for each fifth, one side after the other.
+            for n in 0..5 {
+                let (at, side) = (0.14 - 0.14 * n as f32, if n % 2 == 0 { 1.0 } else { -1.0 });
+                let lit = if b.percent as usize > n * 20 + 4 || n == 0 { col } else { off };
+                let q = |a: f32, b: f32, c: f32, d: f32, e: f32, f: f32| Pen::Curve(x + side * a * h, y + (at + b) * h, x + side * c * h, y + (at + d) * h, x + side * e * h, y + (at + f) * h);
+                let leaf = [Pen::Line(x, y + at * h), q(0.06, -0.2, 0.3, -0.26, 0.44, -0.2), q(0.42, -0.02, 0.2, 0.06, 0.0, 0.0)];
+                ui.p.outline(&[&leaf], lit, lit, 0.2);
+            }
+        }
+        Cell::Blocos => {
+            let line = c.text.alpha(0.8);
+            let tall = h * 0.76;
+            let body = rect(r.x + 0.7, y - tall / 2.0, h * 1.44, tall);
+            ui.p.stroke(body, tall * 0.26, 1.3, line);
+            ui.p.fill(rect(body.right() + 1.4, y - h * 0.13, h * 0.1, h * 0.26), h * 0.05, line);
+            for (n, q) in body.inset(2.6, 2.6).columns(4, 1.6).into_iter().enumerate() {
+                let full = b.percent as usize > n * 25 + 6 || n == 0;
+                ui.p.fill(q, h * 0.07, if full { col } else { c.text.alpha(0.16) });
+            }
         }
     }
 }

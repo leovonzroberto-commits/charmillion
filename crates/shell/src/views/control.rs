@@ -1,5 +1,6 @@
 //! The models of the quick settings: the same switches, laid out in different ways.
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::battery::{liquid, tub};
 use super::quick::{brightness, foot, foot_height, mode_name};
 use crate::state::*;
 use crate::ui::*;
@@ -16,7 +17,7 @@ use std::rc::Rc;
 const PAD: f32 = 16.0;
 const GAP: f32 = 10.0;
 
-pub const ALL: [(Control, &str, &str); 25] = [
+pub const ALL: [(Control, &str, &str); 32] = [
     (Control::Classico, "Clássico", "O que você já usa"),
     (Control::Janela, "Janela", "Como a do Windows"),
     (Control::Mosaico, "Mosaico", "Blocos, como no celular"),
@@ -42,6 +43,13 @@ pub const ALL: [(Control, &str, &str); 25] = [
     (Control::Controle, "Videogame", "Controle com direcional"),
     (Control::RaioX, "Raio-X", "O que o PC está fazendo"),
     (Control::Bilhetes, "Bilhetes", "Papéis colados num mural"),
+    (Control::Aquario, "Aquário", "Som, brilho e bateria líquidos"),
+    (Control::Cassete, "Cassete", "A fita anda com o volume"),
+    (Control::Calculadora, "Calculadora", "Visor em cima, teclas embaixo"),
+    (Control::Jornal, "Jornal", "As notícias do seu PC"),
+    (Control::Constelacao, "Constelação", "O que está ligado brilha"),
+    (Control::Cidade, "Cidade", "Prédios que acendem as luzes"),
+    (Control::Aneis, "Anéis", "Três anéis, um dentro do outro"),
 ];
 
 /// Everything that can be switched or started here.
@@ -550,6 +558,43 @@ fn note(ui: &mut Ui, r: Rect, n: usize, on: Option<bool>, glyph: char, name: &st
     ui.p.icon(glyph, rect(r.x, r.y + 16.0, r.w, 28.0), 20.0, if off { ink.alpha(0.55) } else { ink });
     snug(ui, name, rect(r.x + 4.0, r.y + 46.0, r.w - 8.0, 17.0), 11.5, if on == Some(true) { 700 } else { 500 }, if off { ink.alpha(0.6) } else { ink });
 }
+/// A glass with something in it that moves up and down. Without `slide` it only tells.
+fn tank(ui: &mut Ui, r: Rect, v: f32, col: Color, glyph: char, label: &str, slide: Option<Slide>) {
+    let c = ui.c;
+    let v = v.clamp(0.0, 1.0);
+    ui.p.fill(r, 24.0, c.well);
+    let glass = tub(r.inset(3.0, 3.0), 21.0);
+    let y = r.bottom() - 34.0 - (r.h - 62.0) * v;
+    let none = col.alpha(0.0);
+    ui.p.outline(&[&liquid(&glass, y - 3.0, 5.0, r.w * 0.9, 0.55)], col.alpha(0.38), none, 0.1);
+    ui.p.outline(&[&liquid(&glass, y, 4.5, r.w * 0.8, 0.1)], col, none, 0.1);
+    let ink = if col.luminance() > 0.3 { Color::BLACK.alpha(0.78) } else { Color::WHITE };
+    for (dx, dy, s) in [(0.24, 0.30, 3.2), (0.72, 0.42, 2.4), (0.62, 0.70, 3.6), (0.34, 0.62, 2.0)] {
+        let at = y + 10.0 + (r.bottom() - 40.0 - y) * dy;
+        if r.bottom() - y > 70.0 {
+            ui.p.circle(r.x + r.w * dx, at, s, Color::WHITE.alpha(0.34));
+        }
+    }
+    // Light on the glass.
+    ui.p.fill(rect(r.x + 9.0, r.y + 20.0, 3.5, r.h * 0.34), 1.7, Color::WHITE.alpha(0.20));
+    ui.p.stroke(r, 24.0, 1.2, c.text.alpha(0.22));
+    ui.center(&percent(v), rect(r.x, r.y + 9.0, r.w, 18.0), 13.0, 650, if y < r.y + 26.0 { ink } else { c.text });
+    ui.p.icon(glyph, rect(r.x, r.bottom() - 32.0, r.w, 24.0), 17.0, ink);
+    match slide {
+        Some(to) => {
+            let s = ui.spot(r, label, 24.0, Act::Slide(to));
+            (s.role, s.glow, s.value, s.tip) = (Role::Slider, None, v, Some(label.into()));
+        }
+        None => ui.spot(r, label, 24.0, Act::Open(What::Quick(Quick::Power))).tip = Some(label.into()),
+    }
+}
+/// How much is left to go on with; without a battery how busy the computer is.
+fn third(ui: &Ui) -> (f32, char, &'static str, Color) {
+    match ui.st.battery {
+        Some(b) => (b.percent as f32 / 100.0, if b.plugged { g::BOLT } else { g::LEAF }, "Bateria", juice(ui)),
+        None => (ui.st.stats.cpu, g::CPU, tr("Processor"), ui.c.good),
+    }
+}
 fn has_ways(st: &State) -> bool {
     !ways(st).is_empty()
 }
@@ -582,6 +627,13 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         Control::Controle => (420.0, 196.0 + 12.0 + way(62.0) + n * 40.0 + 80.0),
         Control::RaioX => (420.0, 116.0 + GAP + 84.0 + 12.0 + way(62.0) + 54.0 + GAP + n * 40.0),
         Control::Bilhetes => (400.0, 2.0 * 84.0 + 6.0 + way(82.0) + n * 46.0),
+        Control::Aquario => (400.0, 184.0 + 14.0 + way(62.0) + 2.0 * 80.0),
+        Control::Cassete => (420.0, 196.0 + 12.0 + way(62.0) + n * 40.0 + 80.0),
+        Control::Calculadora => (344.0, 82.0 + 12.0 + 3.0 * 66.0 + way(56.0) + n * 40.0),
+        Control::Jornal => (430.0, 112.0 + 4.0 * 44.0 + 14.0 + 12.0 + way(62.0) + n * 40.0),
+        Control::Constelacao => (410.0, 246.0 + 12.0 + way(62.0) + n * 40.0),
+        Control::Cidade => (420.0, 224.0 + 12.0 + way(62.0) + n * 40.0),
+        Control::Aneis => (410.0, 176.0 + 14.0 + way(62.0) + 58.0 + 12.0 + n * 40.0 + 80.0),
         Control::Relogio => (384.0, 104.0 + 2.0 * (54.0 + GAP) + way(62.0) + n * 40.0 + 80.0),
     };
     (w, h + PAD * 2.0 + foot_height(st, w - PAD * 2.0))
@@ -1477,6 +1529,278 @@ pub fn draw(ui: &mut Ui) {
             }
             sliders(ui, &mut a, 36.0, How::Thick);
         }
+        Control::Aquario => {
+            let q = a.cut_top(184.0).columns(3, 12.0);
+            a.cut_top(14.0);
+            tank(ui, q[0], volume_now(st), c.accent, volume_glyph(st), tr("Volume"), Some(Slide::Volume));
+            match brightness(st, ui.ctx) {
+                Some(s) => tank(ui, q[1], s.level, rgb(0xffc65c), g::SUN, tr("Brightness"), Some(Slide::Brightness(s.monitor))),
+                None => {
+                    let s = &st.stats;
+                    tank(ui, q[1], s.mem_used as f32 / (s.mem_total as f32).max(1.0), rgb(0xffc65c), g::MEMORY, tr("Memory"), None)
+                }
+            }
+            let (v, glyph, name, col) = third(ui);
+            tank(ui, q[2], v, col, glyph, name, None);
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            shorts(ui, a.cut_top(80.0), 50.0, true, &[K::Net, K::Blue, K::Sound, K::Plane, K::Quiet]);
+            shorts(ui, a.cut_top(80.0), 50.0, true, &[K::Dark, K::Night, K::Shot, K::Words, K::Film]);
+        }
+        Control::Cassete => {
+            let q = a.cut_top(196.0);
+            a.cut_top(12.0);
+            let v = volume_now(st);
+            let shell = c.solid.mix(Color::WHITE, if c.dark { 0.15 } else { 0.72 });
+            ui.p.fill(q, 16.0, shell);
+            ui.p.stroke(q, 16.0, 1.0, c.line);
+            for (x, y) in [(q.x + 11.0, q.y + 11.0), (q.right() - 11.0, q.y + 11.0), (q.x + 11.0, q.bottom() - 11.0), (q.right() - 11.0, q.bottom() - 11.0)] {
+                ui.p.circle(x, y, 3.0, Color::BLACK.alpha(0.35));
+            }
+            // The label: what is playing, on two lines.
+            let l = rect(q.x + 26.0, q.y + 14.0, q.w - 52.0, 126.0);
+            ui.p.fill(l, 9.0, rgb(0xf4ecdc));
+            let ink = rgb(0x2a2420);
+            let on = st.track.is_some();
+            let (title, artist) = st.track.as_ref().map_or(("Nada tocando", "Lado A"), |t| (t.title.as_str(), t.artist.as_str()));
+            ui.text(title, rect(l.x + 14.0, l.y + 7.0, l.w - 28.0, 20.0), 14.0, 700, ink);
+            ui.text(artist, rect(l.x + 14.0, l.y + 26.0, l.w - 28.0, 17.0), 11.5, 500, ink.alpha(0.65));
+            for (n, k) in [c.accent, c.accent.mix(rgb(0xffb454), 0.6), rgb(0xe5484d)].into_iter().enumerate() {
+                ui.p.fill(rect(l.x, l.y + 48.0 + n as f32 * 5.0, l.w, 5.0), 0.0, k);
+            }
+            // The tape goes from one reel to the other with the sound.
+            let w = rect(l.cx() - 92.0, l.y + 58.0, 184.0, 56.0);
+            ui.p.fill(w, 28.0, rgb(0x1b1a1f));
+            for (side, full) in [(-1.0f32, 1.0 - v), (1.0, v)] {
+                let x = w.cx() + side * 58.0;
+                ui.p.circle(x, w.cy(), 15.0 + 11.0 * full, rgb(0x5b3a2a));
+                ui.p.circle(x, w.cy(), 13.0, rgb(0xefe9dd));
+                ui.p.circle(x, w.cy(), 6.0, rgb(0x1b1a1f));
+                for n in 0..6 {
+                    let t = (n as f32 / 6.0 + v) * std::f32::consts::TAU;
+                    ui.p.circle(x + 9.5 * t.cos(), w.cy() + 9.5 * t.sin(), 1.9, rgb(0x1b1a1f));
+                }
+            }
+            ui.center(&percent(v), rect(w.cx() - 26.0, w.cy() - 9.0, 52.0, 18.0), 11.5, 650, Color::WHITE.alpha(0.85));
+            let z = ui.spot(rect(w.x, w.y, w.w, w.h), tr("Volume"), 0.0, Act::Slide(Slide::Volume));
+            (z.role, z.glow, z.value, z.tip) = (Role::Slider, None, v, Some("Arraste a fita para mudar o som".into()));
+            // The keys are where the heads of a player go in.
+            let k = rect(q.cx() - 108.0, q.bottom() - 48.0, 216.0, 48.0);
+            ui.p.outline(&[&corners(&[(k.x, k.bottom() - 1.0), (k.x + 14.0, k.y), (k.right() - 14.0, k.y), (k.right(), k.bottom() - 1.0)])], Color::BLACK.alpha(0.22), Color::BLACK.alpha(0.22), 1.0);
+            song_keys(ui, rect(k.x + 30.0, k.y + 2.0, k.w - 60.0, 44.0));
+            if !on {
+                ui.p.fill(rect(l.x + 14.0, l.y + 43.0, l.w - 28.0, 1.0), 0.0, ink.alpha(0.18));
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+            shorts(ui, a.cut_top(80.0), 48.0, true, &[K::Net, K::Blue, K::Plane, K::Quiet, K::Night, K::Film]);
+        }
+        Control::Calculadora => {
+            let q = a.cut_top(82.0);
+            a.cut_top(12.0);
+            // A display of its own colour, as they have it.
+            let (back, ink) = if c.dark { (rgb(0x20302a), rgb(0xb9f5d0)) } else { (rgb(0xcfdcc4), rgb(0x1f2c22)) };
+            ui.p.fill(q, 14.0, back);
+            ui.p.stroke(q, 14.0, 1.0, c.line);
+            ui.text(&way_name(st), rect(q.x + 16.0, q.y + 9.0, q.w * 0.5, 16.0), 11.5, 600, ink.alpha(0.75));
+            let left = st.battery.map_or(charge(st), |b| format!("{} · {}", smooth_core::i18n::percent(b.percent), charge(st)));
+            ui.right(&left, rect(q.x + q.w * 0.35, q.y + 9.0, q.w * 0.65 - 16.0, 16.0), 11.5, 600, ink.alpha(0.75));
+            ui.right(&st.clock(minutes(st.now)), rect(q.x + 16.0, q.y + 25.0, q.w - 32.0, 50.0), 40.0, 600, ink);
+            for ks in [[K::Net, K::Blue, K::Plane, K::Sound], [K::Quiet, K::Dark, K::Night, K::Focus], [K::Shot, K::Words, K::Film, K::Color]] {
+                for (i, (k, q)) in ks.into_iter().zip(rect(a.x, a.y, a.w, 58.0).columns(4, 8.0)).enumerate() {
+                    let k = key(ui, k);
+                    let lit = k.on == Some(true);
+                    let last = i == 3;
+                    ui.p.fill(q, 15.0, if lit { c.accent } else if last { c.accent.alpha(0.22) } else { c.track });
+                    let ink = if lit { c.on_accent } else { c.text };
+                    ui.p.icon(k.glyph, rect(q.x, q.y + 7.0, q.w, 26.0), 18.0, ink);
+                    let name = short(&k.name).to_string();
+                    snug(ui, &name, rect(q.x + 3.0, q.bottom() - 22.0, q.w - 6.0, 15.0), 10.8, 500, ink.alpha(0.85));
+                    press(ui, q, 15.0, k);
+                }
+                a.cut_top(66.0);
+            }
+            if let Some(mut r) = gauge(&mut a, 56.0) {
+                r.cut_bottom(10.0);
+                modes(ui, r, false);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Jornal => {
+            let r = a.cut_top(112.0 + 4.0 * 44.0 + 14.0);
+            a.cut_top(12.0);
+            let (paper, ink) = (rgb(0xf3ead6), rgb(0x24201b));
+            ui.p.fill(rect(r.x + 2.0, r.y + 4.0, r.w - 4.0, r.h), 5.0, Color::BLACK.alpha(0.25));
+            ui.p.fill(r, 4.0, paper);
+            let q = r.inset(18.0, 0.0);
+            let rule = |ui: &Ui, y: f32, h: f32| ui.p.fill(rect(q.x, y, q.w, h), 0.0, ink.alpha(0.75));
+            let day = st.today();
+            ui.text(&smooth_core::i18n::capital(&smooth_core::i18n::long_date(day)), rect(q.x, r.y + 9.0, q.w * 0.7, 15.0), 10.5, 500, ink.alpha(0.7));
+            ui.right(&st.clock(minutes(st.now)), rect(q.x + q.w * 0.6, r.y + 9.0, q.w * 0.4, 15.0), 10.5, 700, ink.alpha(0.8));
+            ui.center("Diário do PC", rect(q.x, r.y + 22.0, q.w, 34.0), 25.0, 800, ink);
+            rule(ui, r.y + 59.0, 2.0);
+            rule(ui, r.y + 62.5, 0.8);
+            // The first page is about power.
+            let (big, sub) = match &st.battery {
+                Some(b) if b.plugged => (format!("Bateria chega a {}", smooth_core::i18n::percent(b.percent)), charge(st)),
+                Some(b) if b.percent <= 15 => (format!("Restam só {} de bateria", smooth_core::i18n::percent(b.percent)), charge(st)),
+                Some(b) => (format!("Bateria segue em {}", smooth_core::i18n::percent(b.percent)), charge(st)),
+                None => ("PC firme na tomada".to_string(), format!("{} em uso no processador", percent(st.stats.cpu))),
+            };
+            ui.text(&big, rect(q.x, r.y + 67.0, q.w, 24.0), 17.0, 750, ink);
+            ui.text(&sub, rect(q.x, r.y + 90.0, q.w, 16.0), 11.5, 400, ink.alpha(0.7));
+            ui.spot(rect(q.x - 6.0, r.y + 66.0, q.w + 12.0, 42.0), tr("Power"), 6.0, Act::Open(What::Quick(Quick::Power)));
+            let mut b = rect(q.x, r.y + 112.0, q.w, 4.0 * 44.0);
+            rule(ui, b.y - 1.0, 0.8);
+            ui.p.fill(rect(b.cx() - 0.4, b.y + 7.0, 0.8, b.h - 8.0), 0.0, ink.alpha(0.4));
+            for ks in [[K::Net, K::Blue], [K::Sound, K::Quiet], [K::Plane, K::Night], [K::Dark, K::Shot]] {
+                for (k, s) in ks.into_iter().zip(b.cut_top(44.0).columns(2, 22.0)) {
+                    let k = key(ui, k);
+                    let on = k.on == Some(true);
+                    let (name, sub) = (k.name.clone(), if k.on.is_none() { "Recorte a tela".to_string() } else { k.sub.clone() });
+                    // What is on is printed darker, with a red mark.
+                    ui.p.fill(rect(s.x, s.y + 11.0, 3.0, 25.0), 0.0, if on { rgb(0xc4302b) } else { ink.alpha(0.16) });
+                    ui.p.icon(k.glyph, rect(s.right() - 20.0, s.y + 12.0, 20.0, 22.0), 15.0, ink.alpha(if on { 0.9 } else { 0.4 }));
+                    ui.text(&name, rect(s.x + 10.0, s.y + 7.0, s.w - 34.0, 17.0), 12.5, if on { 750 } else { 500 }, ink.alpha(if on { 1.0 } else { 0.72 }));
+                    ui.text(&sub, rect(s.x + 10.0, s.y + 23.0, s.w - 34.0, 15.0), 10.5, 400, ink.alpha(0.62));
+                    press(ui, rect(s.x - 4.0, s.y + 3.0, s.w + 8.0, 40.0), 6.0, k);
+                }
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Constelacao => {
+            let r = a.cut_top(246.0);
+            a.cut_top(12.0);
+            ui.p.fill_gradient(r, 20.0, &[(0.0, rgb(0x070b1f)), (0.65, rgb(0x182252)), (1.0, rgb(0x3a2a63))], false);
+            // Far away, and always the same.
+            for n in 0..46u32 {
+                let (x, y) = ((n * 73 % 101) as f32 / 101.0, (n * 47 % 89) as f32 / 89.0);
+                ui.p.circle(r.x + 6.0 + (r.w - 12.0) * x, r.y + 6.0 + (r.h - 12.0) * y, 0.5 + (n % 3) as f32 * 0.35, Color::WHITE.alpha(0.20 + (n % 4) as f32 * 0.10));
+            }
+            let sky = [(K::Net, 0.10, 0.25), (K::Blue, 0.31, 0.14), (K::Sound, 0.50, 0.33), (K::Quiet, 0.71, 0.17), (K::Night, 0.90, 0.33), (K::Dark, 0.80, 0.70), (K::Shot, 0.55, 0.76), (K::Plane, 0.28, 0.66)];
+            let at = |n: usize| (r.x + r.w * sky[n].1, r.y + r.h * sky[n].2);
+            let all: Vec<Key> = sky.iter().map(|s| key(ui, s.0)).collect();
+            for (m, n) in [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 2), (6, 7), (7, 0)] {
+                let both = all[m].on == Some(true) && all[n].on == Some(true);
+                let (p, q) = (at(m), at(n));
+                let w = if both { rgb(0xffe9b0).alpha(0.85) } else { Color::WHITE.alpha(0.22) };
+                ui.p.outline(&[&corners(&[p, q, p])], w, w, if both { 1.6 } else { 1.0 });
+            }
+            for (n, k) in all.into_iter().enumerate() {
+                let (x, y) = at(n);
+                let on = k.on == Some(true);
+                if on {
+                    for (s, o) in [(30.0, 0.10), (24.0, 0.18)] {
+                        ui.p.circle(x, y, s, rgb(0xffe3a0).alpha(o));
+                    }
+                }
+                ui.p.circle(x, y, 18.0, if on { rgb(0xffefc4) } else { rgb(0x2b3566) });
+                ui.p.icon(k.glyph, rect(x - 18.0, y - 18.0, 36.0, 36.0), 15.0, if on { rgb(0x2a2140) } else { Color::WHITE.alpha(0.85) });
+                let name = short(&k.name).to_string();
+                ui.center(&name, rect(x - 40.0, y + 21.0, 80.0, 16.0), 10.8, 500, Color::WHITE.alpha(if on { 0.95 } else { 0.65 }));
+                press(ui, rect(x - 22.0, y - 22.0, 44.0, 44.0), 22.0, k);
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Cidade => {
+            let r = a.cut_top(224.0);
+            a.cut_top(12.0);
+            ui.p.fill_gradient(r, 20.0, &[(0.0, rgb(0x131a3d)), (0.55, rgb(0x5a3a78)), (1.0, rgb(0xe08a63))], false);
+            // The moon is as full as the battery.
+            let (v, ..) = third(ui);
+            let (x, y) = (r.right() - 42.0, r.y + 38.0);
+            ui.p.circle(x, y, 17.0, Color::WHITE.alpha(0.14));
+            ui.p.clip(rect(x - 17.0, y + 17.0 - 34.0 * v, 34.0, 34.0 * v));
+            ui.p.circle(x, y, 17.0, rgb(0xfff4d2));
+            ui.p.unclip();
+            ui.right(&percent(v), rect(x - 78.0, y - 9.0, 54.0, 18.0), 12.0, 650, Color::WHITE.alpha(0.9));
+            ui.text(&st.clock(minutes(st.now)), rect(r.x + 18.0, r.y + 12.0, 120.0, 36.0), 26.0, 650, Color::WHITE);
+            let street = r.bottom() - 28.0;
+            let far = rgb(0x3a2a5e);
+            for (n, h) in [70.0, 96.0, 58.0, 104.0, 80.0, 62.0, 92.0, 74.0, 100.0].into_iter().enumerate() {
+                let w = (r.w - 24.0) / 9.0;
+                ui.p.fill(rect(r.x + 12.0 + n as f32 * w, street - h, w - 6.0, h), 2.0, far.alpha(0.7));
+            }
+            let ks = [K::Net, K::Blue, K::Sound, K::Quiet, K::Plane, K::Night, K::Dark, K::Film];
+            for (n, (k, q)) in ks.into_iter().zip(rect(r.x + 10.0, r.y, r.w - 20.0, r.h).columns(8, 5.0)).enumerate() {
+                let k = key(ui, k);
+                let on = k.on == Some(true);
+                let h = [104.0, 128.0, 92.0, 118.0, 134.0, 98.0, 122.0, 88.0][n];
+                let b = rect(q.x, street - h, q.w, h);
+                ui.p.fill(b, 4.0, if on { rgb(0x2b2350) } else { rgb(0x181633) });
+                ui.p.fill(rect(b.x, b.bottom() - 6.0, b.w, 6.0), 0.0, if on { rgb(0x2b2350) } else { rgb(0x181633) });
+                ui.p.icon(k.glyph, rect(b.x, b.y + 5.0, b.w, 26.0), 16.0, if on { rgb(0xffe08a) } else { Color::WHITE.alpha(0.6) });
+                let rows = ((h - 42.0) / 15.0) as usize;
+                for i in 0..rows {
+                    for (j, w) in rect(b.x + 6.0, b.y + 36.0 + i as f32 * 15.0, b.w - 12.0, 9.0).columns(3, 4.0).into_iter().enumerate() {
+                        // Somebody is always out.
+                        let light = on && (i * 5 + j * 3 + n) % 7 != 0;
+                        ui.p.fill(w, 1.2, if light { rgb(0xffd977) } else { Color::WHITE.alpha(0.08) });
+                    }
+                }
+                // Houses are narrow.
+                let name = if ks[n] == K::Night { "Noite".to_string() } else { short(&k.name).to_string() };
+                snug(ui, &name, rect(q.x - 2.0, street + 6.0, q.w + 4.0, 16.0), 10.5, 600, Color::WHITE.alpha(if on { 1.0 } else { 0.8 }));
+                press(ui, rect(q.x, b.y, q.w, h + 24.0), 6.0, k);
+            }
+            ui.p.fill(rect(r.x, street, r.w, 2.0), 0.0, rgb(0x181633));
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            sliders(ui, &mut a, 30.0, How::Thin);
+        }
+        Control::Aneis => {
+            let mut q = a.cut_top(176.0);
+            a.cut_top(14.0);
+            ui.p.fill(q, 24.0, c.card);
+            let ring = q.cut_left(180.0);
+            let (x, y) = (ring.cx(), ring.cy());
+            let light = brightness(st, ui.ctx);
+            let s = &st.stats;
+            let mid = light.map_or((s.mem_used as f32 / (s.mem_total as f32).max(1.0), g::MEMORY, tr("Memory")), |s| (s.level, g::SUN, tr("Brightness")));
+            let end = third(ui);
+            let sun = rgb(if c.dark { 0xffc65c } else { 0xe08a00 });
+            let all = [(volume_now(st), volume_glyph(st), tr("Volume"), c.accent), (mid.0, mid.1, mid.2, sun), end];
+            for (n, (v, _, _, col)) in all.iter().enumerate() {
+                ui.p.ring(x, y, 69.0 - 20.0 * n as f32, 15.0, *v, *col, col.alpha(0.18));
+            }
+            ui.p.icon(end.1, rect(x - 14.0, y - 14.0, 28.0, 28.0), 16.0, c.text);
+            for (n, ((v, glyph, name, col), r)) in all.into_iter().zip([0.0, 1.0, 2.0].map(|n| rect(q.x + 6.0, q.y + 16.0 + n * 48.0, q.w - 20.0, 48.0))).enumerate() {
+                ui.p.fill(rect(r.x, r.cy() - 15.0, 30.0, 30.0), 10.0, col.alpha(0.20));
+                ui.p.icon(glyph, rect(r.x, r.cy() - 15.0, 30.0, 30.0), 15.0, col);
+                ui.text(&percent(v), rect(r.x + 41.0, r.y + 4.0, r.w - 41.0, 23.0), 17.0, 700, c.text);
+                ui.text(name, rect(r.x + 41.0, r.y + 26.0, r.w - 41.0, 16.0), 11.5, 400, c.dim);
+                let act = if n == 0 { Act::Mute } else { Act::Open(What::Quick(Quick::Power)) };
+                if n != 1 {
+                    ui.spot(rect(r.x - 6.0, r.y + 2.0, r.w + 12.0, 44.0), if n == 0 { "Tirar ou pôr o som" } else { name }, 14.0, act);
+                }
+            }
+            if let Some(mut r) = gauge(&mut a, 62.0) {
+                r.cut_bottom(12.0);
+                modes(ui, r, true);
+            }
+            for (k, q) in [K::Net, K::Blue].into_iter().zip(a.cut_top(58.0).columns(2, GAP)) {
+                let k = key(ui, k);
+                line(ui, q, k, true);
+            }
+            a.cut_top(12.0);
+            sliders(ui, &mut a, 30.0, How::Thin);
+            shorts(ui, a.cut_top(80.0), 48.0, true, &[K::Plane, K::Quiet, K::Dark, K::Night, K::Shot, K::Film]);
+        }
     }
     foot(ui, &mut a);
 }
@@ -1768,6 +2092,78 @@ pub fn sketch(ui: &Ui, pic: Rect, m: Control) {
                 }
             }
             f(row(&mut b, 5.0), 2.5, hot);
+        }
+        Control::Aquario => {
+            for (i, q) in row(&mut b, h * 0.52).columns(3, 4.0).into_iter().enumerate() {
+                f(q, 5.0, dim.alpha(0.18));
+                let k = [hot, rgb(0xffc65c), rgb(0x5fd59a)][i];
+                let one = liquid(&tub(q, 5.0), q.y + q.h * [0.4, 0.25, 0.55][i], 1.6, q.w, 0.1);
+                ui.p.outline(&[&one], k, k.alpha(0.0), 0.1);
+            }
+            dots(b.x + 5.0, b.y + 6.0, 5, (b.w - 10.0) / 4.0, 3.5);
+        }
+        Control::Cassete => {
+            let r = row(&mut b, h * 0.52);
+            f(r, 4.0, rgb(0xf4ecdc));
+            f(rect(r.x, r.y + 5.0, r.w, 4.0), 0.0, hot);
+            let w = rect(r.x + 8.0, r.cy() - 4.0, r.w - 16.0, r.h * 0.42);
+            f(w, w.h / 2.0, rgb(0x1b1a1f));
+            for (x, s) in [(w.x + w.h * 0.6, 0.42), (w.right() - w.h * 0.6, 0.3)] {
+                ui.p.circle(x, w.cy(), w.h * s, rgb(0xefe9dd));
+                ui.p.circle(x, w.cy(), w.h * 0.12, rgb(0x1b1a1f));
+            }
+            f(row(&mut b, 5.0), 2.5, hot);
+            f(row(&mut b, 5.0), 2.5, dim);
+        }
+        Control::Calculadora => {
+            f(row(&mut b, h * 0.22), 3.0, rgb(0xb9f5d0).alpha(0.8));
+            for n in 0..3 {
+                for (i, q) in row(&mut b, (h * 0.78 - 28.0) / 3.0).columns(4, 3.0).into_iter().enumerate() {
+                    f(q, 2.5, if i == 3 || n + i == 0 { hot } else { dim });
+                }
+            }
+        }
+        Control::Jornal => {
+            let (paper, ink) = (rgb(0xf3ead6), rgb(0x24201b));
+            let r = row(&mut b, h * 0.78);
+            f(r, 2.0, paper);
+            f(rect(r.x + 10.0, r.y + 5.0, r.w - 20.0, 5.0), 0.0, ink);
+            f(rect(r.x + 5.0, r.y + 13.0, r.w - 10.0, 1.0), 0.0, ink);
+            for n in 0..4 {
+                for (i, q) in rect(r.x + 5.0, r.y + 18.0 + n as f32 * 7.0, r.w - 10.0, 2.5).columns(2, 5.0).into_iter().enumerate() {
+                    if q.bottom() < r.bottom() - 3.0 {
+                        f(rect(q.x, q.y, q.w * [1.0, 0.8, 0.9][(n + i) % 3], q.h), 0.0, if (n + i) % 3 == 0 { rgb(0xc4302b) } else { ink.alpha(0.45) });
+                    }
+                }
+            }
+        }
+        Control::Constelacao => {
+            let v = [(0.08, 0.3), (0.34, 0.12), (0.52, 0.42), (0.86, 0.22), (0.76, 0.72), (0.3, 0.76)].map(|(x, y)| (b.x + b.w * x, b.y + b.h * y));
+            let k = Color::WHITE.alpha(0.4);
+            ui.p.outline(&[&corners(&v)], k.alpha(0.0), k, 1.0);
+            for (i, (x, y)) in v.into_iter().enumerate() {
+                ui.p.circle(x, y, if i % 2 == 0 { 5.0 } else { 3.5 }, if i % 2 == 0 { rgb(0xffe9b0) } else { hot });
+            }
+        }
+        Control::Cidade => {
+            for (i, q) in b.columns(5, 3.0).into_iter().enumerate() {
+                let tall = b.h * [0.6, 0.9, 0.5, 0.78, 0.66][i];
+                let t = rect(q.x, b.bottom() - tall, q.w, tall);
+                f(t, 1.5, dim.alpha(0.35));
+                for n in 0..((tall - 4.0) / 7.0) as usize {
+                    for (j, w) in rect(t.x + 2.0, t.y + 4.0 + n as f32 * 7.0, t.w - 4.0, 3.5).columns(2, 2.0).into_iter().enumerate() {
+                        f(w, 0.5, if i % 2 == 0 && (n + j) % 3 != 0 { rgb(0xffd977) } else { dim });
+                    }
+                }
+            }
+        }
+        Control::Aneis => {
+            let r = row(&mut b, h * 0.6);
+            let s = r.h / 2.0;
+            for (n, k) in [hot, rgb(0xffc65c), rgb(0x5fd59a)].into_iter().enumerate() {
+                ui.p.ring(r.cx(), r.cy(), s - 3.0 - 6.5 * n as f32, 4.5, [0.7, 0.55, 0.85][n], k, dim.alpha(0.18));
+            }
+            dots(b.x + 5.0, b.y + 6.0, 5, (b.w - 10.0) / 4.0, 3.5);
         }
     }
 }

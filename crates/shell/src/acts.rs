@@ -426,6 +426,37 @@ impl App {
             Act::SweepSort => self.sweep_sort(0, false),
             Act::SweepUndo => self.sweep_undo(),
             Act::SweepTwins => self.sweep_twins(),
+            Act::Fx(f) => {
+                use crate::state::Fx;
+                self.set(|c| match f {
+                    Fx::Open(e) => c.look.fx_open = e,
+                    Fx::Away(e) => c.look.fx_away = e,
+                    Fx::Close(e) => c.look.fx_close = e,
+                    Fx::Catch(e) => c.look.catch = e,
+                });
+                if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == at.monitor) {
+                    match f {
+                        Fx::Open(e) => s.demo(&self.st, self.motion, 0, e),
+                        Fx::Away(e) => s.demo(&self.st, self.motion, 1, e),
+                        Fx::Close(e) => s.demo(&self.st, self.motion, 2, e),
+                        Fx::Catch(_) => {
+                            // Something that is not there comes down to the bar and is taken.
+                            self.playing = Some(Instant::now());
+                            self.after(Tick::Play, 10);
+                        }
+                    }
+                }
+            }
+            Act::WallFind => jobs::choose_wall(&self.link),
+            Act::WallTake(p) => self.take_wall(p),
+            Act::WallFit(f) => {
+                self.set(|c| c.look.fit = f);
+                if !self.run.hands_off {
+                    util::thread("fit wallpaper", move || {
+                        wallpaper::fit(f as u8);
+                    });
+                }
+            }
             Act::Shelf(s) => {
                 self.st.shelf = s;
                 self.dirty |= topic::VIEW;
@@ -783,7 +814,7 @@ impl App {
                     }
                 };
                 self.light(self.st.pal.accent.alpha(0.42), self.motion.sweep());
-                if !self.run.hands_off {
+                if !self.run.hands_off && !self.st.cfg.look.keep_wall {
                     util::thread("set wallpaper", move || {
                         crate::themes::unpack();
                         wallpaper::set(&picture);

@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -68,6 +68,8 @@ pub enum Tick {
     Switcher,
     /// What is carried hangs straight again.
     Sway,
+    /// The next step of an example of how things are taken in.
+    Play,
     Doom,
     /// What came with the update.
     News,
@@ -277,6 +279,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
+    /// Since when it is shown how things are taken in.
+    pub playing: Option<Instant>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
@@ -404,6 +408,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             taking: None,
+            playing: None,
             reveal: false,
             apps_at: None,
             apps_again: vec![],
@@ -429,6 +434,7 @@ impl App {
         crate::puff::HOST.store(a.host, Relaxed);
         smooth_platform::arrive::watch(a.link.post(Msg::Arrive));
         smooth_platform::corners::watch(a.link.post(Msg::Corner));
+        smooth_platform::drags::watch(a.link.post(Msg::Near));
         a.wake_moments();
         a.mind_front();
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -760,6 +766,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Play => self.play_catch(),
             Tick::Look => {
                 self.look_around();
                 self.resized();
@@ -1047,7 +1054,10 @@ impl App {
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drag(h, at) => {
+                self.reach_out(at);
+                self.dragged(h, at)
+            }
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -1505,6 +1515,9 @@ impl App {
                 self.st.filming = true;
                 self.dirty |= topic::VIEW | topic::UPDATE;
             }
+            Msg::WallChosen(p) => self.take_wall(p),
+            Msg::WallFailed => self.say("O Windows não aceitou esta imagem", "Tente outra, em JPG ou PNG"),
+            Msg::Near(at) => self.reach_out(at),
             Msg::Ears(sound, voice) => {
                 if (self.st.cfg.general.film_sound, self.st.cfg.general.film_voice) != (sound, voice) {
                     self.set(|c| (c.general.film_sound, c.general.film_voice) = (sound, voice));
@@ -1514,9 +1527,18 @@ impl App {
                 use crate::film::Filmed;
                 self.st.filming = false;
                 self.dirty |= topic::VIEW | topic::UPDATE;
+                // It can be pasted at once, and is in the list of what was copied.
+                let mut there = false;
+                if let Filmed::Saved(p, _) = &f {
+                    there = clipboard::write(self.link_host(), &clipboard::Clip::Files(vec![p.clone()]));
+                    if self.st.cfg.feeds.clipboard {
+                        self.keep(smooth_core::stash::StashKind::Files(vec![p.clone()]));
+                    }
+                }
+                let hint = if there { "Já dá para colar com Ctrl+V. Clique para assistir" } else { "Clique para assistir" };
                 match f {
-                    Filmed::Saved(p, true) => self.say_to("Gravação salva", "Clique para assistir", To::Play(p)),
-                    Filmed::Saved(p, false) => self.say_to("Gravação salva, mas faltou um dos sons", "Clique para assistir", To::Play(p)),
+                    Filmed::Saved(p, true) => self.say_to("Gravação salva", hint, To::Play(p)),
+                    Filmed::Saved(p, false) => self.say_to("Gravação salva, mas faltou um dos sons", hint, To::Play(p)),
                     Filmed::Unable => self.say("Este Windows não grava vídeo", "Falta o Media Feature Pack, em Recursos opcionais"),
                     Filmed::Failed(e) => self.say("A gravação não funcionou", &format!("Código {e}")),
                 }
@@ -2152,7 +2174,7 @@ impl App {
                 }
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
-            What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Wallpaper) | What::Settings(crate::state::Page::Themes) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2429,7 +2451,8 @@ impl App {
             return;
         }
         let (corner, slow) = if p.window.is_some() { (8.0, 0.85) } else { (7.0, 0.7) };
-        s.part(self.motion, p.r, p.px, corner * s.scale, slow);
+        let how = if p.window.is_some() { self.st.cfg.look.fx_close } else { smooth_core::config::Effect::Poeira };
+        s.part(self.motion, how, p.r, p.px, corner * s.scale, slow);
     }
     /// What depends on the window in front, and on the settings.
     fn mind_front(&self) {
@@ -2461,7 +2484,7 @@ impl App {
     }
     /// Away with a window, as dust. What it looks like is in front of it before it goes.
     pub fn send_away(&mut self, h: isize) {
-        let dusty = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
+        let dusty = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.fx_away != smooth_core::config::Effect::Nenhum && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         if dusty && self.st.active == h && self.sending.is_empty() {
             let shot = wins::frame(h).and_then(|(r, _)| self.screens.iter().position(|s| s.holds(r)).map(|n| (n, r))).and_then(|(n, r)| Some((n, r, self.screens[n].behind(r)?)));
             if let Some((n, r, px)) = shot {
@@ -2486,7 +2509,7 @@ impl App {
     }
     fn forms(&self) -> bool {
         let l = &self.st.cfg.look;
-        self.motion.rich() && !self.game && !self.run.hands_off && l.gather && l.dust != smooth_core::config::Dust::Nada
+        self.motion.rich() && !self.game && !self.run.hands_off && l.fx_open != smooth_core::config::Effect::Nenhum && l.dust != smooth_core::config::Dust::Nada
     }
     /// To the front with a window. One that is minimised comes together out of its icon first: what is behind it stays
     /// in front of it until then.
@@ -2546,12 +2569,61 @@ impl App {
             }
         }
     }
+    /// A picture of the user's own on the desktop.
+    pub fn take_wall(&mut self, p: String) {
+        let to = p.clone();
+        self.set(|c| {
+            c.look.walls.retain(|w| *w != to);
+            c.look.walls.insert(0, to);
+            c.look.walls.truncate(12);
+        });
+        self.light(self.st.pal.accent.alpha(0.42), self.motion.sweep());
+        let fit = self.st.cfg.look.fit as u8;
+        if !self.run.hands_off {
+            let link = self.link.clone();
+            util::thread("set wallpaper", move || {
+                wallpaper::fit(fit);
+                if !wallpaper::set(&p) {
+                    link.send(Msg::WallFailed);
+                }
+            });
+        }
+    }
+    /// An icon that is not there comes to the bar, waits before it, and goes in.
+    fn play_catch(&mut self) {
+        let Some(from) = self.playing else { return };
+        let t = from.elapsed().as_secs_f32();
+        let here = self.here();
+        let Some(s) = self.screens.iter_mut().find(|s| s.m.id == here) else { return };
+        let Some(r) = s.surface(Slot::Bar(Island::Apps)).map(|b| b.rect) else { return };
+        let k = s.scale;
+        let up = r.cy() > s.ctx.h / 2.0;
+        // Down in a second, a little back and forth, and in.
+        let u = (t / 0.9).min(1.0);
+        let far = 190.0 - 128.0 * u * u * (3.0 - 2.0 * u) + if t > 0.9 { ((t - 0.9) * 6.0).sin() * 7.0 } else { 0.0 };
+        let y = if up { r.y - far } else { r.bottom() + far };
+        let at = (s.m.x as f32 + r.cx() * k, s.m.y as f32 + y * k);
+        s.reach_for(&self.st, self.motion, Some(at), 34.0, false);
+        if t > 1.7 {
+            self.playing = None;
+            return s.gulp(self.motion);
+        }
+        self.after(Tick::Play, 8);
+    }
+    /// A file from Windows is on its way over the screens.
+    fn reach_out(&mut self, at: Option<(i32, i32)>) {
+        for s in &mut self.screens {
+            s.reach_for(&self.st, self.motion, at.map(|(x, y)| (x as f32, y as f32)), 40.0, false);
+        }
+    }
     /// Pictures of what may be closed are only taken when somebody will see them.
     fn mind_parting(&self) {
         use std::sync::atomic::Ordering::Relaxed;
         let on = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         smooth_platform::parting::ON.store(on, Relaxed);
         smooth_platform::arrive::ON.store(self.forms(), Relaxed);
+        let reach = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.desk.on && self.st.cfg.look.catch != smooth_core::config::Catch::Nenhum;
+        smooth_platform::drags::ON.store(reach, Relaxed);
     }
     /// A window that was made larger or smaller at one go leaves a trace of glass.
     fn resized(&mut self) {

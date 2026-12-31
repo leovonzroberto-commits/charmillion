@@ -52,6 +52,8 @@ pub struct Thing {
     id: String,
     /// The folder it is in.
     from: Option<usize>,
+    /// It was on the bar before: there it only goes back.
+    bar: bool,
     look: std::rc::Rc<smooth_compose::Bitmap>,
 }
 /// The size of what hangs on the pointer.
@@ -61,6 +63,8 @@ const THING: f32 = 68.0;
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
+/// How far from the bar an icon comes off it.
+const LEAVES: f32 = 46.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
@@ -195,7 +199,19 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(id, _) => {
+                // Pulled off the bar it can go into a folder.
+                let off = self.screens[n].surface(Slot::Bar(Island::Apps)).is_some_and(|s| (y - s.rect.cy()).abs() > s.rect.h / 2.0 + LEAVES);
+                if off && self.st.cfg.desk.on && !self.st.cfg.desk.folders.is_empty() {
+                    let id = id.clone();
+                    if let Some(look) = self.look_of(n, &id) {
+                        self.drop_app(n, &id);
+                        self.grab = Grab::Thing(Thing { id, from: None, bar: true, look });
+                        return self.hang_thing();
+                    }
+                }
+                self.drag_app(n, x)
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -231,6 +247,14 @@ impl App {
             Some(Act::Open(What::Menu(Menu::StartApp(id)))) => (id, None),
             _ => return false,
         };
+        let Some(look) = self.look_of(n, &id) else { return false };
+        self.feel(n, slot, place, None);
+        self.point(n, None);
+        self.grab = Grab::Thing(Thing { id, from, bar: false, look });
+        true
+    }
+    /// What hangs on the pointer for an app or a file.
+    fn look_of(&self, n: usize, id: &str) -> Option<std::rc::Rc<smooth_compose::Bitmap>> {
         let scale = self.screens[n].scale;
         let px = (THING * scale).ceil() as u32;
         let (st, monitor) = (&self.st, self.st.monitor);
@@ -239,19 +263,18 @@ impl App {
             let mut ui = crate::ui::Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w: THING, h: THING });
             let c = ui.c;
             ui.p.fill(a, 19.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
-            crate::views::folder::icon(&mut ui, &id, a.center(44.0, 44.0));
+            crate::views::folder::icon(&mut ui, id, a.center(44.0, 44.0));
             ui.out = Default::default();
         });
-        let Ok(bgra) = drawn else { return false };
-        self.feel(n, slot, place, None);
-        self.point(n, None);
-        self.grab = Grab::Thing(Thing { id, from, look: smooth_compose::Bitmap::new(px, px, bgra) });
-        true
+        Some(smooth_compose::Bitmap::new(px, px, drawn.ok()?))
     }
     fn hang_thing(&mut self) {
         let Grab::Thing(t) = &self.grab else { return };
         for s in &mut self.screens {
             let _ = s.hold(self.motion, &t.look, (THING, THING), self.last, 0.0);
+            // It hangs above the pointer.
+            let at = (self.last.0 as f32, self.last.1 as f32 - THING * 0.36 * s.scale);
+            s.reach_for(&self.st, self.motion, Some(at), 44.0, false);
         }
     }
     /// It is let go of: over a folder it goes in there, over the desktop it leaves the one it was in.
@@ -259,8 +282,19 @@ impl App {
         let over = self.screens[n].hit(&self.st, x, y);
         let tile = if over.is_some() { None } else { self.screens[n].desk.as_ref().and_then(|d| d.folder_at(x, y)) };
         let gently = tile.is_some();
+        let on_bar = matches!(over, Some((Slot::Bar(Island::Apps), _))) && self.st.cfg.bar.model != smooth_core::config::Model::Lateral;
+        let pin = if on_bar { self.app_of(&t.id) } else { None };
         for s in &mut self.screens {
-            s.let_go(self.motion, gently);
+            s.let_go(self.motion, gently || pin.is_some());
+            if gently || pin.is_some() { s.gulp(self.motion) } else { s.reach_for(&self.st, self.motion, None, 0.0, false) }
+        }
+        if on_bar {
+            match pin {
+                _ if t.bar => {}
+                Some(id) => self.pin_here(id),
+                None => self.say("Só aplicativos ficam na barra", "Arquivos ficam nas pastas da área de trabalho"),
+            }
+            return;
         }
         let id = t.id;
         match (over, tile, t.from) {
@@ -299,6 +333,25 @@ impl App {
             (None, None, None) => {}
         }
         self.dirty |= topic::VIEW;
+    }
+
+    /// The app something stands for: itself, or the one a shortcut has the name of.
+    fn app_of(&self, id: &str) -> Option<String> {
+        if let Some(a) = self.st.app(id) {
+            return Some(a.id.clone());
+        }
+        let name = util::file_stem(id).to_lowercase();
+        self.st.apps.iter().find(|a| !name.is_empty() && a.name.to_lowercase() == name).map(|a| a.id.clone())
+    }
+    fn pin_here(&mut self, id: String) {
+        let name = self.st.app_name(&id);
+        let mut v = self.st.pins().to_vec();
+        if v.contains(&id) {
+            return self.say("Já está na barra", &name);
+        }
+        v.push(id);
+        self.set(|c| c.bar.pins = Some(v));
+        self.dirty |= topic::APPS;
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -669,6 +722,7 @@ impl App {
             Grab::Thing(_) => {
                 for s in &mut self.screens {
                     s.let_go(self.motion, false);
+                    s.reach_for(&self.st, self.motion, None, 0.0, false);
                 }
             }
             Grab::Window => {
@@ -745,6 +799,12 @@ impl App {
             self.poke(&id, Poke::Lean(lean));
             self.after(Tick::Sway, 90);
         }
+        // The bar swells where it is.
+        if let Some(r) = self.screens[n].surface(Slot::Bar(Island::Apps)).map(|s| s.rect) {
+            let s = &mut self.screens[n];
+            let at = (s.m.x as f32 + x * s.scale, s.m.y as f32 + r.cy() * s.scale);
+            s.reach_for(&self.st, self.motion, Some(at), r.h / 2.0 + 10.0, true);
+        }
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
@@ -760,6 +820,7 @@ impl App {
     }
     fn drop_app(&mut self, n: usize, id: &str) {
         self.cancel(Tick::Sway);
+        self.screens[n].reach_for(&self.st, self.motion, None, 0.0, true);
         self.poke(id, Poke::Land);
         self.wave_from_icon(n, id);
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
@@ -1508,6 +1569,18 @@ impl App {
         use smooth_core::stash::StashKind;
         if self.dropped_on_desk(h, &files) {
             return;
+        }
+        // Programs that are dropped where the programs are stay there.
+        if let Some(n) = self.index(h).filter(|_| !files.is_empty()) {
+            let (sx, sy) = util::cursor();
+            let (x, y) = self.screens[n].desktop_point(sx, sy);
+            if matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Apps), _))) {
+                let apps: Vec<String> = files.iter().filter_map(|f| self.app_of(f)).collect();
+                if !apps.is_empty() {
+                    self.screens[n].gulp(self.motion);
+                    return apps.into_iter().for_each(|a| self.pin_here(a));
+                }
+            }
         }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));

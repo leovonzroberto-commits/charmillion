@@ -107,7 +107,11 @@ fn axis(m: Model, i: Island) -> f32 {
         (Model::Berco, Island::Pill) => 57.0,
         (Model::Onda | Model::Cockpit, Island::Pill) => 36.0,
         (Model::Arco, Island::Pill) => 47.0,
-        (Model::Arco | Model::Onda | Model::Berco | Model::Cockpit, _) => 29.0,
+        (Model::Escada, Island::Pill) => 45.0,
+        (Model::Fita, Island::Pill) => 41.0,
+        (Model::Fita, _) => 31.0,
+        (Model::Ponte, Island::Pill) => 40.0,
+        (Model::Arco | Model::Onda | Model::Berco | Model::Cockpit | Model::Mare | Model::Ponte | Model::Escada, _) => 29.0,
         (Model::Canto, Island::Apps) => 38.0,
         (Model::Canto, _) => 97.0,
         (Model::Letras, _) => 29.0,
@@ -142,7 +146,8 @@ pub fn reach(st: &State) -> f32 {
         Model::Sobrado => 126.0,
         Model::Berco => 94.0,
         Model::Onda | Model::Cockpit => 80.0,
-        Model::Pomar => 78.0,
+        Model::Escada => 92.0,
+        Model::Pomar | Model::Fita | Model::Ponte | Model::Nuvem => 78.0,
         _ => 76.0,
     }
 }
@@ -166,7 +171,9 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     }
     let item = |c: Ctx, i: Island| Item { kind: i, w: bar::size(st, sh, c, i).0 };
     // Everything side by side, instead of at the ends.
-    let close = matches!(model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas);
+    let close = matches!(model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Ingresso);
+    // Drops, and the parts of a ticket, are further from each other.
+    let necks = matches!(model, Model::Gotas | Model::Ingresso);
     let between = match model {
         Model::Bolhas => 12.0,
         Model::Console => 26.0,
@@ -197,7 +204,7 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     let n = st.tasks_on(ctx.monitor).len();
     let room = match model {
         Model::Topo => ctx.w - 2.0 * SIDE - 40.0 - long(&right),
-        _ if close => ctx.w - 2.0 * SIDE - 60.0 - 2.0 * between - if model == Model::Gotas { 2.0 * NECK } else { 0.0 } - pill.w.max(200.0) - long(&right),
+        _ if close => ctx.w - 2.0 * SIDE - 60.0 - 2.0 * between - if necks { 2.0 * NECK } else { 0.0 } - pill.w.max(200.0) - long(&right),
         // In the middle of the screen the longer side counts twice.
         Model::Central | Model::Classica => ctx.w - 2.0 * (SIDE + GAP + wide.max(long(&right))),
         _ => half,
@@ -207,7 +214,7 @@ fn glass(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     let cx = ctx.w / 2.0;
     let line = |all: Vec<Item<Island>>| -> Vec<Placed<Island>> {
         // Drops leave room for what holds them together.
-        let after = |i: Island| if model == Model::Gotas && matches!(i, Island::Apps | Island::Pill) { NECK } else { between };
+        let after = |i: Island| if necks && matches!(i, Island::Apps | Island::Pill) { NECK } else { between };
         let total = all.iter().map(|i| i.w + after(i.kind)).sum::<f32>() - between;
         // The glass is wider than what lies on it.
         let edge = SIDE + 12.0;
@@ -279,6 +286,9 @@ fn apart(m: Model) -> f32 {
         Model::Berco => 66.0,
         Model::Contorno => 34.0,
         Model::Arco => 24.0,
+        Model::Escada => 104.0,
+        Model::Mare | Model::Hexagono | Model::Fita | Model::Ponte => 48.0,
+        Model::Nuvem => 40.0,
         _ => 0.0,
     }
 }
@@ -652,6 +662,115 @@ pub fn trio(model: Model, [a, p, c]: [(f32, f32); 3], w: f32) -> Vec<Vec<Pen>> {
             let side = |x: f32, d: f32, end: f32| Path::at(end, OUT).to(end, up).to(x + d * (12.0 + lean - 6.0), up).to(x + d * (12.0 + lean), up - 7.0).to(x + d * 12.0, OUT).0;
             let mid = Path::at(p.0 - 12.0 - lean * 1.25, OUT).to(p.0 - 12.0, top - 7.0).to(p.0 - 5.0, top).to(p.1 + 5.0, top).to(p.1 + 12.0, top - 7.0).to(p.1 + 12.0 + lean * 1.25, OUT).0;
             vec![side(a.1, 1.0, OUT), mid, side(c.0, -1.0, w - OUT)]
+        }
+        Model::Mare => {
+            // Thin where nothing lies on it, and climbing around what does.
+            let film = 9.0;
+            let mut v = Path::at(-90.0, OUT).to(-90.0, film);
+            for (l, r) in [a, p, c].map(|s| (s.0 - 9.0, s.1 + 9.0)) {
+                v = v
+                    .to(l - 46.0, film)
+                    .curve((l - 20.0, film), (l - 7.0, 13.0), (l - 6.0, 28.0))
+                    .curve((l - 5.0, 48.0), (l + 6.0, 61.0), (l + 30.0, 61.0))
+                    .to(r - 30.0, 61.0)
+                    .curve((r - 6.0, 61.0), (r + 5.0, 48.0), (r + 6.0, 28.0))
+                    .curve((r + 7.0, 13.0), (r + 20.0, film), (r + 46.0, film));
+            }
+            let mut out = vec![v.to(w + 90.0, film).to(w + 90.0, OUT).0];
+            // Drops that have jumped off.
+            for (l, r) in [(a.1, p.0), (p.1, c.0)] {
+                if r - l > 190.0 {
+                    let m = (l + r) / 2.0;
+                    for (x, up, q) in [(m - 15.0, 30.0, 6.5), (m + 7.0, 40.0, 4.0), (m + 20.0, 24.0, 5.0)] {
+                        out.push(boxed(x - q, x + q, up - q, up + q, q));
+                    }
+                }
+            }
+            out
+        }
+        Model::Nuvem => [a, p, c]
+            .map(|s| {
+                let (l, r, q) = (s.0 - 14.0, s.1 + 14.0, 21.0);
+                let (from, to) = (l + 10.0, r - 10.0);
+                let n = ((to - from) / 58.0).round().max(2.0) as usize;
+                let d = (to - from) / n as f32;
+                let mut v = Path::at(l + q, 8.0).curve((l + 5.0, 8.0), (l - 4.0, 20.0), (l - 2.0, 33.0)).curve((l - 1.0, 43.0), (l + 2.0, 50.0), (from, 54.0));
+                for i in 0..n {
+                    // Not all of them are as high.
+                    let up = [72.0, 79.0, 74.0][i % 3];
+                    let x = from + i as f32 * d;
+                    v = v.curve((x + d * 0.12, up), (x + d * 0.88, up), (x + d, 54.0));
+                }
+                v.curve((r - 2.0, 50.0), (r + 1.0, 43.0), (r + 2.0, 33.0)).curve((r + 4.0, 20.0), (r - 5.0, 8.0), (r - q, 8.0)).0
+            })
+            .into(),
+        Model::Hexagono => [a, p, c]
+            .map(|s| {
+                let (l, r) = (s.0 - 4.0, s.1 + 4.0);
+                Path::at(l, 60.0).to(r, 60.0).to(r + 20.0, 34.0).to(r, 8.0).to(l, 8.0).to(l - 20.0, 34.0).0
+            })
+            .into(),
+        Model::Fita => {
+            let side = |l: f32, r: f32, d: f32| {
+                // `d`: 1 where the notch is at the left end.
+                let (tail, tip) = if d > 0.0 { (l - 22.0, r + 10.0) } else { (r + 22.0, l - 10.0) };
+                Path::at(tail, 8.0).to(tail + d * 15.0, 31.0).to(tail, 54.0).to(tip, 54.0).to(tip + d * 15.0, 31.0).to(tip, 8.0).0
+            };
+            vec![side(a.0, a.1, 1.0), boxed(p.0 - 14.0, p.1 + 14.0, 12.0, 70.0, 9.0), side(c.0, c.1, -1.0)]
+        }
+        Model::Ingresso => {
+            let (l, r, low, up, q, s) = (a.0 - 16.0, c.1 + 16.0, 8.0, 60.0, 14.0, 9.0);
+            let k = s * 0.56;
+            let at = [(a.1 + p.0) / 2.0, (p.1 + c.0) / 2.0];
+            let mut v = Path::at(l + q, up);
+            for m in at {
+                v = v.to(m - s, up).curve((m - s, up - k), (m - k, up - s), (m, up - s)).curve((m + k, up - s), (m + s, up - k), (m + s, up));
+            }
+            v = v.to(r - q, up).curve((r - q * 0.45, up), (r, up - q * 0.45), (r, up - q)).to(r, low + q).curve((r, low + q * 0.45), (r - q * 0.45, low), (r - q, low));
+            for m in at.into_iter().rev() {
+                v = v.to(m + s, low).curve((m + s, low + k), (m + k, low + s), (m, low + s)).curve((m - k, low + s), (m - s, low + k), (m - s, low));
+            }
+            let mut out = vec![v.to(l + q, low).curve((l + q * 0.45, low), (l, low + q * 0.45), (l, low + q)).to(l, up - q).curve((l, up - q * 0.45), (l + q * 0.45, up), (l + q, up)).0];
+            // Where it is torn.
+            for m in at {
+                for y in [23.0, 32.0, 41.0] {
+                    out.push(Path::at(m - 1.0, y).to(m + 1.0, y).to(m + 1.0, y + 4.5).to(m - 1.0, y + 4.5).0);
+                }
+            }
+            out
+        }
+        Model::Ponte => {
+            let (up, top) = (59.0, 71.0);
+            let deck = Path::at(OUT, OUT).to(OUT, up).to(p.0 - 30.0, up).to(p.0 - 20.0, top).to(p.1 + 20.0, top).to(p.1 + 30.0, up).to(w - OUT, up).to(w - OUT, OUT).0;
+            let mut out = vec![deck];
+            for (l, r) in [(a.1 + 16.0, p.0 - 24.0), (p.1 + 24.0, c.0 - 16.0)] {
+                let n = ((r - l) / 92.0).round().clamp(0.0, 9.0) as usize;
+                if n == 0 {
+                    continue;
+                }
+                let d = (r - l) / n as f32;
+                for i in 0..n {
+                    let (x, e) = (l + i as f32 * d + 6.0, l + (i + 1) as f32 * d - 6.0);
+                    let m = (x + e) / 2.0;
+                    out.push(Path::at(x, OUT).to(x, 14.0).curve((x, 34.0), (m - (m - x) * 0.55, 46.0), (m, 46.0)).curve((m + (e - m) * 0.55, 46.0), (e, 34.0), (e, 14.0)).to(e, OUT).0);
+                }
+            }
+            out
+        }
+        Model::Escada => {
+            let (low, step, deep) = (58.0, 9.5, 26.0);
+            let mut v = Path::at(OUT, OUT).to(OUT, low);
+            let l = p.0 - 16.0 - 2.0 * deep;
+            for n in 0..3 {
+                let (x, y) = (l + n as f32 * deep, low + n as f32 * step);
+                v = v.to(x, y).to(x, y + step);
+            }
+            let r = p.1 + 16.0;
+            for n in (0..3).rev() {
+                let (x, y) = (r + (2 - n) as f32 * deep, low + n as f32 * step);
+                v = v.to(x, y + step).to(x, y);
+            }
+            vec![v.to(w - OUT, low).to(w - OUT, OUT).0]
         }
         Model::Contorno => [a, p, c].map(|s| boxed(s.0 - 9.0, s.1 + 9.0, 8.0, 60.0, 20.0)).into(),
         _ => vec![],

@@ -13,6 +13,8 @@ pub mod codes;
 pub mod config;
 pub mod date;
 pub mod dust;
+pub mod effect;
+pub mod goo;
 pub mod edit;
 pub mod feeds;
 pub mod i18n;

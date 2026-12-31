@@ -23,6 +23,8 @@ macro_rules! looks {
 pub const ALL: &[Look] = looks! {
     "classico-dia", "Clássico claro", "Jeito do Windows, com tudo nosso", false, "#0a5bb5", 0.80, Classica;
     "classico-noite", "Clássico escuro", "Jeito do Windows, com tudo nosso", true, "#6cc4ff", 0.74, Classica;
+    "liquido", "Líquido", "Tinta que escorre e brilha, maré", true, "#7fe3ff", 0.60, Mare;
+    "origami", "Origami", "Papel dobrado em tons claros, fita", false, "#b0416a", 0.76, Fita;
     "fluido", "Fluido", "Cores que se misturam, gotas", true, "#ffb38a", 0.60, Gotas;
     "cristal", "Cristal", "Facetas em violeta, bolhas", true, "#f3b0ff", 0.62, Bolhas;
     "cubos", "Cubos", "Blocos em 3D, trilho", true, "#8fe6cf", 0.64, Trilho;
@@ -59,6 +61,10 @@ pub const ALL: &[Look] = looks! {
 
 fn dir() -> PathBuf {
     util::data_dir().join("temas")
+}
+/// Where the pictures of the themes are.
+pub fn folder() -> PathBuf {
+    dir()
 }
 impl Look {
     pub fn file(&self) -> PathBuf {

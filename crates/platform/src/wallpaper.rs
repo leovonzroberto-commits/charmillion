@@ -78,6 +78,11 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
     Pixels { w, h, bgra: out }
 }
 
+/// How it fills the screen: 0 filled, 1 all of it, 2 stretched, 3 in the middle as large as it is.
+pub fn fit(how: u8) -> bool {
+    let p = [DWPOS_FILL, DWPOS_FIT, DWPOS_STRETCH, DWPOS_CENTER][how as usize & 3];
+    unsafe { desktop().and_then(|d| d.SetPosition(p)).is_ok() }
+}
 pub fn set(path: &str) -> bool {
     unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() }
 }

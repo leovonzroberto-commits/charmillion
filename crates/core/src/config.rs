@@ -27,7 +27,9 @@ choice!(
     /// a notch at the other edge. `Gotas`: three drops that hold on to each other. `Onda`: a band that swells under the islands.
     /// `Berco`: a band with a hollow for the pill. `Arco`: its upper edge is one wide arch. `Cockpit`: three pieces with
     /// slanting ends. `Contorno`: only lines of light. `Sobrado`: two rows in one piece. `Trilho`: islands on a rail.
-    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar, Gotas, Onda, Berco, Arco, Cockpit, Contorno, Sobrado, Trilho, Classica }
+    /// `Mare`: a liquid that climbs around the islands. `Nuvem`: three clouds. `Hexagono`: three long hexagons. `Fita`: ribbons.
+    /// `Ingresso`: a ticket to tear at two places. `Ponte`: a bridge on arches. `Escada`: steps up to the pill.
+    Model { Vidro, Horizonte, Doca, Aba, Faixa, Central, Blocos, Livre, Degrau, Topo, Moldura, Lateral, Bolhas, Console, Canto, Letras, Pomar, Gotas, Onda, Berco, Arco, Cockpit, Contorno, Sobrado, Trilho, Classica, Mare, Nuvem, Hexagono, Fita, Ingresso, Ponte, Escada }
 );
 choice!(
     /// Where a bar that does not fill the screen goes. `Lateral` and `Canto` take `Center` for the left.
@@ -66,20 +68,32 @@ choice!(
 // What turns into dust when it is closed.
 choice!(Dust { Tudo, Janelas, Nada });
 choice!(
+    /// How a picture fills the desktop.
+    Fit { Preencher, Inteira, Esticar, Centro }
+);
+choice!(
+    /// How a folder or the bar reaches for what is dragged to it.
+    Catch { Liquido, Bolha, Boca, Dedos, Ondas, Colina, Elastico, Nenhum }
+);
+choice!(
+    /// How a window comes and goes.
+    Effect { Poeira, Genio, Liquido, Zoom, Estilhacos, Pixels, Persiana, Giro, Redemoinho, Tv, Cortina, Nenhum }
+);
+choice!(
     /// How many icons a folder on the desktop shows without being opened: 3×3, 4×4 or 2×2.
     FolderSize { Big, Huge, Small }
 );
 choice!(
     /// How the battery is drawn.
-    Cell { Lado, Dentro, Pilula, Anel, Esfera, Carinha, EmPe, Degraus, Ponteiro, Simbolo }
+    Cell { Lado, Dentro, Pilula, Anel, Esfera, Carinha, EmPe, Degraus, Ponteiro, Simbolo, Liquida, Gota, Frasco, Tubo, Lava, Coracao, Broto, Blocos }
 );
 choice!(
     /// How Wi-Fi is drawn on the bar.
-    Waves { Padrao, Barras, Arcos, Leque, Pontos, Anel, Pilha, Antena }
+    Waves { Padrao, Barras, Arcos, Leque, Pontos, Anel, Pilha, Antena, Liquido, Triangulo, Radar, Globo, Roteador, Satelite, Onda, Losango, Petalas, Setas }
 );
 choice!(
     /// How the volume is drawn on the bar.
-    Loud { Padrao, Ondas, Equalizador, Botao, Nota, Caixa, Coluna, Fone }
+    Loud { Padrao, Ondas, Equalizador, Botao, Nota, Caixa, Coluna, Fone, Liquido, Cunha, Pulso, Disco, Megafone, Teclas, Radio, Fita, Linha, Pontos }
 );
 choice!(
     /// When the bar leaves by itself.
@@ -146,7 +160,7 @@ impl Model {
     /// That piece is no rounded box.
     pub fn drawn(self) -> bool {
         use Model::*;
-        matches!(self, Degrau | Moldura | Gotas | Onda | Berco | Arco | Cockpit | Contorno)
+        matches!(self, Degrau | Moldura | Gotas | Onda | Berco | Arco | Cockpit | Contorno | Mare | Nuvem | Hexagono | Fita | Ingresso | Ponte | Escada)
     }
 }
 
@@ -329,6 +343,13 @@ pub enum Control {
     RaioX,
     Bilhetes,
     Janela,
+    Aquario,
+    Cassete,
+    Calculadora,
+    Jornal,
+    Constelacao,
+    Cidade,
+    Aneis,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -353,6 +374,16 @@ pub struct Look {
     pub dust: Dust,
     /// What opens comes together out of dust.
     pub gather: bool,
+    /// How windows and panels open, how a window goes into its icon, and how they are closed.
+    pub fx_open: Effect,
+    pub fx_away: Effect,
+    pub fx_close: Effect,
+    pub catch: Catch,
+    /// Pictures the user has chosen for the desktop, the newest first.
+    pub walls: Vec<String>,
+    /// A theme leaves the picture of the desktop alone.
+    pub keep_wall: bool,
+    pub fit: Fit,
     pub marquee: bool,
     pub album_colour: bool,
     /// The edge of the glass in the accent colour.
@@ -568,6 +599,13 @@ impl Default for Look {
             album_colour: true,
             rim: false,
             hue: Hue::Neutral,
+            fx_open: Effect::Poeira,
+            fx_away: Effect::Poeira,
+            fx_close: Effect::Poeira,
+            catch: Catch::Liquido,
+            walls: vec![],
+            keep_wall: false,
+            fit: Fit::Preencher,
             gallery: String::new(),
             mine: Mine::default(),
         }
@@ -854,6 +892,10 @@ impl Config {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
+        }
+        // It had a switch of its own before there were others to choose from.
+        if !std::mem::replace(&mut self.look.gather, true) {
+            self.look.fx_open = Effect::Nenhum;
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };

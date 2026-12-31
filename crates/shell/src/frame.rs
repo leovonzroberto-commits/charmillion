@@ -180,6 +180,12 @@ impl App {
 pub fn columns(w: f32, each: f32) -> usize {
     ((w / each).round() as usize).max(1)
 }
+/// The same for `n` things: a little more or fewer of them side by side, if that leaves no gap in the last row.
+pub fn even(w: f32, each: f32, n: usize) -> usize {
+    let best = columns(w, each);
+    let near = |c: usize| (w / c as f32 / each - 1.0).abs();
+    (1..=n).filter(|c| n % c == 0 && w / *c as f32 >= each * 0.8 && w / *c as f32 <= each * 1.4).min_by(|a, b| near(*a).total_cmp(&near(*b))).unwrap_or(best)
+}
 /// The size of one of these windows, if it is not its usual one.
 pub fn size(st: &State, ctx: Ctx, w: &What) -> Option<(f32, f32)> {
     kept(st, ctx, w).map(|r| (r.w, r.h))

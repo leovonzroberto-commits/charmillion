@@ -107,6 +107,10 @@ pub struct Glass {
     lifted: Cell<f32>,
     bare: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
+    /// Its two outlines as a rounded box, which it has unless something draws it out of shape: that of its body and
+    /// that of the line around it. The second of each is the other shape.
+    outlines: [(CompositionRoundedRectangleGeometry, CompositionPathGeometry); 2],
+    warped: Cell<bool>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
     /// What makes it look thick: the light in its edge and on its top, and where the pointer is.
@@ -118,15 +122,20 @@ struct Wet {
     spot: SpriteVisual,
     reach: f32,
     lit: Cell<bool>,
+    /// The lines in the edge, how far inside each of them is, and its two shapes.
+    lines: Vec<(CompositionSpriteShape, f32, CompositionRoundedRectangleGeometry, CompositionPathGeometry)>,
 }
 
+/// All it covers: the box, and as far as it is drawn out on each side.
+const WIDE_AT: &str = "Vector3(g.px - g.w * g.ax - g.el, g.py - g.h * g.ay - g.et, 0)";
+const WIDE: &str = "Vector2(g.w + g.el + g.er, g.h + g.et + g.eb)";
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
+        for n in NAMES.iter().chain(&[h!("ax"), h!("ay"), h!("el"), h!("et"), h!("er"), h!("eb")]) {
             props.InsertScalar(n, 0.0)?;
         }
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
@@ -136,8 +145,8 @@ impl Glass {
         };
         const POS: &str = "Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)";
         let pos2 = expr(&HSTRING::from(POS))?;
-        let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
+        let (wide_at, wide) = (expr(&HSTRING::from(WIDE_AT))?, expr(&HSTRING::from(WIDE))?);
         let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
@@ -152,8 +161,8 @@ impl Glass {
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         for v in [&backdrop, &tint] {
-            v.StartAnimation(h!("Offset"), &pos3)?;
-            v.StartAnimation(h!("Size"), &size)?;
+            v.StartAnimation(h!("Offset"), &wide_at)?;
+            v.StartAnimation(h!("Size"), &wide)?;
             body.Children()?.InsertAtTop(v)?;
         }
         let content = c.CreateContainerVisual()?;
@@ -193,6 +202,8 @@ impl Glass {
             lifted: Cell::new(0.0),
             bare: Cell::new(false),
             fade_until: Cell::new(None),
+            outlines: [(geo, c.CreatePathGeometry()?), (line, c.CreatePathGeometry()?)],
+            warped: Cell::new(false),
             frost: RefCell::new(None),
             wet: RefCell::new(None),
         })
@@ -266,8 +277,8 @@ impl Glass {
             self.backdrop.SetOffset(Vector3::default())?;
             self.backdrop.SetSize(self.rim.Size()?)?;
         } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            self.backdrop.StartAnimation(h!("Offset"), &expr(&HSTRING::from(WIDE_AT))?)?;
+            self.backdrop.StartAnimation(h!("Size"), &expr(&HSTRING::from(WIDE))?)?;
         }
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
@@ -318,6 +329,7 @@ impl Glass {
             (3.0 * k, 2.4 * k, slope((1.0, 1.0), &[(0.0, white.alpha(0.38)), (0.24, white.alpha(0.05)), (0.72, white.alpha(0.02)), (1.0, white.alpha(0.26))])?),
             (1.3 * k, 0.8 * k, slope((1.0, 1.0), &[(0.0, white.alpha(0.90)), (0.22, white.alpha(0.18)), (0.70, white.alpha(0.08)), (1.0, white.alpha(0.62))])?),
         ];
+        let mut kept = vec![];
         for (thick, i, brush) in lines {
             let g = c.CreateRoundedRectangleGeometry()?;
             for (n, e) in [
@@ -331,6 +343,7 @@ impl Glass {
             shape.SetStrokeThickness(thick)?;
             shape.SetStrokeBrush(&brush)?;
             edge.Shapes()?.Append(&shape)?;
+            kept.push((shape, i, g, c.CreatePathGeometry()?));
         }
         let top = c.CreateSpriteVisual()?;
         top.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
@@ -355,7 +368,7 @@ impl Glass {
             edge.SetOpacity(0.0)?;
             top.SetOpacity(0.0)?;
         }
-        self.wet.replace(Some(Wet { edge, top, spot, reach, lit: Cell::new(false) }));
+        self.wet.replace(Some(Wet { edge, top, spot, reach, lit: Cell::new(false), lines: kept }));
         Ok(())
     }
     /// The pointer is here, or no longer on it.
@@ -393,6 +406,73 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         go(&self.root, h!("Scale.X"), Some(1.0 + 0.07 * k), 1.0, on, Duration::ZERO)?;
         go(&self.root, h!("Scale.Y"), Some(1.0 - 0.12 * k), 1.0, on.map(|s| Spring::new(s.omega * 1.3, s.zeta * 0.8)), Duration::ZERO)
+    }
+
+    /// Take another shape: the box and what `more` says it has gained, that far inside of its edge. All of it goes along,
+    /// the glass, the light in its edge and what is cut off at it. `area` is the part of the screen it reaches to.
+    pub fn warp(&self, area: Rect, more: &dyn Fn(f32) -> Vec<Vec<(f32, f32)>>) -> Result<()> {
+        let s = self.shape(Instant::now());
+        let r = s.rect;
+        let path = |inside: f32| crate::shape::grown(&self.gfx.paths, r.inset(inside, inside), s.radius - inside, &more(inside));
+        let [(_, body), (_, line)] = &self.outlines;
+        // First everything that can go wrong: half of it would look broken.
+        let (outer, thin) = (path(0.0)?, path(0.5)?);
+        let wet = self.wet.borrow();
+        let lit = wet.iter().flat_map(|w| &w.lines).map(|l| Ok((l, path(l.1)?))).collect::<Result<Vec<_>>>()?;
+        body.SetPath(&outer)?;
+        line.SetPath(&thin)?;
+        for (l, p) in lit {
+            l.3.SetPath(&p)?;
+            l.0.SetGeometry(&l.3)?;
+        }
+        let e = [(r.x - area.x).max(0.0), (r.y - area.y).max(0.0), (area.right() - r.right()).max(0.0), (area.bottom() - r.bottom()).max(0.0)];
+        for (n, v) in [h!("el"), h!("et"), h!("er"), h!("eb")].into_iter().zip(e) {
+            self.props.InsertScalar(n, v)?;
+        }
+        // Its colours stay where they were.
+        self.slope(e[1], e[3], r.h)?;
+        if let Some(w) = wet.as_ref().filter(|_| !self.bare.get()) {
+            // The light on its top would end in the middle of what it has become.
+            put(&w.top, h!("Opacity"), 1.0 - (e.iter().fold(0.0f32, |a, b| a.max(*b)) / 24.0).min(1.0))?;
+        }
+        if !self.warped.replace(true) {
+            self.clip()?.SetGeometry(body)?;
+            self.thin()?.SetGeometry(line)?;
+        }
+        Ok(())
+    }
+    /// A plain box again.
+    pub fn unwarp(&self) -> Result<()> {
+        if !self.warped.replace(false) {
+            return Ok(());
+        }
+        self.clip()?.SetGeometry(&self.outlines[0].0)?;
+        self.thin()?.SetGeometry(&self.outlines[1].0)?;
+        for n in [h!("el"), h!("et"), h!("er"), h!("eb")] {
+            self.props.InsertScalar(n, 0.0)?;
+        }
+        self.slope(0.0, 0.0, 1.0)?;
+        if let Some(w) = &*self.wet.borrow() {
+            w.lines.iter().try_for_each(|l| l.0.SetGeometry(&l.2))?;
+            put(&w.top, h!("Opacity"), if self.bare.get() { 0.0 } else { 1.0 })?;
+        }
+        Ok(())
+    }
+    pub fn is_bare(&self) -> bool {
+        self.bare.get()
+    }
+    fn clip(&self) -> Result<CompositionGeometricClip> {
+        self.content.Parent()?.Clip()?.cast()
+    }
+    fn thin(&self) -> Result<CompositionSpriteShape> {
+        self.rim.Shapes()?.GetAt(0)?.cast()
+    }
+    /// The tint runs from the top to the bottom of the box, whatever is above and below.
+    fn slope(&self, above: f32, below: f32, h: f32) -> Result<()> {
+        let all = (above + h + below).max(1.0);
+        let b: CompositionLinearGradientBrush = self.tint.Brush()?.cast()?;
+        b.SetStartPoint(Vector2 { X: 0.0, Y: above / all })?;
+        b.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 - below / all })
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
