@@ -294,7 +294,8 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
+    /// Ask GitHub for new versions. It has another name than it had, because it is on now unless somebody turns it off.
+    #[serde(rename = "tell_updates")]
     pub updates: bool,
 }
 
@@ -543,7 +544,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: false,
+            updates: true,
         }
     }
 }

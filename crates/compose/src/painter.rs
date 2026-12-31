@@ -430,11 +430,19 @@ impl<'a> Painter<'a> {
                 return Some(x.clone());
             }
         }
-        let made = unsafe {
+        let made = self.texture(b.w, b.h, &b.bgra)?;
+        *b.gpu.borrow_mut() = Some((gen, made.clone()));
+        Some(made)
+    }
+    fn texture(&self, w: u32, h: u32, bgra: &[u8]) -> Option<ID2D1Bitmap1> {
+        if bgra.len() < (w * h * 4) as usize {
+            return None;
+        }
+        unsafe {
             self.dc.CreateBitmap(
-                D2D_SIZE_U { width: b.w, height: b.h },
-                Some(b.bgra.as_ptr() as _),
-                b.w * 4,
+                D2D_SIZE_U { width: w, height: h },
+                Some(bgra.as_ptr() as _),
+                w * 4,
                 &D2D1_BITMAP_PROPERTIES1 {
                     pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
                     dpiX: 96.0,
@@ -443,9 +451,7 @@ impl<'a> Painter<'a> {
                 },
             )
         }
-        .ok()?;
-        *b.gpu.borrow_mut() = Some((gen, made.clone()));
-        Some(made)
+        .ok()
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
@@ -500,8 +506,8 @@ impl<'a> Painter<'a> {
     /// Black pixels of a rounded, blurred box: the shadow texture.
     /// Pixels as they are, premultiplied BGRA.
     pub fn raw(&self, w: u32, h: u32, bgra: &[u8]) {
-        let b = Bitmap { w, h, bgra: bgra.to_vec(), gpu: RefCell::new(None) };
-        if let Some(img) = self.upload(&b) {
+        // Straight from where it is: it is shown once, and there is no time to copy it.
+        if let Some(img) = self.texture(w, h, bgra) {
             unsafe { self.dc.DrawBitmap(&img, Some(&r(rect(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale))), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) }
         }
     }

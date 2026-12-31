@@ -405,8 +405,8 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 
 /// One view the way the compositor would show it.
 /// What a panel will look like when it is there, `r.w` by `r.h` units. Glass is replaced by its colour.
-pub fn portrait(gfx: &Gfx, st: &State, ctx: Ctx, w: &What, r: Rect, k: f32) -> Option<Vec<u8>> {
-    let (x, y) = ((r.w * k) as u32, (r.h * k) as u32);
+/// `size`: of the picture, in pixels.
+pub fn portrait(gfx: &Gfx, st: &State, ctx: Ctx, w: &What, r: Rect, k: f32, (x, y): (u32, u32)) -> Option<Vec<u8>> {
     gfx.offscreen(x, y, k, |p| {
         let r = rect(0.0, 0.0, r.w, r.h);
         p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);

@@ -665,7 +665,9 @@ impl Overlay {
             if light || !motion.rich() || !st.cfg.look.gather || st.cfg.look.dust != smooth_core::config::Dust::Tudo {
                 return None;
             }
-            crate::render::portrait(&gfx, st, cx.ctx, w, r, k)
+            // Half as fine: it is dust, and it has to be there at once.
+            let q = px(r, k);
+            crate::render::portrait(&gfx, st, cx.ctx, w, r, k / 2.0, (q.w as u32 / 2, q.h as u32 / 2))
         };
         let slots = [(&mut self.pop, floating(&panel, false), pop_foot), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
         for (slot, want, anchor) in slots {
@@ -697,9 +699,9 @@ impl Overlay {
                         s.page.unfold(&cx, part)?;
                     } else if let Some(px) = rises(&p.what, r) {
                         // Dust comes together, and what it was all along appears under it.
-                        let slow = motion.dust().mul_f32(if in_the_middle(&p.what) { 0.44 } else { 0.34 });
-                        s.glass.show()?;
-                        smooth_compose::glass::fade(&s.glass.root, Some(0.0), 1.0, slow.mul_f32(0.34), slow.mul_f32(0.56))?;
+                        let slow = motion.dust().mul_f32(if in_the_middle(&p.what) { 0.46 } else { 0.38 });
+                        // From the start on, and gently: glass that appears late appears with a jerk.
+                        s.glass.arrive(at, 0.97, 0.0, motion.panel(), slow.mul_f32(0.55), slow.mul_f32(0.06))?;
                         rising.push((r, px, views::radius(&p.what, r.h) * k, slow));
                     } else if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
                         s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
@@ -727,8 +729,8 @@ impl Overlay {
         for (r, mut p, q, time) in rising {
             let r = px(r, k);
             let r = rect(r.x, r.y, (r.w).trunc(), (r.h).trunc());
-            crate::puff::round(&mut p, r.w as usize, r.h as usize, q);
-            self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 1, k, time));
+            crate::puff::round(&mut p, r.w as usize / 2, r.h as usize / 2, q / 2.0);
+            self.puffs.extend(crate::puff::Puff::gather(&self.gfx, &self.panels, r, p, 2, k, time));
         }
         for (r, p, q, slow) in parting {
             self.part(motion, r, p, q, slow);

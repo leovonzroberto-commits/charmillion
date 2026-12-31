@@ -497,6 +497,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if st.cfg.bar.model == Model::Console {
                 console(f, st);
             }
+            // A new version: it stays there until it is installed.
+            if let Some(v) = st.update.newer().map(|r| r.version.to_string()) {
+                f.add(34.0, |ui, r| {
+                    let b = r.center(28.0, 28.0);
+                    ui.p.fill(b, 14.0, c.accent);
+                    ui.p.icon(g::DOWNLOAD, b, 15.0, if c.accent.luminance() > 0.35 { Color::BLACK } else { Color::WHITE });
+                    let s = ui.spot(b, &format!("Atualizar para a versão {v}"), 14.0, Act::Open(What::Update));
+                    s.tip = Some(format!("Versão {v} disponível. Clique para ver e atualizar"));
+                });
+            }
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.

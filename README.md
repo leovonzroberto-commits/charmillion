@@ -55,7 +55,8 @@ As imagens são ilustrativas, desenhadas com as medidas e cores do programa.
 ## Privacidade
 
 Não há conta nem rastreamento. Suas configurações ficam em `%LOCALAPPDATA%\Charmillion`. O programa só usa a internet para o que você
-liga ou pede: clima, cotação, agendas, limites de IA e atualizações. O comando de voz usa o reconhecimento do Windows, que pode enviar o
+liga ou pede (clima, cotação, agendas, limites de IA) e para ver no GitHub, a cada seis horas, se há versão nova. Isso você desliga em
+Configurações, Sobre. O comando de voz usa o reconhecimento do Windows, que pode enviar o
 áudio para a Microsoft.
 
 ## Achou um problema?

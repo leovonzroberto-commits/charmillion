@@ -3,6 +3,18 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.2.0 | 31 de dezembro de 2026
+
+### Novo
+
+- Aviso de versão nova: uma mensagem na ilha e um botão colorido na barra, que fica ali até você atualizar.
+- O programa olha no GitHub a cada seis horas. Vem ligado para todos; para desligar: Configurações, Sobre.
+
+### Melhor
+
+- Menu Iniciar e painéis abrem sem o salto: aparecem aos poucos enquanto a poeira se junta.
+- A poeira ficou mais leve, e continua fluida com a bateria em modo de economia.
+
 ## 1.1.1 | 30 de dezembro de 2026
 
 ### Melhor

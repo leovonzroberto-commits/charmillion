@@ -299,6 +299,16 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// This thread makes pictures that have to be there in time. Windows slows down what is not in front to save energy,
+/// and that would show.
+pub fn eager() {
+    let on = THREAD_POWER_THROTTLING_STATE { Version: THREAD_POWER_THROTTLING_CURRENT_VERSION, ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
+    unsafe {
+        let _ = SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &on as *const _ as _, size_of_val(&on) as u32);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+}
+
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

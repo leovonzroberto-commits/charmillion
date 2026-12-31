@@ -721,7 +721,7 @@ impl List<'_, '_, '_> {
             },
         };
         self.button(&title, &sub, label, act);
-        self.toggle("Procurar sozinho", "Olha no GitHub a cada seis horas e avisa. Só instala se você mandar", st.cfg.general.updates, |c| c.general.updates ^= true);
+        self.toggle("Avisar quando sair versão nova", "Olha no GitHub a cada seis horas. Só instala se você mandar", st.cfg.general.updates, |c| c.general.updates ^= true);
     }
     /// One version and what it brought.
     fn past(&mut self, p: &smooth_core::release::Past) {

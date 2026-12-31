@@ -128,6 +128,7 @@ fn main() {
 }
 
 fn run(trial: bool, boot: bool) {
+    smooth_platform::util::eager();
     let since = Instant::now();
     if adopt::quit() {
         // Its guard still puts things back, and reads its notes for that.

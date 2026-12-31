@@ -7,7 +7,7 @@ use smooth_core::dust::{pads, still, Dust};
 use smooth_core::Rect;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -30,6 +30,8 @@ struct Shared {
     /// One that has been shown, to be written over.
     old: Mutex<Option<Vec<u8>>>,
     stop: AtomicBool,
+    /// The clock runs from the first picture on: what it takes to make it is not lost.
+    began: OnceLock<Instant>,
     told: AtomicBool,
 }
 pub struct Puff {
@@ -40,10 +42,12 @@ pub struct Puff {
     size: (usize, usize),
     /// Pixels of the screen to one of the picture.
     step: usize,
-    began: Instant,
+    made: Instant,
     time: Duration,
     /// It comes together instead.
     back: bool,
+    /// Windows has been told how it goes away.
+    fading: bool,
 }
 struct Plan {
     r: Rect,
@@ -62,7 +66,7 @@ impl Puff {
     }
     /// Dust from all around becomes the picture.
     pub fn gather(gfx: &Rc<Gfx>, host: &ContainerVisual, r: Rect, px: Vec<u8>, step: usize, k: f32, time: Duration) -> Result<Puff> {
-        Puff::start(gfx, host, px, Plan { r, step, cell: Puff::cell(r, step, k), k, to: None, time, back: true })
+        Puff::start(gfx, host, px, Plan { r, step, cell: if step > 1 && r.w * r.h < 1_600_000.0 { 1 } else { Puff::cell(r, step, k) }, k, to: None, time, back: true })
     }
     /// It runs to `to`, in pixels of the host; `back`: it comes from there.
     #[allow(clippy::too_many_arguments)]
@@ -87,26 +91,34 @@ impl Puff {
         layer.visual.SetOffset(Vector3 { X: r.x.round() - (pad[0] * step) as f32, Y: r.y.round() - (pad[1] * step) as f32, Z: 0.0 })?;
         let size = (w + pad[0] + pad[2], h + pad[1] + pad[3]);
         let shared = Arc::<Shared>::default();
-        let puff = Puff { host: host.clone(), layer, shared: shared.clone(), size, step, began: Instant::now(), time: p.time, back: p.back };
+        let puff = Puff { host: host.clone(), layer, shared: shared.clone(), size, step, made: Instant::now(), time: p.time, back: p.back, fading: false };
         // There at once, so that nobody sees it missing.
         if !p.back {
             puff.show(&still(&px, w, h, pad))?;
         }
         puff.host.Children()?.InsertAtTop(&puff.layer.visual)?;
-        let (began, time, back, cell) = (puff.began, p.time.as_secs_f32().max(0.01), p.back, p.cell);
+        let (time, back, cell) = (p.time.as_secs_f32().max(0.01), p.back, p.cell);
         smooth_platform::util::thread("dust", move || {
+            smooth_platform::util::eager();
             let seed = (r.x + r.y * 3.0) as u32;
-            let dust = match to {
+            let mut dust = match to {
                 Some(to) => Dust::pour(w, h, px, cell, k, to, seed),
                 None => Dust::new(w, h, px, cell, k, (1.0, 0.0), seed),
             };
+            let began = *shared.began.get_or_init(Instant::now);
+            // What comes together has the real thing under it, so that some can stay away from the start.
+            let mut share = if back && dust.grains() > 120_000 { 0.6 } else { 1.0f32 };
             while !shared.stop.load(Relaxed) {
                 let turn = Instant::now();
                 // As it will be when it is on the screen.
                 let t = (began.elapsed().as_secs_f32() + 0.014) / time;
                 let mut out = shared.old.lock().unwrap().take().unwrap_or_default();
                 // Quick at first, then every grain finds its place. At last only the real thing is left.
-                dust.frame(if back { (1.0 - t / WHOLE).max(0.0).powf(1.25) * 0.90 } else { t }, &mut out);
+                dust.frame(if back { (1.0 - t / WHOLE).max(0.0).powf(1.25) * 0.90 } else { t }, share, &mut out);
+                // Better fewer grains than fewer pictures.
+                if turn.elapsed() > Duration::from_millis(8) {
+                    share = (share * 0.82).max(0.3);
+                }
                 let missed = shared.next.lock().unwrap().replace(out);
                 if missed.is_some() {
                     *shared.old.lock().unwrap() = missed;
@@ -145,20 +157,24 @@ impl Puff {
     }
     /// The next picture; `None` when there is nothing left of it.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
-        let t = now.saturating_duration_since(self.began).as_secs_f32() / self.time.as_secs_f32().max(0.01);
-        if t >= 1.0 {
+        let Some(began) = self.shared.began.get().copied() else {
+            // Nothing was made of it for a long time: nobody waits for that.
+            return (now.saturating_duration_since(self.made) < Duration::from_secs(1)).then_some(now + LATEST);
+        };
+        if now.saturating_duration_since(began) >= self.time {
             return None;
         }
         self.shared.told.store(false, SeqCst);
         let next = self.shared.next.lock().unwrap().take();
         if let Some(px) = next {
-            if self.back {
-                let _ = self.layer.visual.SetOpacity(((1.0 - t) / (1.0 - WHOLE)).clamp(0.0, 1.0));
+            if self.back && !std::mem::replace(&mut self.fading, true) {
+                // Left to Windows, it goes on even while we are busy with what appears.
+                let _ = smooth_compose::glass::fade(&self.layer.visual, Some(1.0), 0.0, self.time.mul_f32(0.28), self.time.mul_f32(0.70));
             }
             self.show(&px).ok()?;
             *self.shared.old.lock().unwrap() = Some(px);
         }
-        Some((now + LATEST).min(self.began + self.time))
+        Some((now + LATEST).min(began + self.time))
     }
 }
 impl Drop for Puff {
