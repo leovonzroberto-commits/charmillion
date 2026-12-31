@@ -425,7 +425,7 @@ pub fn volume_glyph(st: &State) -> char {
     }
 }
 /// The connection as the user wants it drawn. A cable has no waves, so it stays as Windows shows it.
-fn net_sign(ui: &Ui, r: Rect, h: f32) {
+pub(super) fn net_sign(ui: &Ui, r: Rect, h: f32) {
     let (n, b) = (&ui.st.net, &ui.st.cfg.bar);
     let glyph = net_glyph(ui.st);
     if n.online && !n.wireless {
@@ -433,7 +433,7 @@ fn net_sign(ui: &Ui, r: Rect, h: f32) {
     }
     super::signals::net(ui, r, h, n.online.then_some(n.bars), glyph, b.wifi, b.tinted);
 }
-fn sound_sign(ui: &mut Ui, r: Rect, h: f32) {
+pub(super) fn sound_sign(ui: &mut Ui, r: Rect, h: f32) {
     let (s, b) = (&ui.st.sound, &ui.st.cfg.bar);
     super::signals::sound(ui, r, h, s.volume, s.muted, volume_glyph(ui.st), b.volume, b.tinted);
 }

@@ -100,6 +100,12 @@ pub enum Menu {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shelf {
+    Models,
+    Signs,
+    Rest,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
     Themes,
@@ -436,6 +442,8 @@ pub enum Act {
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
+    /// A part of the page about the bar.
+    Shelf(Shelf),
     Update,
     ColorPicker,
     Quit,
@@ -697,6 +705,8 @@ pub struct State {
     pub swept: Swept,
     /// The widget that is being changed in the library.
     pub tuning: Option<u32>,
+    /// Which part of the page about the bar is open.
+    pub shelf: Shelf,
     /// Our own window that was put away, and whether ours are large.
     pub parked: Option<What>,
     pub wide: bool,
@@ -815,6 +825,7 @@ impl State {
             moments: Default::default(),
             swept: Default::default(),
             tuning: None,
+            shelf: Shelf::Models,
             parked: None,
             wide: false,
             stash: Default::default(),

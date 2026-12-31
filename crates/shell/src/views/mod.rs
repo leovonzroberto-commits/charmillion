@@ -200,7 +200,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}{}", st.draft(Field::Search).is_empty(), st.cfg.search.wide), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}{:?}", st.tuning.filter(|_| *p == crate::state::Page::Library))),
+        What::Settings(p) => ("settings".into(), format!("{p:?}{:?}{:?}", st.tuning.filter(|_| *p == crate::state::Page::Library), Some(st.shelf).filter(|_| *p == crate::state::Page::Bar))),
         What::Folder(n) => (format!("folder{n}"), format!("{}{}", st.choosing, if st.sorting { format!("sort{}", st.staying.len()) } else { st.draft(Field::Find).to_string() })),
         What::Peek => ("peek".into(), st.peek.as_ref().map_or(String::new(), |p| format!("{}|{}|{}", p.path, p.page, matches!(p.look, crate::state::Look::Wait)))),
         What::Files => ("files".into(), format!("{}{}|{}|{}|{:?}{:?}", st.files.renaming.is_some(), st.files.dir, st.draft(Field::Find), st.files.list.len(), st.cfg.desk.view, st.cfg.desk.sort)),

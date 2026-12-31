@@ -3,6 +3,14 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
+## 1.1.1 | 30 de dezembro de 2026
+
+### Melhor
+
+- A página da Barra tem três abas: Modelo, Ícones e Ajustes. No alto, um resumo mostra o modelo e os ícones escolhidos.
+- Oito conjuntos prontos trocam os ícones de Wi-Fi, volume e bateria com um clique.
+- O botão direito na barra leva direto ao modelo e aos ícones.
+
 ## 1.1.0 | 30 de dezembro de 2026
 
 ### Novo

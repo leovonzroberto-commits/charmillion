@@ -420,6 +420,13 @@ impl App {
             Act::SweepSort => self.sweep_sort(0, false),
             Act::SweepUndo => self.sweep_undo(),
             Act::SweepTwins => self.sweep_twins(),
+            Act::Shelf(s) => {
+                self.st.shelf = s;
+                self.dirty |= topic::VIEW;
+                if self.panel() != Some(&What::Settings(Page::Bar)) {
+                    self.open(What::Settings(Page::Bar), Some(at.monitor), None);
+                }
+            }
             Act::OwnLibrary => {
                 self.set_field(None);
                 self.st.tuning = None;

@@ -88,6 +88,51 @@ pub fn body(ui: &mut Ui, p: Page) {
     rows(&mut List { ui, a, dry: false }, p);
 }
 
+const MODELS: [(Model, &str, &str); 26] = [
+    (Model::Gotas, "Gotas", "Três gotas que se seguram"),
+    (Model::Onda, "Onda", "A borda sobe e desce"),
+    (Model::Berco, "Berço", "Relógio flutua num vão"),
+    (Model::Arco, "Arco", "Curva de ponta a ponta"),
+    (Model::Cockpit, "Cockpit", "Painel de corrida"),
+    (Model::Contorno, "Contorno", "Só linhas de luz"),
+    (Model::Sobrado, "Sobrado", "Dois andares no meio"),
+    (Model::Trilho, "Trilho", "Ilhas presas num fio"),
+    (Model::Pomar, "Pomar", "Estilo Mac: doca e barra no topo"),
+    (Model::Degrau, "Degrau", "Relógio mais alto no meio"),
+    (Model::Classica, "Clássica", "Como a do Windows"),
+    (Model::Topo, "Topo", "Ilha pendurada em cima"),
+    (Model::Moldura, "Moldura", "Contorno em volta da tela"),
+    (Model::Lateral, "Lateral", "Em pé, ao lado"),
+    (Model::Bolhas, "Bolhas", "Uma bolha por app"),
+    (Model::Console, "Console", "Alta, com tudo à vista"),
+    (Model::Canto, "Canto", "Tudo num canto só"),
+    (Model::Letras, "Letras", "Só nomes, sem ícones"),
+    (Model::Doca, "Doca", "Uma peça só, no meio"),
+    (Model::Aba, "Aba", "Nasce da borda da tela"),
+    (Model::Faixa, "Faixa", "De ponta a ponta"),
+    (Model::Horizonte, "Horizonte", "Linha fina, ilha no topo"),
+    (Model::Central, "Central", "Ilha à esquerda"),
+    (Model::Livre, "Livre", "Ícones sem fundo"),
+    (Model::Blocos, "Blocos", "Cantos retos"),
+    (Model::Vidro, "Ilhas", "Três ilhas soltas"),
+];
+/// Signs that go well together: Wi-Fi, volume, battery, and whether they have colour.
+const SETS: [(&str, Waves, Loud, Cell, bool); 8] = [
+    ("Padrão", Waves::Padrao, Loud::Padrao, Cell::Lado, false),
+    ("Colorido", Waves::Arcos, Loud::Ondas, Cell::Lado, true),
+    ("Barrinhas", Waves::Barras, Loud::Equalizador, Cell::Degraus, false),
+    ("Anéis", Waves::Anel, Loud::Botao, Cell::Anel, true),
+    ("Divertido", Waves::Antena, Loud::Fone, Cell::Carinha, true),
+    ("Discreto", Waves::Pontos, Loud::Coluna, Cell::Simbolo, false),
+    ("Música", Waves::Leque, Loud::Nota, Cell::Esfera, true),
+    ("Painel", Waves::Pilha, Loud::Caixa, Cell::Ponteiro, false),
+];
+/// A model on its little wallpaper.
+fn small(ui: &mut Ui, pic: Rect, m: Model) {
+    let c = ui.c;
+    ui.p.fill_gradient(pic, 12.0, &[(0.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.72)), (1.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.45))], false);
+    bar_of(ui, pic, m, smooth_core::color::Color::BLACK.alpha(0.62), c.accent);
+}
 /// A model of the bar on a small picture of the screen.
 fn bar_of(ui: &Ui, pic: Rect, m: Model, glass: smooth_core::color::Color, accent: smooth_core::color::Color) {
     let y = pic.bottom() - 14.0;
@@ -326,87 +371,87 @@ impl List<'_, '_, '_> {
             }
         }
     }
-    /// The gallery: a small picture of each theme, with its bar.
     /// The models of the bar, to choose from by their looks.
     fn models(&mut self) {
-        const ALL: [(Model, &str, &str); 26] = [
-            (Model::Gotas, "Gotas", "Três gotas que se seguram"),
-            (Model::Onda, "Onda", "A borda sobe e desce"),
-            (Model::Berco, "Berço", "Relógio flutua num vão"),
-            (Model::Arco, "Arco", "Curva de ponta a ponta"),
-            (Model::Cockpit, "Cockpit", "Painel de corrida"),
-            (Model::Contorno, "Contorno", "Só linhas de luz"),
-            (Model::Sobrado, "Sobrado", "Dois andares no meio"),
-            (Model::Trilho, "Trilho", "Ilhas presas num fio"),
-            (Model::Pomar, "Pomar", "Estilo Mac: doca e barra no topo"),
-            (Model::Degrau, "Degrau", "Relógio mais alto no meio"),
-            (Model::Classica, "Clássica", "Como a do Windows"),
-            (Model::Topo, "Topo", "Ilha pendurada em cima"),
-            (Model::Moldura, "Moldura", "Contorno em volta da tela"),
-            (Model::Lateral, "Lateral", "Em pé, ao lado"),
-            (Model::Bolhas, "Bolhas", "Uma bolha por app"),
-            (Model::Console, "Console", "Alta, com tudo à vista"),
-            (Model::Canto, "Canto", "Tudo num canto só"),
-            (Model::Letras, "Letras", "Só nomes, sem ícones"),
-            (Model::Doca, "Doca", "Uma peça só, no meio"),
-            (Model::Aba, "Aba", "Nasce da borda da tela"),
-            (Model::Faixa, "Faixa", "De ponta a ponta"),
-            (Model::Horizonte, "Horizonte", "Linha fina, ilha no topo"),
-            (Model::Central, "Central", "Ilha à esquerda"),
-            (Model::Livre, "Livre", "Ícones sem fundo"),
-            (Model::Blocos, "Blocos", "Cantos retos"),
-            (Model::Vidro, "Ilhas", "Três ilhas soltas"),
-        ];
-        let cols = crate::frame::columns(self.a.w, 153.0).max(2);
-        const GAP: f32 = 12.0;
+        let cols = crate::frame::columns(self.a.w, 114.0).max(3);
+        const GAP: f32 = 10.0;
         let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
-        let tall = (w * 0.56).round();
-        for chunk in ALL.chunks(cols) {
-            let line = self.a.cut_top(tall + 54.0);
+        let tall = (w * 0.5).round();
+        for chunk in MODELS.chunks(cols) {
+            let line = self.a.cut_top(tall + 32.0);
             if self.dry {
                 continue;
             }
             let c = self.ui.c;
             for (k, (m, name, sub)) in chunk.iter().enumerate() {
                 let on = self.ui.st.cfg.bar.model == *m;
-                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, tall + 46.0);
+                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, tall + 24.0);
                 let to = *m;
-                let s = self.ui.spot(r, name, 14.0, Act::Set(Rc::new(move |c: &mut Config| c.bar.model = to)));
+                let s = self.ui.spot(r, name, 12.0, Act::Set(Rc::new(move |c: &mut Config| c.bar.model = to)));
                 s.role = Role::Radio(on);
                 s.detail = sub.to_string();
+                s.tip = Some(sub.to_string());
                 let pic = rect(r.x, r.y, w, tall);
-                self.ui.p.fill_gradient(pic, 12.0, &[(0.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.72)), (1.0, c.accent.mix(smooth_core::color::Color::BLACK, 0.45))], false);
-                bar_of(self.ui, pic, *m, smooth_core::color::Color::BLACK.alpha(0.62), c.accent);
+                small(self.ui, pic, *m);
                 if on {
                     self.ui.p.stroke(pic, 12.0, 2.5, c.accent);
                 }
-                self.ui.text(name, rect(r.x + 4.0, pic.bottom() + 6.0, w - 8.0, 19.0), 13.0, 600, if on { c.accent } else { c.text });
-                self.ui.text(sub, rect(r.x + 4.0, pic.bottom() + 24.0, w - 6.0, 17.0), 11.5, 400, c.dim);
+                self.ui.center(name, rect(r.x, pic.bottom() + 4.0, w, 18.0), 12.0, 600, if on { c.accent } else { c.text });
             }
         }
     }
+    /// What the bar looks like now, and the three parts of its page.
+    fn bar_head(&mut self) {
+        let top = self.a.cut_top(76.0);
+        let tabs = self.a.cut_top(48.0).cut_top(38.0);
+        if self.dry {
+            return;
+        }
+        let (st, c) = (self.ui.st, self.ui.c);
+        let b = &st.cfg.bar;
+        self.ui.card(rect(top.x, top.y, top.w, 66.0));
+        let pic = rect(top.x + 8.0, top.y + 8.0, 114.0, 50.0);
+        small(self.ui, pic, b.model);
+        let (name, sub) = MODELS.iter().find(|m| m.0 == b.model).map_or(("", ""), |m| (m.1, m.2));
+        // The signs at the right end, as large as they are on the bar.
+        let mut x = top.right() - 18.0;
+        let mid = top.y + 33.0;
+        if let Some(charge) = &st.battery {
+            let w = super::battery::width(20.0, charge, st.mode, b.battery);
+            super::battery::draw(self.ui, rect(x - w, mid - 14.0, w, 28.0), 20.0, charge, st.mode, b.battery);
+            x -= w + 14.0;
+        }
+        super::bar::sound_sign(self.ui, rect(x - 24.0, mid - 14.0, 24.0, 28.0), 20.0);
+        super::bar::net_sign(self.ui, rect(x - 62.0, mid - 14.0, 24.0, 28.0), 20.0);
+        let text = rect(pic.right() + 14.0, top.y + 13.0, x - 74.0 - pic.right() - 14.0, 20.0);
+        self.ui.text(name, text, 14.5, 600, c.text);
+        self.ui.text(sub, rect(text.x, text.y + 21.0, text.w, 18.0), 12.0, 400, c.dim);
+        let at = st.shelf;
+        let items: Vec<_> = [("Modelo", Shelf::Models), ("Ícones", Shelf::Signs), ("Ajustes", Shelf::Rest)].map(|(n, s)| (n.to_string(), at == s, Act::Shelf(s))).into();
+        self.ui.segments(tabs, &items);
+    }
     /// The models of the quick settings.
     /// Small pictures to choose from, each drawn as it would be now.
-    fn tiles(&mut self, all: &[(&str, bool, Change)], draw: &dyn Fn(&mut Ui, Rect, usize)) {
-        let cols = crate::frame::columns(self.a.w, 104.0).max(3);
-        const GAP: f32 = 10.0;
+    fn tiles(&mut self, least: f32, all: &[(&str, bool, Change)], draw: &dyn Fn(&mut Ui, Rect, usize)) {
+        let cols = crate::frame::columns(self.a.w, least).max(3);
+        const GAP: f32 = 8.0;
         let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
         for (row, chunk) in all.chunks(cols).enumerate() {
-            let line = self.a.cut_top(84.0);
+            let line = self.a.cut_top(72.0);
             if self.dry {
                 continue;
             }
             let c = self.ui.c;
             for (n, (name, on, to)) in chunk.iter().enumerate() {
-                let r = rect(line.x + n as f32 * (w + GAP), line.y, w, 78.0);
+                let r = rect(line.x + n as f32 * (w + GAP), line.y, w, 66.0);
                 self.ui.spot(r, name, 12.0, Act::Set(to.clone())).role = Role::Radio(*on);
-                let pic = rect(r.x, r.y, w, 52.0);
+                let pic = rect(r.x, r.y, w, 44.0);
                 self.ui.card(pic);
                 draw(self.ui, pic, row * cols + n);
                 if *on {
                     self.ui.p.stroke(pic, 16.0, 2.2, c.accent);
                 }
-                self.ui.center(name, rect(r.x, pic.bottom() + 5.0, w, 17.0), 12.0, 600, if *on { c.accent } else { c.text });
+                self.ui.center(name, rect(r.x, pic.bottom() + 4.0, w, 16.0), 11.5, 600, if *on { c.accent } else { c.text });
             }
         }
     }
@@ -414,22 +459,42 @@ impl List<'_, '_, '_> {
         use super::{bar, battery, signals};
         let st = self.ui.st;
         let b = &st.cfg.bar;
-        if let Some(charge) = &st.battery {
-            self.section("Desenho da bateria");
-            let all: Vec<_> = battery::ALL.iter().map(|(k, name)| (*name, b.battery == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.battery = k) as Change })).collect();
-            self.tiles(&all, &|ui, r, n| battery::draw(ui, r, 24.0, charge, st.mode, battery::ALL[n].0));
-        }
-        self.section("Desenho do Wi-Fi");
-        let all: Vec<_> = signals::NET.iter().map(|(k, name)| (*name, b.wifi == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.wifi = k) as Change })).collect();
         // On a cable, or without a connection, an example says more.
         let bars = if st.net.online && st.net.wireless { st.net.bars } else { 3 };
-        self.tiles(&all, &|ui, r, n| signals::net(ui, r, 25.0, Some(bars), g::WIFI[bars.min(4) as usize], signals::NET[n].0, b.tinted));
+        let (gl, loud) = (g::WIFI[bars.min(4) as usize], bar::volume_glyph(st));
+        self.section("Conjuntos prontos");
+        let all: Vec<_> = SETS
+            .iter()
+            .map(|&(name, w, l, k, t)| {
+                let on = (b.wifi, b.volume, b.tinted) == (w, l, t) && (b.battery == k || st.battery.is_none());
+                (name, on, Rc::new(move |c: &mut Config| (c.bar.wifi, c.bar.volume, c.bar.battery, c.bar.tinted) = (w, l, k, t)) as Change)
+            })
+            .collect();
+        self.tiles(130.0, &all, &|ui, r, n| {
+            let (_, w, l, k, t) = SETS[n];
+            let last = st.battery.as_ref().map_or(0.0, |b| battery::width(17.0, b, st.mode, k) + 11.0);
+            let mut x = r.cx() - (18.0 + 11.0 + 18.0 + last) / 2.0;
+            signals::net(ui, rect(x, r.y, 18.0, r.h), 17.0, Some(bars), gl, w, t);
+            x += 29.0;
+            signals::sound(ui, rect(x, r.y, 18.0, r.h), 17.0, st.sound.volume, st.sound.muted, loud, l, t);
+            if let Some(charge) = &st.battery {
+                battery::draw(ui, rect(x + 29.0, r.y, last - 11.0, r.h), 17.0, charge, st.mode, k);
+            }
+        });
+        if let Some(charge) = &st.battery {
+            self.section("Bateria");
+            let all: Vec<_> = battery::ALL.iter().map(|(k, name)| (*name, b.battery == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.battery = k) as Change })).collect();
+            self.tiles(68.0, &all, &|ui, r, n| battery::draw(ui, r, 19.0, charge, st.mode, battery::ALL[n].0));
+        }
+        self.section("Wi-Fi");
+        let all: Vec<_> = signals::NET.iter().map(|(k, name)| (*name, b.wifi == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.wifi = k) as Change })).collect();
+        self.tiles(68.0, &all, &|ui, r, n| signals::net(ui, r, 21.0, Some(bars), gl, signals::NET[n].0, b.tinted));
         if st.net.online && !st.net.wireless {
             self.note("Este PC está no cabo de rede. O desenho aparece quando ele usar o Wi-Fi.");
         }
-        self.section("Desenho do volume");
+        self.section("Volume");
         let all: Vec<_> = signals::SOUND.iter().map(|(k, name)| (*name, b.volume == *k, { let k = *k; Rc::new(move |c: &mut Config| c.bar.volume = k) as Change })).collect();
-        self.tiles(&all, &|ui, r, n| signals::sound(ui, r, 25.0, st.sound.volume, st.sound.muted, bar::volume_glyph(st), signals::SOUND[n].0, b.tinted));
+        self.tiles(68.0, &all, &|ui, r, n| signals::sound(ui, r, 21.0, st.sound.volume, st.sound.muted, loud, signals::SOUND[n].0, b.tinted));
         self.toggle("Wi-Fi e volume coloridos", "O Wi-Fi fica verde, amarelo ou vermelho conforme o sinal, e o volume usa a cor do tema", b.tinted, |c| c.bar.tinted ^= true);
     }
     fn controls(&mut self) {
@@ -906,82 +971,88 @@ fn rows(l: &mut List, p: Page) {
             l.button("Ver como ficou", "Abre a central no modelo escolhido", "Abrir", Act::Open(What::Quick(Quick::Main)));
         }
         Page::Bar => {
-            l.icons();
-            l.section("Modelo");
-            l.models();
-            l.section("Monte a sua");
-            if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Sobrado) {
-                l.pick("Alinhamento", "", picks!(cfg.bar.align, bar.align; "Esquerda" => Align::Left, "Centro" => Align::Center, "Direita" => Align::Right));
-            }
-            if matches!(cfg.bar.model, Model::Lateral | Model::Canto) {
-                let right = cfg.bar.align == Align::Right;
-                l.pick("Lado da tela", "", &[("Esquerda", !right, Rc::new(|c: &mut Config| c.bar.align = Align::Left) as Change), ("Direita", right, Rc::new(|c: &mut Config| c.bar.align = Align::Right) as Change)]);
-            }
-            if !matches!(cfg.bar.model, Model::Faixa | Model::Classica) && !cfg.bar.model.drawn() {
-                l.pick("Cantos", "", picks!(cfg.bar.corners, bar.corners; "Do layout" => Corners::Auto, "Retos" => Corners::Square, "Suaves" => Corners::Soft, "Redondos" => Corners::Round));
-            }
-            l.pick("Cor do vidro", "Mistura a cor do tema no vidro", picks!(cfg.look.hue, look.hue; "Neutra" => Hue::Neutral, "Leve" => Hue::Light, "Forte" => Hue::Strong));
-            l.toggle("Contorno colorido", "A borda do vidro na cor do tema", cfg.look.rim, |c| c.look.rim ^= true);
-            if !matches!(cfg.bar.model, Model::Bolhas | Model::Console | Model::Letras | Model::Lateral) {
-                l.pick("Sinal de app aberto", "", picks!(cfg.bar.mark, bar.mark; "Ponto" => Mark::Dot, "Traço" => Mark::Line, "Fundo" => Mark::Glow));
-            }
-            l.section("Meus layouts");
-            l.field("Nome", "Guarda estilo, lado, cantos, cores e ícones", Field::Layout, "Ex.: Trabalho");
-            l.button("Salvar a barra como está agora", "Com um nome que já existe, atualiza aquele", "Salvar", Act::SaveBar);
-            for (n, s) in cfg.bar.saved.iter().enumerate() {
-                let (on, look) = (s.on(cfg), s.clone());
-                l.choose(&s.name, "", &[("Usar".into(), on, Act::Set(Rc::new(move |c| look.apply(c)))), ("Apagar".into(), false, Act::Set(Rc::new(move |c| {
-                    if n < c.bar.saved.len() {
-                        c.bar.saved.remove(n);
+            l.bar_head();
+            match st.shelf {
+                Shelf::Models => {
+                    l.models();
+                    l.section("Meus layouts");
+                    l.field("Nome", "Guarda estilo, lado, cantos, cores e ícones", Field::Layout, "Ex.: Trabalho");
+                    l.button("Salvar a barra como está agora", "Com um nome que já existe, atualiza aquele", "Salvar", Act::SaveBar);
+                    for (n, s) in cfg.bar.saved.iter().enumerate() {
+                        let (on, look) = (s.on(cfg), s.clone());
+                        l.choose(&s.name, "", &[("Usar".into(), on, Act::Set(Rc::new(move |c| look.apply(c)))), ("Apagar".into(), false, Act::Set(Rc::new(move |c| {
+                            if n < c.bar.saved.len() {
+                                c.bar.saved.remove(n);
+                            }
+                        })))]);
                     }
-                })))]);
-            }
-            l.section(tr("Position"));
-            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-            if cfg.bar.all_screens {
-                l.pick(
-                    tr("Open apps"),
-                    tr("On the bar of each screen"),
-                    picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
-                );
-            }
-            l.toggle(tr("Floating panels"), "Os ajustes abrem acima da barra. No Vidro, a ilha sempre cresce no lugar", cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
-            }
-            l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-            }
-            if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            }
-            l.section(tr("Apps"));
-            l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
-                let size = cfg.bar.icon_size;
-                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
-                let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
-                let color = l.ui.c.text;
-                l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
-            }
-            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
-            l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
-            for id in &cfg.bar.hidden_apps {
-                let k = id.clone();
-                l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
+                }
+                Shelf::Signs => l.icons(),
+                Shelf::Rest => {
+                    l.section("Monte a sua");
+                    if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Sobrado) {
+                        l.pick("Alinhamento", "", picks!(cfg.bar.align, bar.align; "Esquerda" => Align::Left, "Centro" => Align::Center, "Direita" => Align::Right));
+                    }
+                    if matches!(cfg.bar.model, Model::Lateral | Model::Canto) {
+                        let right = cfg.bar.align == Align::Right;
+                        l.pick("Lado da tela", "", &[("Esquerda", !right, Rc::new(|c: &mut Config| c.bar.align = Align::Left) as Change), ("Direita", right, Rc::new(|c: &mut Config| c.bar.align = Align::Right) as Change)]);
+                    }
+                    if !matches!(cfg.bar.model, Model::Faixa | Model::Classica) && !cfg.bar.model.drawn() {
+                        l.pick("Cantos", "", picks!(cfg.bar.corners, bar.corners; "Do layout" => Corners::Auto, "Retos" => Corners::Square, "Suaves" => Corners::Soft, "Redondos" => Corners::Round));
+                    }
+                    l.pick("Cor do vidro", "Mistura a cor do tema no vidro", picks!(cfg.look.hue, look.hue; "Neutra" => Hue::Neutral, "Leve" => Hue::Light, "Forte" => Hue::Strong));
+                    l.toggle("Contorno colorido", "A borda do vidro na cor do tema", cfg.look.rim, |c| c.look.rim ^= true);
+                    if !matches!(cfg.bar.model, Model::Bolhas | Model::Console | Model::Letras | Model::Lateral) {
+                        l.pick("Sinal de app aberto", "", picks!(cfg.bar.mark, bar.mark; "Ponto" => Mark::Dot, "Traço" => Mark::Line, "Fundo" => Mark::Glow));
+                    }
+                    l.section(tr("Position"));
+                    l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+                    l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+                    if cfg.bar.all_screens {
+                        l.pick(
+                            tr("Open apps"),
+                            tr("On the bar of each screen"),
+                            picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+                        );
+                    }
+                    l.toggle(tr("Floating panels"), "Os ajustes abrem acima da barra. No Vidro, a ilha sempre cresce no lugar", cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+                    l.pick(
+                        tr("Hide by itself"),
+                        tr("Touch the screen edge to bring it back"),
+                        picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                    );
+                    match cfg.bar.hide {
+                        Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                        Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+                        Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+                    }
+                    l.section(tr("Islands"));
+                    l.note(tr("Drag islands along the bar to arrange them."));
+                    l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+                    for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+                        let on = cfg.bar.order.contains(&i);
+                        l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                    }
+                    if cfg.bar.order.contains(&Island::Disk) {
+                        l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+                    }
+                    l.section(tr("Apps"));
+                    l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
+                    if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
+                        let size = cfg.bar.icon_size;
+                        let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                        let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
+                        l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
+                        let color = l.ui.c.text;
+                        l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+                    }
+                    l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+                    l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+                    for id in &cfg.bar.hidden_apps {
+                        let k = id.clone();
+                        l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
+                    }
+                }
             }
         }
         Page::Home => {
