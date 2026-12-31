@@ -3,21 +3,10 @@
 A primeira versão desta lista é a que está sendo feita, e o número dela é o do programa: um teste confere. Função nova muda o número
 do meio (1.1.0); só conserto muda o último (1.0.1).
 
-Uma quarta casa (1.6.0.1) é de um pacote só para testar. No Cargo.toml ela fica assim: 1.6.0+1. O que vai para o GitHub tem sempre três:
-até a 1.5.0 o programa não entendia quatro, e quem a tem não veria a versão nova.
+Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
+porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
-## 1.6.0.1 | 31 de dezembro de 2026
-
-### Melhor
-
-- Gaveta lateral com muitos apps: pare o mouse na ponta de cima ou de baixo e ela rola sozinha, em todos os estilos.
-- Clicar num app não fecha mais a gaveta: dá para abrir vários seguidos.
-
-### Consertado
-
-- A gaveta fechava com o mouse dentro dela quando aparecia o nome do app.
-
-## 1.6.0 | 31 de dezembro de 2026
+## 1.6.1 | 31 de dezembro de 2026
 
 ### Novo
 
@@ -25,6 +14,11 @@ até a 1.5.0 o programa não entendia quatro, e quem a tem não veria a versão 
 - Dez estilos: Gaveta, Pílula, Colada, Grade, Lista, Só nomes, Bolhas, Leque, Onda e Colmeia.
 - Escolha o lado, a parte da borda, o tempo de espera, a transparência e se ela aparece em tela cheia.
 - Arraste apps e arquivos até a borda para guardar na gaveta, e puxe para fora para tirar.
+- Com muitos apps, pare o mouse na ponta de cima ou de baixo e ela rola sozinha. Ela só fecha quando o mouse sai.
+
+### Melhor
+
+- Procurar atualizações agora encontra também os ajustes pequenos, com quatro casas no número.
 
 ## 1.5.0 | 31 de dezembro de 2026
 

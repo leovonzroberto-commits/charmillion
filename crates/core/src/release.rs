@@ -29,8 +29,8 @@ pub const VERSION: &str = {
     }
 };
 
-/// The last number is for what is tried out before it is published. Up to 1.5.0 the program knew only three, so nothing
-/// is published with four.
+/// The last number is for small changes. Up to 1.5.0 the program knew only three and asked for the latest release, so one
+/// with four is never marked as that on GitHub: the old ones go on finding the last one they understand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32, pub u32);
 impl Version {
@@ -72,9 +72,17 @@ pub struct Release {
     pub page: String,
 }
 
-/// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
-pub fn read(json: &str) -> Option<Release> {
+/// The answer of `/repos/…/releases`: the newest version in it, wherever it is in the list.
+pub fn newest(json: &str) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
+    v.as_array()?.iter().filter_map(one).max_by_key(|r| r.version)
+}
+/// The answer of `/repos/…/releases/latest`.
+pub fn read(json: &str) -> Option<Release> {
+    one(&serde_json::from_str(json).ok()?)
+}
+/// A release that lacks anything needed to check the file is none.
+fn one(v: &Value) -> Option<Release> {
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
         return None;
@@ -82,13 +90,13 @@ pub fn read(json: &str) -> Option<Release> {
     let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
     let digest = text(file, "digest").to_lowercase();
     let r = Release {
-        version: Version::parse(&text(&v, "tag_name"))?,
-        notes: notes(&text(&v, "body")),
+        version: Version::parse(&text(v, "tag_name"))?,
+        notes: notes(&text(v, "body")),
         url: text(file, "browser_download_url"),
         api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
-        page: text(&v, "html_url"),
+        page: text(v, "html_url"),
     };
     let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
         && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
@@ -241,6 +249,21 @@ mod tests {
         assert_eq!((r.version, r.size), (Version(0, 3, 0, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
+    }
+    #[test]
+    fn the_newest_of_all() {
+        let one = |tag: &str, beta: bool| {
+            serde_json::json!({
+                "tag_name": tag, "draft": false, "prerelease": beta, "html_url": format!("https://github.com/{REPO}/releases/tag/{tag}"), "body": "- x",
+                "assets": [{"name": "charmillion.exe", "size": 3, "digest": format!("sha256:{}", "a".repeat(64)),
+                    "url": format!("https://api.github.com/repos/{REPO}/releases/assets/1"), "browser_download_url": format!("https://github.com/{REPO}/releases/download/{tag}/charmillion.exe")}],
+            })
+        };
+        let of = |v: &[Value]| newest(&Value::from(v.to_vec()).to_string()).map(|r| r.version.to_string());
+        assert_eq!(of(&[one("v1.6.1", false), one("v1.6.1.2", false), one("v1.6.1.1", false), one("v1.5.0", false)]).as_deref(), Some("1.6.1.2"));
+        assert_eq!(of(&[one("v1.6.1.2", false), one("v1.6.2", false), one("v2.0.0", true)]).as_deref(), Some("1.6.2"));
+        assert_eq!(of(&[]), None);
+        assert_eq!(newest(r#"{"message": "Not Found"}"#), None);
     }
     /// Whatever cannot be checked, or comes from somewhere else, is not offered.
     #[test]

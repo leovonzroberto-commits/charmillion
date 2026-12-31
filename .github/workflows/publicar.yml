@@ -27,7 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
+          v=$(sed -n 's/^version = "\([0-9.+]*\)"$/\1/p' Cargo.toml | head -1 | tr + .)
           test -n "$v"
           echo "versao=$v" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$v" > /dev/null 2>&1; then nova=nao; else nova=sim; fi
@@ -84,4 +84,6 @@ jobs:
           path: saida
       - run: sha256sum --check --strict SHA256SUMS.txt
         working-directory: saida
-      - run: gh release create "v$V" saida/Charmillion.zip saida/charmillion.exe saida/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Charmillion $V" --notes-file saida/notas.md
+      # Com quatro casas (1.6.1.1) ela não é marcada como a mais recente: até a 1.5.0 o programa só olha essa e só entende três.
+      - run: if [[ "$V" == *.*.*.* ]]; then echo "R=false" >> "$GITHUB_ENV"; else echo "R=true" >> "$GITHUB_ENV"; fi
+      - run: gh release create "v$V" saida/Charmillion.zip saida/charmillion.exe saida/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Charmillion $V" --latest="$R" --notes-file saida/notas.md
