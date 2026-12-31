@@ -266,7 +266,10 @@ pub const STEP: f32 = 6.0;
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
+    below: ContainerVisual,
     chrome: Layer,
+    /// The shape of the drawer, where that is no box. It lies below everything and has room around it to grow.
+    under: Option<Under>,
     size: Rect,
     body: Option<Body>,
     hover: Option<Frame>,
@@ -284,18 +287,87 @@ pub struct Page {
     pub out: Out,
 }
 
+pub struct Under {
+    layer: Layer,
+    shapes: Vec<Vec<(f32, f32)>>,
+    ink: (Color, Color),
+    /// Its size, in units.
+    size: (f32, f32),
+    /// What it has gained, in units from the corner of the page.
+    more: Vec<Vec<(f32, f32)>>,
+    /// What of that was painted last, in pixels of the layer.
+    last: Rect,
+}
+/// The room around it.
+const AROUND: f32 = 200.0;
+impl Under {
+    fn draw(&self, p: &smooth_compose::Painter) {
+        let more: Vec<Vec<(f32, f32)>> = self.more.iter().map(|v| v.iter().map(|q| (q.0 + AROUND, q.1 + AROUND)).collect()).collect();
+        views::drawer::under(p, &self.shapes, (AROUND, AROUND), &more, self.ink);
+    }
+    fn paint(&self, k: f32) -> Result<()> {
+        self.layer.paint(self.size.0 + 2.0 * AROUND, self.size.1 + 2.0 * AROUND, k, |p| self.draw(p))?;
+        let o = -(AROUND * k).round();
+        self.layer.visual.SetOffset(Vector3 { X: o, Y: o, Z: 0.0 })
+    }
+}
+
 impl Page {
+    /// The shape of the drawer as it is now.
+    fn lay(&mut self, cx: &Cx, what: &What, r: Rect) -> Result<()> {
+        if *what != What::Drawer || !views::drawer::bare(cx.st) {
+            if let Some(u) = self.under.take() {
+                self.below.Children()?.Remove(&u.layer.visual)?;
+            }
+            return Ok(());
+        }
+        let mut u = match self.under.take() {
+            Some(u) => u,
+            None => {
+                let layer = cx.gfx.layer()?;
+                self.below.Children()?.InsertAtBottom(&layer.visual)?;
+                Under { layer, shapes: vec![], ink: views::drawer::ink(cx.st), size: (0.0, 0.0), more: vec![], last: Rect::default() }
+            }
+        };
+        (u.shapes, u.ink, u.size) = (views::drawer::outline(cx.st, cx.ctx), views::drawer::ink(cx.st), (r.w, r.h));
+        u.paint(cx.scale)?;
+        self.under = Some(u);
+        Ok(())
+    }
+    pub fn outline(&self) -> Option<&[Vec<(f32, f32)>]> {
+        self.under.as_ref().map(|u| u.shapes.as_slice())
+    }
+    /// It is drawn out to this, in pixels of the screen; the page is at `at` there. `None`: as always.
+    pub fn spill(&mut self, k: f32, at: (f32, f32), to: Option<&smooth_core::goo::Blob>) -> Result<()> {
+        let Some(u) = &mut self.under else { return Ok(()) };
+        let now = to.map(|b| b.bounds().inset(-6.0 * k, -6.0 * k).offset(AROUND * k - at.0, AROUND * k - at.1)).unwrap_or_default();
+        u.more = to.map_or(vec![], |b| b.lines(0.0).into_iter().map(|v| v.into_iter().map(|p| ((p.0 - at.0) / k, (p.1 - at.1) / k)).collect()).collect());
+        let was = std::mem::replace(&mut u.last, now);
+        let part = match (was.w > 0.0, now.w > 0.0) {
+            (false, false) => return Ok(()),
+            (true, false) => was,
+            (false, true) => now,
+            _ => {
+                let (x, y) = (was.x.min(now.x), was.y.min(now.y));
+                rect(x, y, was.right().max(now.right()) - x, was.bottom().max(now.bottom()) - y)
+            }
+        };
+        u.layer.patch(part, k, |p| u.draw(p))
+    }
     fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
         let c = &cx.gfx.compositor;
-        let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let (root, above, below) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
         glass.content.Children()?.InsertAtTop(&root)?;
         glass.above.Children()?.InsertAtTop(&above)?;
+        glass.below.Children()?.InsertAtTop(&below)?;
         Ok(Page {
             root,
             above,
+            below,
             chrome,
+            under: None,
             size: Rect::default(),
             body: None,
             hover: None,
@@ -335,11 +407,13 @@ impl Page {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
+            glass.pin(&self.below, p.w, p.h)?;
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
             }
         }
+        self.lay(cx, w, at)?;
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
@@ -701,7 +775,7 @@ impl Page {
     }
     /// The content opens up together with glass that comes from `small` of its size.
     pub fn unfold(&self, cx: &Cx, small: f32) -> Result<()> {
-        for v in [&self.root, &self.above] {
+        for v in [&self.root, &self.above, &self.below] {
             v.SetCenterPoint(Vector3 { X: self.size.w / 2.0, Y: self.size.h / 2.0, Z: 0.0 })?;
             fade(v, Some(0.0), 1.0, cx.motion.content_in() * 2, Duration::ZERO)?;
             scale(v, Some(small.clamp(0.3, 1.0)), 1.0, cx.motion.panel(), Duration::ZERO)?;
@@ -709,7 +783,7 @@ impl Page {
         Ok(())
     }
     pub fn fold(&self, cx: &Cx, small: f32) -> Result<()> {
-        for v in [&self.root, &self.above] {
+        for v in [&self.root, &self.above, &self.below] {
             scale(v, None, small.clamp(0.3, 1.0), cx.motion.retreat(), Duration::ZERO)?;
             fade(v, None, 0.0, cx.motion.content_in() * 2, Duration::ZERO)?;
         }
@@ -845,11 +919,13 @@ impl Page {
 
     fn leave(&self, time: Duration) -> Result<()> {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
+        fade(&self.below, None, 0.0, time, Duration::ZERO)?;
         fade(&self.above, None, 0.0, time, Duration::ZERO)
     }
     fn remove(&self, glass: &Glass) {
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
+        let _ = glass.below.Children().and_then(|c| c.Remove(&self.below));
     }
     fn tick(&mut self, now: Instant) -> Option<Instant> {
         // Touching the compositor without need would wake this thread again, forever.
@@ -939,13 +1015,14 @@ impl Surface {
                 next.size = px(r, cx.scale);
                 self.glass.pin(&next.root, next.size.w, next.size.h)?;
                 self.glass.pin(&next.above, next.size.w, next.size.h)?;
+                self.glass.pin(&next.below, next.size.w, next.size.h)?;
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r, false)?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
-                for v in [&next.root, &next.above] {
+                for v in [&next.root, &next.above, &next.below] {
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;

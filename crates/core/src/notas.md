@@ -6,6 +6,19 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.6.2 | 31 de dezembro de 2026
+
+### Novo
+
+- A gaveta lateral agora muda de forma ao receber um app, com o mesmo estilo de arrastar escolhido para as pastas e a barra.
+- Ao arrastar um app para a gaveta, os outros abrem espaço e o lugar dele aparece marcado com "Soltar aqui".
+- Ela abre e fecha com os efeitos escolhidos para as janelas. Dá para desligar na página Gaveta lateral.
+- Arrastar um arquivo do Windows até a borda também abre a gaveta para guardar.
+
+### Corrigido
+
+- O app arrastado ficava por baixo da gaveta.
+
 ## 1.6.1 | 31 de dezembro de 2026
 
 ### Novo

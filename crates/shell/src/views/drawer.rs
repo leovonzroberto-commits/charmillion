@@ -11,6 +11,17 @@ use smooth_core::{rect, Rect};
 pub fn items(st: &State) -> Vec<String> {
     st.cfg.drawer.items.clone().unwrap_or_else(|| st.pins().to_vec())
 }
+/// Something held over it that is not known yet: Windows only tells what it is when it is let go of.
+pub const NEW: &str = "?";
+/// The same with what is held over it in its new place.
+pub fn shown(st: &State) -> Vec<String> {
+    let mut v = items(st);
+    if let Some((id, at)) = &st.drawer_ghost {
+        v.retain(|x| x != id);
+        v.insert((*at).min(v.len()), id.clone());
+    }
+    v
+}
 /// Those that are open and not in it already.
 fn others(st: &State, kept: &[String]) -> Vec<String> {
     if !st.cfg.drawer.open {
@@ -27,7 +38,7 @@ fn planned(st: &State, ctx: Ctx, kept: usize, open: usize) -> Plan {
     plan(d.look, kept, open, high(st, ctx), d.left, st.drawer_from)
 }
 fn now(st: &State, ctx: Ctx) -> (Vec<String>, Vec<String>, Plan) {
-    let kept = items(st);
+    let kept = shown(st);
     let open = others(st, &kept);
     let p = planned(st, ctx, kept.len(), open.len());
     (kept, open, p)
@@ -74,7 +85,6 @@ pub fn draw(ui: &mut Ui) {
         let list = if p.ends.is_some() { a.inset(0.0, END) } else { a };
         ui.out.body = Some((rect(list.x, list.y, list.w - out, list.h), p.tall));
     } else {
-        shapes(ui, &p, a, 1.0);
         seats(ui);
     }
     // At its ends it goes on by itself under the pointer; a click takes a larger step.
@@ -90,11 +100,26 @@ pub fn draw(ui: &mut Ui) {
 pub fn body(ui: &mut Ui) {
     seats(ui);
 }
+/// Its own shape, if it has one: in units from its upper left corner. It is drawn below everything else.
+pub fn outline(st: &State, ctx: Ctx) -> Vec<Vec<(f32, f32)>> {
+    now(st, ctx).2.shapes
+}
+/// What that is drawn with.
+pub fn ink(st: &State) -> (smooth_core::color::Color, smooth_core::color::Color) {
+    let c = &st.pal;
+    (c.solid.alpha(if c.dark { 0.88 } else { 0.92 } * veil(st)), c.rim)
+}
+/// `more`: what it has gained, as one with it.
+pub fn under(p: &smooth_compose::Painter, all: &[Vec<(f32, f32)>], at: (f32, f32), more: &[Vec<(f32, f32)>], (fill, rim): (smooth_core::color::Color, smooth_core::color::Color)) {
+    let v: Vec<Vec<Pen>> = all.iter().map(|s| s.iter().map(|q| Pen::Line(at.0 + q.0, at.1 + q.1)).collect()).collect();
+    let v: Vec<&[Pen]> = v.iter().map(|s| s.as_slice()).collect();
+    p.outline_with(&v, more, fill, rim, 1.0);
+}
 fn shapes(ui: &Ui, p: &Plan, a: Rect, k: f32) {
     let c = &ui.c;
     for s in &p.shapes {
         let v: Vec<Pen> = s.iter().map(|q| Pen::Line(a.x + q.0 * k, a.y + q.1 * k)).collect();
-        ui.p.outline(&[&v], c.solid.alpha(if c.dark { 0.88 } else { 0.92 } * veil(ui.st)), c.rim, if k < 1.0 { 0.8 } else { 1.0 });
+        ui.p.outline(&[&v], ink(ui.st).0, c.rim, 0.8);
     }
 }
 fn seats(ui: &mut Ui) {
@@ -127,6 +152,27 @@ fn seats(ui: &mut Ui) {
                 continue;
             }
         };
+        if st.drawer_ghost.as_ref().is_some_and(|g| g.0 == *id) {
+            // Here it goes when it is let go of.
+            let r = s.hit.inset(1.5, 1.5);
+            ui.p.fill(r, glow.min(r.h / 2.0), c.accent.alpha(0.20));
+            ui.p.stroke(r, glow.min(r.h / 2.0), 2.0, c.accent);
+            if let Some(i) = s.icon {
+                if id == NEW { ui.p.icon(g::ADD, i, i.h * 0.46, c.accent) } else { folder::icon(ui, id, i.inset(i.w * 0.08, i.h * 0.08)) }
+            }
+            if let Some(n) = s.name {
+                match how {
+                    Tray::Lista => ui.text("Soltar aqui", n, 13.5, 600, c.accent),
+                    Tray::Nomes if left => ui.text("Soltar aqui", n, 14.0, 600, c.accent),
+                    Tray::Nomes => ui.right("Soltar aqui", n, 14.0, 600, c.accent),
+                    _ => ui.center("Soltar aqui", n, 11.5, 600, c.accent),
+                }
+            }
+            let t = ui.spot(s.hit, "Soltar aqui", glow, Act::None);
+            t.alt = Act::Open(What::Menu(Menu::Drawer(id.clone())));
+            t.glow = None;
+            continue;
+        }
         let name = st.app_name(id);
         let running = st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty());
         let t = ui.spot(s.hit, &name, glow, if running { Act::App(id.clone()) } else { folder::go(id) });

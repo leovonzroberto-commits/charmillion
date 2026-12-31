@@ -100,6 +100,8 @@ pub struct Glass {
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
     pub above: ContainerVisual,
+    /// Below the glass and not cut to its shape.
+    pub below: ContainerVisual,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
@@ -186,6 +188,8 @@ impl Glass {
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
         kids.InsertAtTop(&above)?;
+        let below = c.CreateContainerVisual()?;
+        kids.InsertAtBottom(&below)?;
         root.SetIsVisible(false)?;
         Ok(Glass {
             gfx: gfx.clone(),
@@ -197,6 +201,7 @@ impl Glass {
             rim,
             content,
             above,
+            below,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),

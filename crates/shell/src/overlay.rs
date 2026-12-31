@@ -727,20 +727,29 @@ impl Overlay {
         let (mut parting, m) = (vec![], self.m.clone());
         let parked = st.parked.clone();
         let [fx_open, _, fx_close] = self.fx;
+        let (gfx, ctx) = (self.gfx.clone(), self.ctx);
+        let corner = |w: &What, h: f32| if *w == What::Drawer { smooth_core::drawer::radius(st.cfg.drawer.look) } else { views::radius(w, h) };
         let falls = |s: &Surface| {
-            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Drawer);
+            let light = matches!(s.what, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_)) || s.what == What::Drawer && !st.cfg.drawer.fx;
             if light || !motion.rich() || fx_close == Effect::Nenhum || st.cfg.look.dust != smooth_core::config::Dust::Tudo || parked.as_ref() == Some(&s.what) || crate::snip::busy() {
                 return None;
             }
             let r = px(s.rect, k).clip(rect(0.0, 0.0, m.w as f32, m.h as f32));
             let r = rect((m.x as f32 + r.x).trunc(), (m.y as f32 + r.y).trunc(), r.w.trunc(), r.h.trunc());
+            if s.what == What::Drawer {
+                // Drawn, because around its shape there is something else to be seen, and a part may be off the screen.
+                let q = px(s.rect, k);
+                let q = rect((m.x as f32 + q.x).trunc(), (m.y as f32 + q.y).trunc(), q.w.trunc(), q.h.trunc());
+                return crate::render::portrait(&gfx, st, ctx, &s.what, s.rect, k, (q.w as u32, q.h as u32)).map(|p| (q, p));
+            }
             smooth_platform::wins::grab(r.x as i32, r.y as i32, r.w as i32, r.h as i32).map(|p| (r, p))
         };
+        // Whoever has something in hand is not kept waiting.
+        let holding = self.held.is_some();
         let mut rising = vec![];
         let explorer = self.icon(smooth_core::tasks::EXPLORER);
-        let gfx = self.gfx.clone();
         let rises = |w: &What, r: Rect| {
-            let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Drawer | What::Map | What::Welcome(_));
+            let light = matches!(w, What::Menu(_) | What::Tip(_) | What::Switcher | What::Carried(_) | What::Shot | What::Code | What::Folder(_) | What::Windows(_) | What::Map | What::Welcome(_)) || *w == What::Drawer && (!st.cfg.drawer.fx || holding);
             if light || !motion.rich() || fx_open == Effect::Nenhum || st.cfg.look.dust != smooth_core::config::Dust::Tudo {
                 return None;
             }
@@ -762,6 +771,11 @@ impl Overlay {
                     let r = rect_of(&p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    if let Some(h) = &self.held {
+                        // What hangs on the pointer stays above what opens for it.
+                        self.panels.Children()?.Remove(&h.root)?;
+                        self.panels.Children()?.InsertAtTop(&h.root)?;
+                    }
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
@@ -770,7 +784,8 @@ impl Overlay {
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     let at = (at.0 * self.scale, at.1 * self.scale);
                     // What is only there for a moment comes without ado.
-                    if let Some(out) = beyond(&p.what, r, s.glass.target()) {
+                    let drawn = if p.what == What::Drawer { rises(&p.what, r) } else { None };
+                    if let Some(out) = beyond(&p.what, r, s.glass.target()).filter(|_| drawn.is_none()) {
                         let full = s.glass.target();
                         s.glass.move_to(out, None)?;
                         s.glass.show()?;
@@ -781,7 +796,7 @@ impl Overlay {
                         s.glass.show()?;
                         s.glass.move_to(full, motion.panel())?;
                         s.page.unfold(&cx, part)?;
-                    } else if let Some(px) = rises(&p.what, r) {
+                    } else if let Some(px) = drawn.or_else(|| rises(&p.what, r)) {
                         // Dust rises out of the button, as the windows of programs do, and what it was all along appears under it.
                         let slow = crate::puff::span(fx_open, motion.dust().mul_f32(if in_the_middle(&p.what) { 0.46 } else { 0.42 }), true);
                         let f = p.from;
@@ -793,7 +808,7 @@ impl Overlay {
                             // The picture of it is on its way: the real thing is there when that has arrived.
                             s.glass.arrive(at, 1.0, 0.0, motion.panel(), slow.mul_f32(0.16), slow.mul_f32(0.62))?;
                         }
-                        rising.push((r, px, views::radius(&p.what, r.h) * k, slow, out));
+                        rising.push((r, px, corner(&p.what, r.h) * k, slow, out));
                     } else if motion.rich() && !matches!(p.what, What::Switcher | What::Tip(_)) {
                         s.glass.arrive(at, if matches!(p.what, What::Menu(_)) { 0.80 } else { 0.84 }, 0.0, motion.arrive(), time, Duration::ZERO)?;
                     } else {
@@ -803,13 +818,14 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    if let Some(out) = beyond(&s.what, s.rect, s.glass.target()) {
+                    let gone = if s.what == What::Drawer { falls(&s) } else { None };
+                    if let Some(out) = beyond(&s.what, s.rect, s.glass.target()).filter(|_| gone.is_none()) {
                         s.glass.sink(out, motion.retreat(), motion.popover() * 2)?;
                     } else if let Some((small, part)) = home(&s.what, s.rect) {
                         s.page.fold(&cx, part)?;
                         s.glass.sink(small, motion.retreat(), motion.popover() * 2)?;
-                    } else if let Some((r, px)) = falls(&s) {
-                        parting.push((r, px, views::radius(&s.what, s.rect.h) * k, if in_the_middle(&s.what) { 0.72 } else { 0.5 }));
+                    } else if let Some((r, px)) = gone.or_else(|| falls(&s)) {
+                        parting.push((r, px, corner(&s.what, s.rect.h) * k, if in_the_middle(&s.what) { 0.72 } else { 0.5 }));
                         s.glass.hide()?;
                     } else {
                         s.glass.pop_out(motion.popover().mul_f32(0.8))?;
@@ -1426,6 +1442,13 @@ impl Overlay {
                 }
             });
         }
+        if let Some(s) = self.pop.as_ref().filter(|s| s.what == What::Drawer) {
+            let t = s.glass.target();
+            v.push((Home::Drawer, match s.page.outline() {
+                Some(all) => Body::Lines(all.iter().map(|l| l.iter().map(|q| (t.rect.x + q.0 * k, t.rect.y + q.1 * k)).collect()).collect()),
+                None => Body::Box(t.rect, t.radius),
+            }));
+        }
         v
     }
     /// Something is dragged to here, in pixels of the desktop, and reaches `r` units around that. `None`: no longer.
@@ -1446,6 +1469,16 @@ impl Overlay {
         let near = |h: &(crate::goo::Home, Body)| smooth_core::goo::nearness(&h.1, at, r, k);
         let bar = |h: &(crate::goo::Home, Body)| h.0 == crate::goo::Home::Bar;
         let best = self.homes().into_iter().filter(|h| if bar(h) { apps } else { !inside }).max_by(|a, b| near(a).total_cmp(&near(b))).filter(|h| near(h) > 0.0);
+        // Of many small shapes only those nearby count.
+        let best = best.map(|(h, b)| match b {
+            Body::Lines(mut v) if v.len() > 6 => {
+                let far = |l: &Vec<(f32, f32)>| l.iter().map(|q| (q.0 - at.0).hypot(q.1 - at.1)).fold(f32::MAX, f32::min);
+                v.sort_by(|a, b| far(a).total_cmp(&far(b)));
+                v.truncate(6);
+                (h, Body::Lines(v))
+            }
+            b => (h, b),
+        });
         let Some(home) = best else {
             if let Some(g) = &mut self.goo {
                 g.leave();
@@ -1503,6 +1536,7 @@ impl Overlay {
             match home {
                 Home::Tile(n) => self.desk.iter().for_each(|d| d.gulp(n, motion)),
                 Home::Bar => self.land(Island::Apps, motion),
+                Home::Drawer => {}
             }
         }
         None
@@ -1520,6 +1554,13 @@ impl Overlay {
             Some(b) => g.warp(b.bounds(), &|i| b.lines(i)),
             None => g.unwarp(),
         };
+        if home == crate::goo::Home::Drawer {
+            let k = self.scale;
+            let Some(s) = self.pop.as_mut().filter(|s| s.what == What::Drawer) else { return Ok(()) };
+            change(&s.glass)?;
+            let r = s.glass.target().rect;
+            return s.page.spill(k, (r.x, r.y), to);
+        }
         let apps = self.surface(Slot::Bar(Island::Apps));
         let mid = apps.map(|s| px(s.rect, self.scale).center_point());
         let slab = self.bands.iter().find(|b| mid.is_some_and(|m| b.target().rect.contains(m.0, m.1)));

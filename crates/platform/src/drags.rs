@@ -18,6 +18,14 @@ fn dragging() -> bool {
     let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(util::hwnd(h), None), &mut i).is_ok() && !i.hwndCapture.is_invalid() && wins::class(i.hwndCapture) == "CLIPBRDWNDCLASS" }
 }
+/// The picture Windows hangs on the pointer comes above what of ours has opened since.
+pub fn lift() {
+    unsafe {
+        if let Ok(h) = FindWindowW(windows::core::w!("SysDragImage"), None) {
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
 /// Where the pointer is while that goes on, and `None` when it is over.
 pub fn watch(post: Post<Option<(i32, i32)>>) {
     util::thread("drags", move || {

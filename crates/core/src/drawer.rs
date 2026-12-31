@@ -59,6 +59,8 @@ pub fn gap(how: Tray) -> f32 {
 }
 pub fn radius(how: Tray) -> f32 {
     match how {
+        // Its own shape goes up to the ends.
+        _ if free(how) => 0.0,
         Tray::Pilula => 34.0,
         Tray::Nomes | Tray::Lista => 22.0,
         _ => 28.0,

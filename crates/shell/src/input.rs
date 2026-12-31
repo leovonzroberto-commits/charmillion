@@ -280,24 +280,76 @@ impl App {
             let at = (self.last.0 as f32, self.last.1 as f32 - THING * 0.36 * s.scale);
             s.reach_for(&self.st, self.motion, Some(at), 44.0, false);
         }
-        // Pushed to its side, the drawer opens to take it.
-        if self.st.cfg.drawer.on && self.panel() != Some(&What::Drawer) {
-            let left = self.st.cfg.drawer.left;
-            let (x, y) = self.last;
-            let to = self.screens.iter().find(|s| {
-                let (dx, dy) = (x - s.m.x, y - s.m.y);
-                (0..s.m.h).contains(&dy) && (0..s.m.w).contains(&dx) && if left { dx < 4 } else { dx >= s.m.w - 4 }
-            });
-            if let Some(m) = to.map(|s| s.m.id) {
-                self.draw_out(m);
-            }
+        let id = t.id.clone();
+        self.call_drawer();
+        let id = self.app_of(&id).unwrap_or(id);
+        self.aim(Some(&id));
+    }
+    /// The drawer is not as it was when the pointer last moved.
+    pub fn hang_on(&mut self) {
+        let Grab::Thing(t) = &self.grab else { return };
+        let id = t.id.clone();
+        for s in &mut self.screens {
+            let at = (self.last.0 as f32, self.last.1 as f32 - THING * 0.36 * s.scale);
+            s.reach_for(&self.st, self.motion, Some(at), 44.0, false);
         }
+        if self.st.drawer_ghost.is_none() {
+            let id = self.app_of(&id).unwrap_or(id);
+            self.aim(Some(&id));
+        }
+    }
+    /// Pushed to its side with something in hand, the drawer opens to take it.
+    pub fn call_drawer(&mut self) {
+        if !self.st.cfg.drawer.on || self.panel() == Some(&What::Drawer) || self.game {
+            return;
+        }
+        let left = self.st.cfg.drawer.left;
+        let (x, y) = self.last;
+        let to = self.screens.iter().find(|s| {
+            let (dx, dy) = (x - s.m.x, y - s.m.y);
+            (0..s.m.h).contains(&dy) && (0..s.m.w).contains(&dx) && if left { dx < 4 } else { dx >= s.m.w - 4 }
+        });
+        if let Some(m) = to.map(|s| s.m.id) {
+            self.draw_out(m);
+        }
+    }
+    /// Make room in the drawer where what is held would go; `None`: it is not held any more. Says whether it is over it.
+    pub fn aim(&mut self, id: Option<&str>) -> bool {
+        let at = id.and_then(|id| {
+            let p = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer)?;
+            let s = self.screens.iter().find(|s| s.m.id == p.monitor)?;
+            let (x, y) = s.point(self.last.0 - s.m.x, self.last.1 - s.m.y);
+            let Some((Slot::Pop, place)) = s.hit(&self.st, x, y) else { return None };
+            let on = place.and_then(|p| s.spot(Slot::Pop, p)).and_then(|(s, _)| match &s.alt {
+                Act::Open(What::Menu(Menu::Drawer(b))) => Some(b.clone()),
+                _ => None,
+            });
+            let now = crate::views::drawer::shown(&self.st);
+            let was = self.st.drawer_ghost.as_ref().filter(|g| g.0 == id).map(|g| g.1);
+            let end = now.iter().filter(|x| *x != id).count();
+            let to = match on {
+                Some(b) if b == id => was.or(now.iter().position(|x| *x == b)),
+                Some(b) => now.iter().position(|x| *x == b).or(Some(end)),
+                None => was,
+            };
+            Some((id.to_string(), to.unwrap_or(end).min(end)))
+        });
+        let over = at.is_some();
+        if self.st.drawer_ghost != at {
+            self.st.drawer_ghost = at;
+            self.dirty |= topic::VIEW;
+        }
+        over
     }
     /// It is let go of: over a folder it goes in there, over the desktop it leaves the one it was in.
     fn drop_thing(&mut self, n: usize, t: Thing, x: f32, y: f32) {
         let over = self.screens[n].hit(&self.st, x, y);
         let tile = if over.is_some() { None } else { self.screens[n].desk.as_ref().and_then(|d| d.folder_at(x, y)) };
-        let gently = tile.is_some();
+        // An app is kept as one, whatever it was dragged as.
+        let known = self.app_of(&t.id).unwrap_or(t.id.clone());
+        let kept = self.aim(Some(&known)).then(|| crate::views::drawer::shown(&self.st));
+        self.aim(None);
+        let gently = tile.is_some() || kept.is_some();
         let on_bar = matches!(over, Some((Slot::Bar(Island::Apps), _))) && self.st.cfg.bar.model != smooth_core::config::Model::Lateral;
         let pin = if on_bar { self.app_of(&t.id) } else { None };
         for s in &mut self.screens {
@@ -312,16 +364,8 @@ impl App {
             }
             return;
         }
-        if let (Some((Slot::Pop, place)), Some(What::Drawer)) = (over, self.panel()) {
-            // Before the one it was dropped on.
-            let before = place.and_then(|p| self.screens[n].spot(Slot::Pop, p)).and_then(|(s, _)| match &s.alt {
-                Act::Open(What::Menu(Menu::Drawer(b))) => Some(b.clone()),
-                _ => None,
-            });
-            // An app is kept as one, whatever it was dragged as.
-            let id = self.app_of(&t.id).unwrap_or(t.id);
-            let now = crate::views::drawer::items(&self.st);
-            self.set(|c| c.drawer.put(&now, &id, before.as_deref()));
+        if let Some(v) = kept {
+            self.set(|c| c.drawer.items = Some(v));
             self.dirty |= topic::VIEW;
             return;
         }
@@ -760,6 +804,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Thing(_) => {
+                self.aim(None);
                 for s in &mut self.screens {
                     s.let_go(self.motion, false);
                     s.reach_for(&self.st, self.motion, None, 0.0, false);
@@ -1612,12 +1657,34 @@ impl App {
                     }
                 }
                 self.cancel(Tick::Unhover);
+                if self.aim(Some(crate::views::drawer::NEW)) || self.panel() == Some(&What::Drawer) {
+                    self.after(Tick::Unhover, 350);
+                }
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.aim(None);
+                self.after(Tick::Unhover, 350)
+            }
         }
     }
     pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        self.last = util::cursor();
+        let kept = (!files.is_empty() && self.aim(Some(crate::views::drawer::NEW))).then(|| crate::views::drawer::shown(&self.st));
+        self.aim(None);
+        if let Some(mut v) = kept {
+            let ids: Vec<String> = files.iter().map(|f| self.app_of(f).unwrap_or(f.clone())).collect();
+            v.retain(|x| !ids.contains(x));
+            let at = v.iter().position(|x| x == crate::views::drawer::NEW).unwrap_or(v.len());
+            v.splice(at..(at + 1).min(v.len()), ids);
+            for s in &mut self.screens {
+                s.gulp(self.motion);
+            }
+            self.set(|c| c.drawer.items = Some(v));
+            self.after(Tick::Unhover, 600);
+            self.dirty |= topic::VIEW;
+            return;
+        }
         if self.dropped_on_desk(h, &files) {
             return;
         }

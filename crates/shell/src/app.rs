@@ -564,6 +564,14 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            // It has just opened, or made room: what is held still there without moving counts as well.
+            if self.panel() == Some(&What::Drawer) {
+                self.hang_on();
+                if self.dirty != 0 {
+                    let dirty = std::mem::take(&mut self.dirty);
+                    self.refresh(dirty);
+                }
+            }
         }
         let now = Instant::now();
         let mut next = None::<Instant>;
@@ -2483,6 +2491,7 @@ impl App {
         let (_, y) = s.point(x - s.m.x, y - s.m.y);
         self.st.drawer_from = 0;
         self.st.drawer_rest = (false, true);
+        self.st.drawer_ghost = None;
         self.open_soft(What::Drawer, monitor, rect(0.0, y, 0.0, 0.0));
         self.later(Tick::Unhover, 700);
     }
@@ -2732,6 +2741,13 @@ impl App {
         for s in &mut self.screens {
             s.reach_for(&self.st, self.motion, at.map(|(x, y)| (x as f32, y as f32)), 40.0, false);
         }
+        if let Some(at) = at {
+            self.last = at;
+            self.call_drawer();
+            if self.panel() == Some(&What::Drawer) {
+                smooth_platform::drags::lift();
+            }
+        }
     }
     /// Pictures of what may be closed are only taken when somebody will see them.
     fn mind_parting(&self) {
@@ -2739,7 +2755,7 @@ impl App {
         let on = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.look.dust != smooth_core::config::Dust::Nada;
         smooth_platform::parting::ON.store(on, Relaxed);
         smooth_platform::arrive::ON.store(self.forms(), Relaxed);
-        let reach = self.motion.rich() && !self.game && !self.run.hands_off && self.st.cfg.desk.on && self.st.cfg.look.catch != smooth_core::config::Catch::Nenhum;
+        let reach = (self.motion.rich() || self.st.cfg.drawer.on) && !self.game && !self.run.hands_off && (self.st.cfg.desk.on && self.st.cfg.look.catch != smooth_core::config::Catch::Nenhum || self.st.cfg.drawer.on);
         smooth_platform::drags::ON.store(reach, Relaxed);
     }
     /// A window that was made larger or smaller at one go leaves a trace of glass.

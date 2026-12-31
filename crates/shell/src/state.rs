@@ -737,6 +737,8 @@ pub struct State {
     /// How far the drawer has gone on, and whether there is more above and below.
     pub drawer_from: usize,
     pub drawer_rest: (bool, bool),
+    /// What is held over it, and where among the others it would go.
+    pub drawer_ghost: Option<(String, usize)>,
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
@@ -857,6 +859,7 @@ impl State {
             wide: false,
             drawer_from: 0,
             drawer_rest: (false, true),
+            drawer_ghost: None,
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],

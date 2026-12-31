@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 pub enum Home {
     Tile(usize),
     Bar,
+    /// The one at the side of the screen.
+    Drawer,
 }
 /// How long it takes to swallow something.
 const GULP: f32 = 0.26;

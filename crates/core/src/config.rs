@@ -629,10 +629,12 @@ pub struct Drawer {
     pub full: bool,
     /// 0: like any other panel. Up to `CLEAREST`, where little is left of its glass.
     pub clear: f32,
+    /// It comes and goes with the effects chosen for windows.
+    pub fx: bool,
 }
 impl Default for Drawer {
     fn default() -> Self {
-        Self { on: true, left: false, reach: Reach::default(), patience: Patience::default(), look: Tray::default(), items: None, open: true, full: false, clear: 0.0 }
+        Self { on: true, left: false, reach: Reach::default(), patience: Patience::default(), look: Tray::default(), items: None, open: true, full: false, clear: 0.0, fx: true }
     }
 }
 impl Drawer {
