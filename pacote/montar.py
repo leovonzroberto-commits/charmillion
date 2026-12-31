@@ -17,7 +17,14 @@ FIM = """
 
 
 def versao():
-    return re.search(r'^version = "(\d+\.\d+\.\d+)"$', (RAIZ / "Cargo.toml").read_text("utf-8"), re.M)[1]
+    return re.search(r'^version = "(\d+\.\d+\.\d+(?:\+\d+)?)"$', (RAIZ / "Cargo.toml").read_text("utf-8"), re.M)[1].replace("+", ".")
+
+
+def da_vez(todas):
+    """As notas desta versao e, se ela for um conserto (1.6.1), tambem as da funcao que ele conserta (1.6.0)."""
+    familia = lambda v: v.split(".")[:2]
+    outras = [t for t in todas[1:] if familia(t[0]) == familia(todas[0][0])]
+    return todas[0][2] + "".join(f"\n\n## Desde a {t[0]}\n\n{t[2]}" for t in outras)
 
 
 def notas():
@@ -41,7 +48,7 @@ def main(exe, saida):
     if todas[0][0] != v:
         sys.exit(f"Cargo.toml diz {v}, mas a primeira nota e da {todas[0][0]}")
     saida.mkdir(parents=True, exist_ok=True)
-    (saida / "notas.md").write_text(todas[0][2] + FIM, "utf-8", newline="\n")
+    (saida / "notas.md").write_text(da_vez(todas) + FIM, "utf-8", newline="\n")
     shutil.copy(exe, saida / "charmillion.exe")
     texto = "\n\n".join(f"CHARMILLION {v}  -  {d}\n{'=' * 46}\n\n" + re.sub(r"^### (.*)$", lambda m: m[1].upper(), t, flags=re.M) for v, d, t in todas)
     fonte = subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=RAIZ, check=True, capture_output=True).stdout

@@ -119,7 +119,7 @@ fn main() {
         "--uninstall" => end(install::uninstall()),
         smooth_platform::shellmenu::FLAG => std::process::exit(smooth_platform::shellmenu::run(&args[1..])),
         "--claude-statusline" => install::claude_line(),
-        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--version" => println!("{} {}", smooth_core::APP, smooth_core::release::VERSION),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");
@@ -169,7 +169,7 @@ fn run(trial: bool, boot: bool) {
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, smooth_core::release::VERSION, std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));
