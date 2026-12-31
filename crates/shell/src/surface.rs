@@ -909,6 +909,10 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Whether all of this part of the list is to be seen, or will be when it stands still.
+    pub fn sees(&self, r: Rect) -> bool {
+        self.body.as_ref().is_none_or(|b| r.y >= b.scroll - 1.0 && r.bottom() <= b.scroll + b.area.h + 1.0)
+    }
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {

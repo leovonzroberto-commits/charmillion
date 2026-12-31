@@ -2510,11 +2510,39 @@ impl App {
         let r = s.surface(crate::overlay::Slot::Pop).filter(|f| f.what == What::Drawer)?.rect;
         let (x, y) = self.pointer();
         let (x, y) = s.point(x - s.m.x, y - s.m.y);
+        if self.st.drawer_ghost.is_some() {
+            // With something in hand it goes on until its place is to be seen.
+            let seen = match crate::views::drawer::ghost(&self.st, s.ctx) {
+                Some(g) => crate::views::drawer::bare(&self.st) || s.surface(crate::overlay::Slot::Pop).is_some_and(|f| f.page.sees(g)),
+                None => false,
+            };
+            return if seen { None } else { self.held_at_end() };
+        }
         let (ends, _, rest) = crate::views::drawer::ends(&self.st, s.ctx);
         let rest = if crate::views::drawer::bare(&self.st) { rest } else { self.st.drawer_rest };
         let [up, down] = ends?;
         let on = |e: Rect| e.offset(r.x, r.y).inset(-10.0, -4.0).contains(x, y);
         if on(up) && rest.0 { Some(false) } else if on(down) && rest.1 { Some(true) } else { None }
+    }
+    /// The same for something held, which is larger than the pointer: `true` at the lower one.
+    pub fn held_at_end(&self) -> Option<bool> {
+        let p = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer)?;
+        let s = self.screen(p.monitor)?;
+        let r = s.surface(crate::overlay::Slot::Pop).filter(|f| f.what == What::Drawer)?.rect;
+        let (x, y) = s.point(self.last.0 - s.m.x, self.last.1 - s.m.y);
+        if !r.contains(x, y) {
+            return None;
+        }
+        let [up, down] = crate::views::drawer::ends(&self.st, s.ctx).0?.map(|e| e.offset(r.x, r.y).inset(-12.0, -14.0));
+        // Those of the fan are in its middle; elsewhere all that is beyond them counts too.
+        let fan = self.st.cfg.drawer.look == smooth_core::config::Tray::Leque;
+        if up.contains(x, y) || !fan && y < up.bottom() {
+            Some(false)
+        } else if down.contains(x, y) || !fan && y > down.y {
+            Some(true)
+        } else {
+            None
+        }
     }
     /// The pointer moved: is it at one of the ends?
     pub fn mind_ends(&mut self) {

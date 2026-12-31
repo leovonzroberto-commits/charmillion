@@ -284,6 +284,7 @@ impl App {
         self.call_drawer();
         let id = self.app_of(&id).unwrap_or(id);
         self.aim(Some(&id));
+        self.mind_ends();
     }
     /// The drawer is not as it was when the pointer last moved.
     pub fn hang_on(&mut self) {
@@ -297,6 +298,7 @@ impl App {
             let id = self.app_of(&id).unwrap_or(id);
             self.aim(Some(&id));
         }
+        self.mind_ends();
     }
     /// Pushed to its side with something in hand, the drawer opens to take it.
     pub fn call_drawer(&mut self) {
@@ -315,19 +317,22 @@ impl App {
     }
     /// Make room in the drawer where what is held would go; `None`: it is not held any more. Says whether it is over it.
     pub fn aim(&mut self, id: Option<&str>) -> bool {
+        let far = id.and_then(|_| self.held_at_end());
         let at = id.and_then(|id| {
             let p = self.shown.panel.as_ref().filter(|p| p.what == What::Drawer)?;
             let s = self.screens.iter().find(|s| s.m.id == p.monitor)?;
             let (x, y) = s.point(self.last.0 - s.m.x, self.last.1 - s.m.y);
             let Some((Slot::Pop, place)) = s.hit(&self.st, x, y) else { return None };
-            let on = place.and_then(|p| s.spot(Slot::Pop, p)).and_then(|(s, _)| match &s.alt {
-                Act::Open(What::Menu(Menu::Drawer(b))) => Some(b.clone()),
-                _ => None,
+            // What is there but not in it, as the way to change it, comes after all of them.
+            let on = place.and_then(|p| s.spot(Slot::Pop, p)).map(|(s, _)| match &s.alt {
+                Act::Open(What::Menu(Menu::Drawer(b))) => b.clone(),
+                _ => String::new(),
             });
             let now = crate::views::drawer::shown(&self.st);
             let was = self.st.drawer_ghost.as_ref().filter(|g| g.0 == id).map(|g| g.1);
             let end = now.iter().filter(|x| *x != id).count();
             let to = match on {
+                _ if far.is_some() => Some(if far == Some(true) { end } else { 0 }),
                 Some(b) if b == id => was.or(now.iter().position(|x| *x == b)),
                 Some(b) => now.iter().position(|x| *x == b).or(Some(end)),
                 None => was,
@@ -365,6 +370,8 @@ impl App {
             return;
         }
         if let Some(v) = kept {
+            // It stays where it can be seen to have gone in.
+            self.cancel(Tick::Drift);
             self.set(|c| c.drawer.items = Some(v));
             self.dirty |= topic::VIEW;
             return;
@@ -1660,6 +1667,7 @@ impl App {
                 if self.aim(Some(crate::views::drawer::NEW)) || self.panel() == Some(&What::Drawer) {
                     self.after(Tick::Unhover, 350);
                 }
+                self.mind_ends();
             }
             None => {
                 self.aim(None);
@@ -1673,6 +1681,7 @@ impl App {
         let kept = (!files.is_empty() && self.aim(Some(crate::views::drawer::NEW))).then(|| crate::views::drawer::shown(&self.st));
         self.aim(None);
         if let Some(mut v) = kept {
+            self.cancel(Tick::Drift);
             let ids: Vec<String> = files.iter().map(|f| self.app_of(f).unwrap_or(f.clone())).collect();
             v.retain(|x| !ids.contains(x));
             let at = v.iter().position(|x| x == crate::views::drawer::NEW).unwrap_or(v.len());

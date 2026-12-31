@@ -48,6 +48,11 @@ pub fn ends(st: &State, ctx: Ctx) -> (Option<[Rect; 2]>, usize, (bool, bool)) {
     let p = now(st, ctx).2;
     (p.ends, p.from, p.rest)
 }
+/// Where what is held would go; `None`: that is not among those shown now.
+pub fn ghost(st: &State, ctx: Ctx) -> Option<Rect> {
+    let at = st.drawer_ghost.as_ref()?.1;
+    now(st, ctx).2.seats.iter().find(|s| s.who == Who::Kept(at)).map(|s| s.hit)
+}
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     now(st, ctx).2.size
 }
