@@ -6,6 +6,12 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.6.3 | 31 de dezembro de 2026
+
+### Melhor
+
+- Na página Gaveta lateral, a opção dos efeitos agora se chama "Usar efeitos de abrir e fechar".
+
 ## 1.6.2 | 31 de dezembro de 2026
 
 ### Novo

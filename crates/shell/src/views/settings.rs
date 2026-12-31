@@ -589,7 +589,7 @@ impl List<'_, '_, '_> {
             let c = self.ui.c;
             self.ui.right(&format!("{:.0}%", v * 100.0), rect(r.x - 52.0, r.y, 42.0, r.h), 12.5, 600, c.dim);
         }
-        self.toggle("Usar meus efeitos", "Ela abre e fecha com os efeitos escolhidos na página Efeitos. Desligado, só desliza", d.fx, |c| c.drawer.fx ^= true);
+        self.toggle("Usar efeitos de abrir e fechar", "Os mesmos escolhidos na página Efeitos. Desligado, a gaveta só desliza", d.fx, |c| c.drawer.fx ^= true);
         self.button("Ver como ficou", "Abre a gaveta por alguns segundos", "Abrir", Act::Open(What::Drawer));
         self.section("Onde e quando");
         self.pick("Lado", "", picks!(d.left, drawer.left; "Esquerda" => true, "Direita" => false));
