@@ -121,6 +121,7 @@ pub enum Fx {
 pub enum Page {
     General,
     Themes,
+    Camo,
     Effects,
     Desk,
     Library,
@@ -142,7 +143,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 21] = [Page::General, Page::Themes, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 22] = [Page::General, Page::Themes, Page::Camo, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -642,6 +643,8 @@ pub struct State {
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
+    /// The colour the chameleon has now, and where it is from.
+    pub camo: Option<(smooth_core::color::Color, String)>,
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
     pub active: isize,
@@ -789,6 +792,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            camo: None,
             owner: Default::default(),
             names: Default::default(),
             active: 0,

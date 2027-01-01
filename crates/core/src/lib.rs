@@ -9,6 +9,7 @@ pub mod agents;
 pub mod annotate;
 pub mod bubble;
 pub mod calc;
+pub mod camo;
 pub mod codes;
 pub mod config;
 pub mod date;

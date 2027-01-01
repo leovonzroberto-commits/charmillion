@@ -154,6 +154,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i('\u{E8A0}', "Gaveta lateral", Act::Open(What::Settings(Page::Drawer))),
                 i(g::SCREEN, "Widgets e pastas", Act::Open(What::Settings(Page::Desk))),
                 i(g::PICTURE, "Temas", Act::Open(What::Settings(Page::Themes))),
+                i(g::BRUSH, "Modo Camaleão", Act::Open(What::Settings(Page::Camo))),
                 i(g::BRUSH, "Modelo da barra", Act::Shelf(Shelf::Models)),
                 i(g::BATTERY[7], "Ícones de Wi-Fi, volume e bateria", Act::Shelf(Shelf::Signs)),
                 i(g::APPS, tr("What is on the bar"), Act::Shelf(Shelf::Rest)),

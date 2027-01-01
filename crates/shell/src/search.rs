@@ -121,7 +121,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 28] = [
+    let commands: [(&'static str, char, Act); 29] = [
         ("Copiar texto da tela", g::COPY, Act::Words),
         ("Gravar a tela", g::SCREEN, Act::Film),
         ("Textos prontos", g::EDIT, Act::Open(What::Settings(Page::Texts))),
@@ -136,6 +136,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Temas", g::PICTURE, Act::Open(What::Settings(Page::Themes))),
         ("Papel de parede", g::PICTURE, Act::Open(What::Settings(Page::Themes))),
         ("Gaveta lateral", g::APPS, Act::Open(What::Settings(Page::Drawer))),
+        ("Modo Camaleão", g::BRUSH, Act::Open(What::Settings(Page::Camo))),
         ("Efeitos", g::BRUSH, Act::Open(What::Settings(Page::Effects))),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),

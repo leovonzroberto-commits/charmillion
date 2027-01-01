@@ -95,6 +95,8 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    /// What colour should the chameleon have?
+    Camo,
     Display,
     Trim,
     /// The second click of a double click on a tray icon did not come.
@@ -226,6 +228,8 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// How often the chameleon has looked for a colour that was not known yet.
+    camo_tries: u8,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -379,6 +383,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            camo_tries: 0,
             reached: vec![],
             revealed: None,
             game: false,
@@ -696,6 +701,7 @@ impl App {
                 self.screen_time();
                 self.tidy_new();
                 self.note_moment(None);
+                self.mind_camo(0);
                 self.sweep_clock();
                 self.quote();
                 // Some programs save by writing a new file, which is in sight again.
@@ -925,6 +931,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
+            Tick::Camo => self.camouflage(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
@@ -1178,6 +1185,7 @@ impl App {
             self.st.active = h;
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
+            self.mind_camo(200);
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
@@ -1203,6 +1211,7 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.mind_camo(300);
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1319,8 +1328,12 @@ impl App {
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
+                let front = st.cfg.look.camo.on && st.owner.get(&st.active) == Some(&k);
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
+                if front {
+                    self.mind_camo(30);
+                }
             }
             Msg::Apps(v) => {
                 if st.apps == v {
@@ -1594,11 +1607,14 @@ impl App {
             Theme::Light => false,
             Theme::Auto => sys.dark,
         };
+        // With a picture for the hour comes the glass that goes with it.
+        let dark = if cfg.look.camo.paints() { smooth_core::camo::scene(smooth_core::date::minutes(self.st.now)).1 } else { dark };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
             c => Color::parse(c),
         };
-        let accent = accent.unwrap_or(self.st.accent);
+        let camo = self.st.camo.as_ref().map(|c| c.0);
+        let accent = camo.or(accent).unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
@@ -1612,16 +1628,130 @@ impl App {
         let mut pal = Palette::new(dark, accent, cfg.look.tint);
         // The glass itself may have some of the accent in it.
         let share = match cfg.look.hue {
+            _ if camo.is_some() => 0.0,
             Hue::Neutral => 0.0,
             Hue::Light => 0.16,
             Hue::Strong => 0.34,
         };
         let dye = |c: Color| c.mix(accent, share).alpha(c.a);
         (pal.tint, pal.solid) = ((dye(pal.tint.0), dye(pal.tint.1)), dye(pal.solid));
+        if let Some(c) = camo {
+            smooth_core::camo::dye(&mut pal, c, cfg.look.camo.dye);
+        }
         if cfg.look.rim {
             pal.rim = pal.accent.alpha(0.85);
         }
         self.st.pal = pal;
+    }
+    /// Something the chameleon looks at may have changed.
+    pub fn mind_camo(&mut self, ms: u64) {
+        if self.st.cfg.look.camo.on {
+            self.camo_tries = 0;
+            self.later(Tick::Camo, ms);
+        }
+    }
+    /// What it takes its colour from now, if there is anything. `Err`: that is not known yet.
+    fn camo_from(&mut self) -> std::result::Result<Option<(Color, String)>, ()> {
+        use smooth_core::config::Follow;
+        let st = &self.st;
+        let by = st.cfg.look.camo.by;
+        if matches!(by, Follow::Musica | Follow::Tudo) && st.track.as_ref().is_some_and(|t| t.playing) {
+            if let Some(c) = st.cover.as_ref().and_then(|c| c.2) {
+                return Ok(Some((c, st.track.as_ref().map_or(String::new(), |t| t.title.clone()))));
+            }
+        }
+        if matches!(by, Follow::App | Follow::Tudo) && st.active != 0 && !wins::is_desktop(st.active) {
+            let id = st.owner.get(&st.active).ok_or(())?;
+            let icon = st.icon(id);
+            if icon.is_none() && !st.icons.borrow().contains_key(id) {
+                return Err(());
+            }
+            // One in black and white leaves the colours of the theme.
+            let px = |b: &Bitmap| b.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect::<Vec<u8>>();
+            if let Some(c) = icon.and_then(|b| smooth_core::color::accent(&px(&b))) {
+                return Ok(Some((c, st.app_name(id))));
+            }
+        }
+        if matches!(by, Follow::Hora | Follow::Tudo) {
+            // In steps of ten minutes, each too small to be seen.
+            let m = smooth_core::date::minutes(st.now) / 10 * 10;
+            return Ok(Some((smooth_core::color::vivid(smooth_core::camo::day(m)), "hora do dia".into())));
+        }
+        Ok(None)
+    }
+    /// The colour of now.
+    fn camouflage(&mut self) {
+        if !matches!(self.grab, crate::input::Grab::None) || self.game {
+            self.after(Tick::Camo, 600);
+            return;
+        }
+        self.camo_wall();
+        let to = if self.st.cfg.look.camo.on {
+            match self.camo_from() {
+                Ok(c) => c,
+                // It keeps the one it has, and looks again a few times.
+                Err(()) if self.camo_tries < 6 => {
+                    self.camo_tries += 1;
+                    self.after(Tick::Camo, 350);
+                    return;
+                }
+                Err(()) => None,
+            }
+        } else {
+            None
+        };
+        if self.st.camo != to {
+            self.st.camo = to;
+            self.dirty |= topic::EDIT;
+        }
+        let pal = self.st.pal;
+        self.look();
+        if pal == self.st.pal {
+            return;
+        }
+        if pal.dark != self.st.pal.dark {
+            self.restyle();
+            return;
+        }
+        let time = if self.motion.reduced { Duration::ZERO } else { Duration::from_millis(520) };
+        let mut failed = false;
+        for s in &mut self.screens {
+            failed |= s.recolor(&self.st, self.motion, time).is_err();
+        }
+        if failed {
+            self.restyle();
+        }
+    }
+    /// The picture for the hour, and the one of the user again when that is over.
+    fn camo_wall(&mut self) {
+        let camo = &self.st.cfg.look.camo;
+        let want = if camo.paints() { smooth_core::camo::scene(smooth_core::date::minutes(self.st.now)).0 } else { "" };
+        if camo.scene == want {
+            return;
+        }
+        let first = camo.scene.is_empty();
+        let picture = match crate::themes::ALL.iter().find(|l| l.id == want) {
+            Some(l) => l.file().to_string_lossy().into_owned(),
+            None => camo.before.clone(),
+        };
+        let at = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
+        let before = if first { crate::themes::picture(at, "antes-do-camaleao.jpg") } else if want.is_empty() { String::new() } else { camo.before.clone() };
+        self.set(|c| (c.look.camo.scene, c.look.camo.before) = (want.into(), before));
+        if !self.run.hands_off {
+            util::thread("set wallpaper", move || {
+                crate::themes::unpack();
+                smooth_platform::wallpaper::set(&picture);
+            });
+        }
+    }
+    /// The user chose a picture: that one stays.
+    pub fn own_wall(&mut self) {
+        if !self.st.cfg.look.camo.scene.is_empty() {
+            self.set(|c| {
+                let k = &mut c.look.camo;
+                (k.walls, k.scene, k.before) = (false, String::new(), String::new());
+            });
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -2725,6 +2855,7 @@ impl App {
     }
     /// A picture of the user's own on the desktop.
     pub fn take_wall(&mut self, p: String) {
+        self.own_wall();
         let to = p.clone();
         self.set(|c| {
             c.look.walls.retain(|w| *w != to);
@@ -3092,6 +3223,9 @@ impl App {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
+            if was.look.camo != now.look.camo {
+                self.later(Tick::Camo, 30);
+            }
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.model != now.bar.model || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();

@@ -254,6 +254,10 @@ impl Desk {
             let _ = self.enter(cx, s, s.rect, n);
         }
     }
+    pub fn recolor(&mut self, cx: &Cx, time: std::time::Duration) -> Result<()> {
+        self.hot = None;
+        self.cards.iter_mut().try_for_each(|s| s.recolor(cx, time))
+    }
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.hot = None;
         self.cards.iter_mut().try_for_each(|s| s.redo(cx, style))

@@ -100,18 +100,23 @@ pub fn unpack() {
     }
 }
 
-/// What it looks like without a theme, to come back to.
-pub fn mine(c: &Config, at: (i32, i32)) -> Mine {
-    let picture = match wallpaper::current(at.0, at.1) {
+/// The picture there is now, in a place where it stays.
+pub fn picture(at: (i32, i32), copy: &str) -> String {
+    match wallpaper::current(at.0, at.1) {
         // Windows overwrites this one with every change, so it takes a copy.
         wallpaper::Picture::File(p) if p.ends_with("TranscodedWallpaper") => {
-            let copy = dir().join("meu-fundo.jpg");
+            let copy = dir().join(copy);
             let _ = std::fs::create_dir_all(dir());
             std::fs::copy(&p, &copy).map(|_| copy.to_string_lossy().into_owned()).unwrap_or(p)
         }
         wallpaper::Picture::File(p) => p,
         wallpaper::Picture::Colour(..) => String::new(),
-    };
+    }
+}
+/// What it looks like without a theme, to come back to.
+pub fn mine(c: &Config, at: (i32, i32)) -> Mine {
+    // The chameleon may have put one there itself.
+    let picture = if c.look.camo.scene.is_empty() { picture(at, "meu-fundo.jpg") } else { c.look.camo.before.clone() };
     Mine { kept: true, wallpaper: picture, theme: c.look.theme, accent: c.look.accent.clone(), tint: c.look.tint, model: c.bar.model }
 }
 

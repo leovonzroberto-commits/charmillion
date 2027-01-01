@@ -289,6 +289,8 @@ pub struct Overlay {
     /// The glass under all islands, for the models that have it, and what is drawn there instead.
     bands: Vec<smooth_compose::Glass>,
     figure: Option<(Layer, layout::Figure)>,
+    /// What it looked like in the colours before.
+    faded: Vec<(Layer, Instant)>,
     /// What it is drawn with.
     figure_ink: Option<(smooth_core::color::Palette, bool)>,
     /// It is out of shape: the part of the screen its layer has now, and what was painted anew last, both in pixels.
@@ -382,6 +384,7 @@ impl Overlay {
             region: vec![],
             bands: vec![],
             figure: None,
+            faded: vec![],
             figure_ink: None,
             spread: None,
             desk: None,
@@ -412,6 +415,33 @@ impl Overlay {
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
+    /// Everything in the colours of now, which come slowly.
+    pub fn recolor(&mut self, st: &State, motion: Motion, time: Duration) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+            s.recolor(&cx, time)?;
+        }
+        for b in &self.bands {
+            b.recolor(&st.pal, time)?;
+        }
+        if let Some(d) = &mut self.desk {
+            d.recolor(&cx, time)?;
+        }
+        if let Some((l, f)) = self.figure.take() {
+            self.trace(st, Some(f))?;
+            if time.is_zero() || self.side != Side::Here {
+                self.bars.Children()?.Remove(&l.visual)?;
+            } else {
+                // The old one goes while the new one is there already below it.
+                smooth_compose::glass::fade(&l.visual, None, 0.0, time, Duration::ZERO)?;
+                self.faded.push((l, Instant::now() + time));
+            }
+        }
+        self.horizon.style(&st.pal, st.cfg.bar.edge == Edge::Bottom)?;
+        self.sky(st, motion);
+        self.target = None;
+        Ok(())
+    }
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
@@ -1879,6 +1909,14 @@ impl Overlay {
             now < c.until
         });
         soon(self.covers.iter().map(|c| c.until).min());
+        let bars = &self.bars;
+        self.faded.retain(|(l, t)| {
+            if now >= *t {
+                let _ = bars.Children().and_then(|v| v.Remove(&l.visual));
+            }
+            now < *t
+        });
+        soon(self.faded.iter().map(|f| f.1).min());
         self.puffs.retain_mut(|p| {
             let t = p.tick(now);
             soon(t);

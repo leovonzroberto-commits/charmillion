@@ -260,6 +260,27 @@ impl Glass {
         Ok(x)
     }
 
+    /// Only other colours, and those not at once.
+    pub fn recolor(&self, p: &Palette, time: Duration) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let turn = |b: CompositionBrush, to: [Color; 2]| -> Result<()> {
+            let stops = b.cast::<CompositionGradientBrush>()?.ColorStops()?;
+            for (n, to) in to.into_iter().enumerate() {
+                let a = c.CreateColorKeyFrameAnimation()?;
+                a.InsertKeyFrame(1.0, ui_color(to))?;
+                a.SetDuration(span(time.max(Duration::from_millis(1))))?;
+                stops.GetAt(n as u32)?.StartAnimation(h!("Color"), &a)?;
+            }
+            Ok(())
+        };
+        turn(self.tint.Brush()?, [p.tint.0, p.tint.1])?;
+        turn(self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.StrokeBrush()?, [p.rim, p.rim.alpha(p.rim.a * 0.3)])?;
+        if let Ok(b) = self.backdrop.Brush()?.cast::<CompositionColorBrush>() {
+            b.SetColor(ui_color(p.solid))?;
+        }
+        Ok(())
+    }
+
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {

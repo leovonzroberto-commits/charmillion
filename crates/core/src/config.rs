@@ -422,9 +422,48 @@ pub struct Look {
     /// The edge of the glass in the accent colour.
     pub rim: bool,
     pub hue: Hue,
+    pub camo: Camo,
     /// The theme chosen in the gallery, if any.
     pub gallery: String,
     pub mine: Mine,
+}
+
+/// What the chameleon takes its colour from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Follow {
+    /// The program in front.
+    #[default]
+    App,
+    /// The cover of what is playing.
+    Musica,
+    Hora,
+    /// The first of these that has something to say: music, program, hour.
+    Tudo,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dye {
+    /// Only buttons and marks.
+    Detalhe,
+    Suave,
+    #[default]
+    Forte,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Camo {
+    pub on: bool,
+    pub by: Follow,
+    pub dye: Dye,
+    /// With the hour the picture of the desktop changes too.
+    pub walls: bool,
+    /// The picture it has put there, and the one that was there before.
+    pub scene: String,
+    pub before: String,
+}
+impl Camo {
+    pub fn paints(&self) -> bool {
+        self.on && self.walls && self.by == Follow::Hora
+    }
 }
 
 /// What it looked like before the first theme of the gallery.
@@ -681,6 +720,7 @@ impl Default for Look {
             walls: vec![],
             keep_wall: false,
             fit: Fit::Preencher,
+            camo: Camo::default(),
             gallery: String::new(),
             mine: Mine::default(),
         }

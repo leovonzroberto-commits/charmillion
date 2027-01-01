@@ -26,6 +26,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Themes => (g::PICTURE, "Temas"),
+        Page::Camo => ('\u{E706}', "Modo Camaleão"),
         Page::Desk => (g::SCREEN, "Área de trabalho"),
         Page::Library => (g::ADD, "Meus widgets"),
         Page::Moments => (g::BACK, "Continuar"),
@@ -502,6 +503,58 @@ impl List<'_, '_, '_> {
         }
     }
     /// How windows come and go, and how things are taken in. A click chooses and shows it.
+    fn camo(&mut self) {
+        use smooth_core::color::{rgb, Color, Palette};
+        use smooth_core::config::{Dye, Follow};
+        const BY: [(Follow, &str); 4] = [(Follow::App, "App aberto"), (Follow::Musica, "Música"), (Follow::Hora, "Hora do dia"), (Follow::Tudo, "Tudo junto")];
+        const DYE: [(Dye, &str); 3] = [(Dye::Detalhe, "Só detalhes"), (Dye::Suave, "Suave"), (Dye::Forte, "Forte")];
+        let st = self.ui.st;
+        let k = &st.cfg.look.camo;
+        let now = match &st.camo {
+            Some((_, from)) if !from.is_empty() => format!("Agora: {from}"),
+            _ if k.on => "Agora: cores do tema".into(),
+            _ => "A barra, os widgets e as pastas mudam de cor sozinhos".into(),
+        };
+        self.toggle("Ligar o Modo Camaleão", &now, k.on, |c| c.look.camo.on ^= true);
+        self.section("De onde vem a cor");
+        let all: Vec<_> = BY.iter().map(|&(b, name)| (name, k.by == b, Rc::new(move |c: &mut Config| (c.look.camo.by, c.look.camo.on) = (b, true)) as Change)).collect();
+        // A small screen in some of the colours it may take.
+        let sketch = |ui: &mut Ui, r: Rect, colours: &[u32], dye: Dye, dark: bool| {
+            let n = colours.len() as f32;
+            let w = (r.w - 24.0 - 6.0 * (n - 1.0)) / n;
+            for (i, c) in colours.iter().enumerate() {
+                let c = smooth_core::color::vivid(rgb(*c));
+                let mut p = Palette::new(dark, c, 0.62);
+                smooth_core::camo::dye(&mut p, c, dye);
+                let q = rect(r.x + 12.0 + i as f32 * (w + 6.0), r.cy() - 11.0, w, 22.0);
+                ui.p.fill(q, 8.0, p.tint.0.alpha(1.0));
+                ui.p.stroke(q, 8.0, 1.0, Color::WHITE.alpha(0.16));
+                ui.p.fill(rect(q.x + 6.0, q.cy() - 4.0, 8.0, 8.0), 4.0, p.accent);
+                if w > 34.0 {
+                    ui.p.fill(rect(q.x + 19.0, q.cy() - 1.5, w - 27.0, 3.0), 1.5, p.text.alpha(0.7));
+                }
+            }
+        };
+        let (dark, dye) = (st.pal.dark, k.dye);
+        self.tiles(150.0, &all, &|ui, r, n| {
+            let c: &[u32] = [&[0x2f7df0, 0x1f9d5b, 0xe0702a][..], &[0xf0476c, 0x36bccb, 0x56b36d], &[0xe879a8, 0x3f8ff0, 0xf0704a], &[0x7d5cf0, 0xf0476c, 0x4fb3e8]][n];
+            sketch(ui, r, c, dye, dark)
+        });
+        self.note(match k.by {
+            Follow::App => "A cor sai do ícone do app que está na frente. Ícones em preto e branco deixam as cores do tema.",
+            Follow::Musica => "A cor sai da capa do que está tocando. Sem música, ou sem capa, voltam as cores do tema.",
+            Follow::Hora => "A cor muda aos poucos: rosa de manhã, azul à tarde, laranja no fim do dia e violeta à noite.",
+            Follow::Tudo => "Com música tocando, vale a capa. Sem música, vale o app. Na área de trabalho vazia, vale a hora.",
+        });
+        if k.by == Follow::Hora {
+            self.toggle("Trocar também o papel de parede", "Quatro fundos ao longo do dia. Ao desligar, o seu volta", k.walls, |c| c.look.camo.walls ^= true);
+        }
+        self.section("Quanta cor");
+        let all: Vec<_> = DYE.iter().map(|&(d, name)| (name, k.dye == d, Rc::new(move |c: &mut Config| c.look.camo.dye = d) as Change)).collect();
+        let c = st.camo.as_ref().map_or(0x2f7df0, |c| u32::from_str_radix(c.0.hex().trim_start_matches('#'), 16).unwrap_or(0x2f7df0));
+        self.tiles(150.0, &all, &|ui, r, n| sketch(ui, r, &[c], DYE[n].0, dark));
+        self.note("O texto continua fácil de ler em qualquer cor. O tema escolhido fica guardado e volta quando você desliga.");
+    }
     fn effects(&mut self) {
         use crate::state::Fx;
         use smooth_core::config::{Catch, Dust, Effect};
@@ -1044,6 +1097,7 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Effects => l.effects(),
+        Page::Camo => l.camo(),
         Page::Drawer => l.drawer(),
         Page::Library => match st.tuning.and_then(|id| super::own::get(st, id)) {
             Some(o) => l.tune(o),

@@ -788,9 +788,12 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                self.own_wall();
+                util::thread("set wallpaper", move || {
+                    wallpaper::set(&p);
+                })
+            }
             Act::Theme(n) => {
                 let picture = match n.and_then(|n| crate::themes::ALL.get(n)) {
                     Some(l) => {
@@ -821,6 +824,9 @@ impl App {
                     }
                 };
                 self.light(self.st.pal.accent.alpha(0.42), self.motion.sweep());
+                if !self.st.cfg.look.keep_wall {
+                    self.own_wall();
+                }
                 if !self.run.hands_off && !self.st.cfg.look.keep_wall {
                     util::thread("set wallpaper", move || {
                         crate::themes::unpack();

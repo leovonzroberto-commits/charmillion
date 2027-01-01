@@ -6,6 +6,14 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.7.0 | 1 de janeiro de 2027
+
+### Novo
+
+- **Modo Camaleão:** a barra, os widgets e as pastas mudam de cor sozinhos. A cor pode vir do app aberto, da capa da música, da hora do dia ou de tudo junto.
+- Dá para escolher quanta cor entra no vidro: só detalhes, suave ou forte.
+- Pela hora do dia, o papel de parede também pode trocar. O seu volta quando você desliga.
+
 ## 1.6.4 | 31 de dezembro de 2026
 
 ### Corrigido

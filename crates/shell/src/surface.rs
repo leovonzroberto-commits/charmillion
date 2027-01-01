@@ -1045,6 +1045,27 @@ impl Surface {
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over, without a transition.
+    /// The same in other colours: one turns into the other.
+    pub fn recolor(&mut self, cx: &Cx, time: Duration) -> Result<()> {
+        self.glass.recolor(&cx.st.pal, time)?;
+        let mut next = Page::new(cx, &self.glass)?;
+        next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
+            b.resume(cx, &self.what, old.scroll)?;
+        }
+        let was = std::mem::replace(&mut self.page, next);
+        self.swapped = true;
+        if time.is_zero() {
+            was.remove(&self.glass);
+            return Ok(());
+        }
+        for v in [&self.page.root, &self.page.above, &self.page.below] {
+            fade(v, Some(0.0), 1.0, time, Duration::ZERO)?;
+        }
+        was.leave(time)?;
+        self.old.push((was, Instant::now() + time));
+        Ok(())
+    }
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
         for (p, _) in self.old.drain(..) {
