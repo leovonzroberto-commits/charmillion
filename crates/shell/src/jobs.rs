@@ -70,6 +70,8 @@ pub enum Msg {
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     FolderFile(usize, String),
+    /// A file or folder for a corner of the screen.
+    CornerFile(u8, String),
     OwnPhoto(u32, String),
     /// Look into this file, with these to go on to; and what was found.
     Peek(String, Vec<String>),
@@ -1046,6 +1048,14 @@ pub fn choose_file(link: &Link, folder: usize) {
     thread("folder file", move || {
         if let Some(p) = crate::pick::file(false) {
             link.send(Msg::FolderFile(folder, p));
+        }
+    });
+}
+pub fn choose_corner(link: &Link, n: u8, folder: bool) {
+    let link = link.clone();
+    thread("corner file", move || {
+        if let Some(p) = if folder { crate::pick::folder() } else { crate::pick::file(false) } {
+            link.send(Msg::CornerFile(n, p));
         }
     });
 }

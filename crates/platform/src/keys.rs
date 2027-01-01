@@ -350,6 +350,20 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Press a combination for the user, for whoever is in front.
+pub fn strike(c: smooth_core::combo::Combo) {
+    let held: Vec<VIRTUAL_KEY> = [(c.ctrl, VK_CONTROL), (c.alt, VK_MENU), (c.shift, VK_SHIFT), (c.win, VK_LWIN)].into_iter().filter(|k| k.0).map(|k| k.1).collect();
+    let key = |up: bool| {
+        let mut i = press(VIRTUAL_KEY(c.key), up);
+        // Without this the arrows and their neighbours are those of the number pad.
+        if matches!(c.key, 0x21..=0x28 | 0x2C..=0x2E | 0x5D | 0x6F) {
+            unsafe { i.Anonymous.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY };
+        }
+        i
+    };
+    let v: Vec<INPUT> = held.iter().map(|k| press(*k, false)).chain([key(false), key(true)]).chain(held.iter().rev().map(|k| press(*k, true))).collect();
+    unsafe { SendInput(&v, size_of::<INPUT>() as i32) };
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)

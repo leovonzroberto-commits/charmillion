@@ -63,7 +63,8 @@ choice!(
 choice!(FileSort { Name, Date, Size, Kind });
 choice!(
     /// What the pointer does in a corner of the screen.
-    Corner { Nada, Mapa, Arquivos, Tela, Iniciar, Continuar }
+    /// `Atalho`: what the user chose, in `General::spots`.
+    Corner { Nada, Mapa, Arquivos, Tela, Iniciar, Continuar, Print, Texto, Gravar, Copiados, Musica, Bloquear, Atalho }
 );
 choice!(
     /// The looks of the drawer at the side.
@@ -325,6 +326,8 @@ pub struct General {
     pub map_key: Combo,
     /// Top left, top right, bottom left, bottom right.
     pub corners: [Corner; 4],
+    /// For those with `Atalho`: an app, a file or folder, an address, or keys as `keys:Ctrl + C`.
+    pub spots: [String; 4],
     /// Space over a file in Explorer shows what is in it.
     pub peek: bool,
     /// Remember what is open, to go on there after the next start.
@@ -426,6 +429,43 @@ pub struct Look {
     /// The theme chosen in the gallery, if any.
     pub gallery: String,
     pub mine: Mine,
+}
+
+/// What a corner of the user's own leads to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Spot<'a> {
+    Nothing,
+    Keys(crate::combo::Combo),
+    Site(&'a str),
+    File(&'a str),
+    App(&'a str),
+}
+impl<'a> Spot<'a> {
+    pub fn of(s: &'a str) -> Self {
+        if let Some(k) = s.strip_prefix("keys:") {
+            let c = crate::combo::Combo::from(k.to_string());
+            return if c.key == 0 { Self::Nothing } else { Self::Keys(c) };
+        }
+        match s {
+            "" => Self::Nothing,
+            _ if s.starts_with("http://") || s.starts_with("https://") => Self::Site(s),
+            _ if s.contains(":\\") || s.starts_with("\\\\") => Self::File(s),
+            _ => Self::App(s),
+        }
+    }
+    /// What was typed as an address, as one that can be opened.
+    pub fn site(typed: &str) -> Option<String> {
+        let t = typed.trim();
+        if t.is_empty() || t.contains(char::is_whitespace) {
+            return None;
+        }
+        let low = t.to_lowercase();
+        if low.starts_with("http://") || low.starts_with("https://") {
+            return Some(format!("{}{}", &low[..low.find("//")? + 2], &t[low.find("//")? + 2..]));
+        }
+        // Nothing but addresses: no other kind of link, and no file.
+        (t.contains('.') && !t.contains("://") && !t.contains('\\')).then(|| format!("https://{t}"))
+    }
 }
 
 /// What the chameleon takes its colour from.
@@ -635,6 +675,7 @@ impl Default for General {
             speak_key: Combo::with(true, true, false, 0x46),
             map_key: Combo::with(true, true, false, 0x4D),
             corners: [Corner::Mapa, Corner::Nada, Corner::Nada, Corner::Tela],
+            spots: Default::default(),
             peek: true,
             moments: true,
             sweep: false,
@@ -1047,6 +1088,22 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_corner_leads_to_what_was_chosen() {
+        use super::Spot;
+        assert_eq!(Spot::of(""), Spot::Nothing);
+        assert_eq!(Spot::of("keys:"), Spot::Nothing);
+        assert!(matches!(Spot::of("keys:Ctrl + Shift + T"), Spot::Keys(c) if c.ctrl && c.shift && c.key == b'T' as u16));
+        assert_eq!(Spot::of(r"C:\Notas\a.txt"), Spot::File(r"C:\Notas\a.txt"));
+        assert_eq!(Spot::of(r"\\pc\pasta"), Spot::File(r"\\pc\pasta"));
+        assert_eq!(Spot::of("https://a.com"), Spot::Site("https://a.com"));
+        assert_eq!(Spot::of("Microsoft.Windows.Explorer"), Spot::App("Microsoft.Windows.Explorer"));
+        assert_eq!(Spot::site(" youtube.com/Abc ").as_deref(), Some("https://youtube.com/Abc"));
+        assert_eq!(Spot::site("HTTPS://X.com/Ab").as_deref(), Some("https://X.com/Ab"));
+        for no in ["", "duas palavras", "file://a.exe", r"C:\a.exe", "nada"] {
+            assert_eq!(Spot::site(no), None, "{no}");
+        }
+    }
     #[test]
     fn windows_are_kept() {
         let c = Config { frames: vec![Frame { name: "arquivos".into(), x: 10.0, y: 20.0, w: 900.0, h: 500.5 }], ..Default::default() };

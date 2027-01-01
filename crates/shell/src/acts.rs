@@ -464,6 +464,16 @@ impl App {
                     });
                 }
             }
+            Act::Corner(n) => {
+                self.commit_field();
+                self.st.corner = n & 3;
+                self.corner_draft();
+                self.dirty |= topic::VIEW | topic::EDIT;
+                if self.panel() != Some(&What::Settings(Page::Corners)) {
+                    self.open(What::Settings(Page::Corners), Some(at.monitor), None);
+                }
+            }
+            Act::CornerFile(n, folder) => crate::jobs::choose_corner(&self.link, n, folder),
             Act::Shelf(s) => {
                 self.st.shelf = s;
                 self.dirty |= topic::VIEW;
@@ -1104,6 +1114,19 @@ impl App {
         self.dirty |= topic::VIEW;
         let [ctrl, alt, shift, win] = held;
         let c = Combo { ctrl, alt, shift, win, key };
+        if what == Shortcut::Corner {
+            self.hotkeys();
+            if key == 0x1B && !ctrl && !alt && !win {
+                return;
+            }
+            if !c.good() {
+                return self.say("Esse não serve", "Junte Ctrl, Alt ou Win, ou use uma tecla F");
+            }
+            if c.ctrl && c.alt && c.key == 0x2E || c.win && c.key == b'L' as u16 {
+                return self.say("O Windows não deixa usar esse", "Para bloquear o PC, escolha Bloquear nas opções prontas");
+            }
+            return self.corner_to(self.st.corner, format!("keys:{c}"));
+        }
         let g = self.st.cfg.general.clone();
         let all = [g.snip_key, g.speak_key, g.map_key, g.words_key, g.film_key];
         let old = all[what as usize];
@@ -1127,6 +1150,7 @@ impl App {
                 Shortcut::Map => cfg.general.map_key = c,
                 Shortcut::Words => cfg.general.words_key = c,
                 Shortcut::Film => cfg.general.film_key = c,
+                Shortcut::Corner => {}
             });
             a.hotkeys()[what as usize]
         };
@@ -1136,6 +1160,23 @@ impl App {
             put(self, old);
             self.say("Outro programa já usa esse", &format!("{c} não ficou livre. Tente outro"));
         }
+    }
+    /// The corner leads there from now on.
+    pub fn corner_to(&mut self, n: u8, to: String) {
+        let n = n as usize & 3;
+        self.set(|c| (c.general.corners[n], c.general.spots[n]) = (smooth_core::config::Corner::Atalho, to));
+        self.corner_draft();
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+    /// The field shows the address of the corner that is being changed.
+    pub fn corner_draft(&mut self) {
+        use smooth_core::config::{Corner, Spot};
+        let (g, n) = (&self.st.cfg.general, self.st.corner as usize);
+        let t = match Spot::of(&g.spots[n]) {
+            Spot::Site(s) if g.corners[n] == Corner::Atalho => s,
+            _ => "",
+        };
+        self.st.drafts.insert(Field::Site, TextBox::new(t));
     }
     /// Cut something out of the screen.
     pub fn snip(&mut self, wait: bool) {
@@ -1534,7 +1575,7 @@ impl App {
             Field::ShortName => self.set_field(Some(Field::ShortText)),
             Field::ShortText => self.short_save(),
             Field::Subject | Field::OwnName | Field::OwnText | Field::OwnDate | Field::OwnGoal => self.set_field(None),
-            Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Folder | Field::Site => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1569,6 +1610,26 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Site => {
+                use smooth_core::config::{Corner, Spot};
+                let n = self.st.corner;
+                let g = &self.st.cfg.general;
+                let now = g.corners[n as usize] == Corner::Atalho && matches!(Spot::of(&g.spots[n as usize]), Spot::Site(_));
+                if t.is_empty() {
+                    if now {
+                        self.set(|c| (c.general.corners[n as usize], c.general.spots[n as usize]) = (Corner::Nada, String::new()));
+                    }
+                    return;
+                }
+                match Spot::site(&t) {
+                    Some(s) => {
+                        if !now || g.spots[n as usize] != s {
+                            self.corner_to(n, s);
+                        }
+                    }
+                    None => self.say("Não entendi esse endereço", "Escreva como youtube.com"),
+                }
+            }
             Field::Folder => {
                 if let Some(What::Folder(n)) = self.panel().cloned().filter(|_| !t.is_empty()) {
                     self.set(|c| {

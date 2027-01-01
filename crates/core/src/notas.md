@@ -6,6 +6,13 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.8.0 | 1 de janeiro de 2027
+
+### Novo
+
+- **Cantos da tela** ganharam uma página própria. Cada canto pode abrir um app, um arquivo, uma pasta ou um site, ou apertar uma combinação de teclas que você escolher.
+- Seis opções prontas a mais: capturar tela, copiar texto, gravar a tela, copiados, tocar ou pausar e bloquear o PC.
+
 ## 1.7.1 | 1 de janeiro de 2027
 
 ### Melhor

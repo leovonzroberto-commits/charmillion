@@ -36,6 +36,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Effects => ('\u{E790}', "Efeitos"),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Drawer => ('\u{E8A0}', "Gaveta lateral"),
+        Page::Corners => (g::LARGER, "Cantos da tela"),
         Page::Control => (g::SPEED, "Central de controle"),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -685,6 +686,85 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// What happens in each corner of the screen.
+    fn corners(&mut self) {
+        use smooth_core::config::{Corner, Spot};
+        const NAMES: [&str; 4] = ["Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito"];
+        const DOES: [(Corner, &str, char); 12] = [
+            (Corner::Nada, "Nada", g::CLOSE),
+            (Corner::Mapa, "Mapa", g::WINDOW),
+            (Corner::Arquivos, "Arquivos", g::FOLDER),
+            (Corner::Tela, "Mostrar a tela", g::SCREEN),
+            (Corner::Iniciar, "Menu Iniciar", g::HOME),
+            (Corner::Continuar, "Continuar", g::BACK),
+            (Corner::Print, "Capturar tela", g::CAMERA),
+            (Corner::Texto, "Copiar texto", g::TEXT),
+            (Corner::Gravar, "Gravar a tela", g::CAST),
+            (Corner::Copiados, "Copiados", g::STASH),
+            (Corner::Musica, "Tocar ou pausar", g::PLAY),
+            (Corner::Bloquear, "Bloquear o PC", g::LOCK),
+        ];
+        let st = self.ui.st;
+        let n = st.corner as usize & 3;
+        let now = st.cfg.general.corners[n];
+        let spot = if now == Corner::Atalho { Spot::of(&st.cfg.general.spots[n]) } else { Spot::Nothing };
+        self.note("Encoste o mouse no canto e espere um instante. Não funciona em tela cheia nem em jogos.");
+        self.a.cut_top(4.0);
+        let all: Vec<_> = (0..4).map(|k| (NAMES[k], k == n, Act::Corner(k as u8))).collect();
+        self.grid(130.0, 76.0, &all, &|ui, r, k| {
+            let c = ui.c;
+            // A small screen, with the corner it is about.
+            let s = rect(r.cx() - 27.0, r.y + 11.0, 54.0, 32.0);
+            ui.p.stroke(s, 6.0, 1.4, c.faint);
+            let (x, y) = (if k % 2 == 0 { s.x + 4.0 } else { s.right() - 16.0 }, if k < 2 { s.y + 4.0 } else { s.bottom() - 14.0 });
+            ui.p.fill(rect(x, y, 12.0, 10.0), 3.0, c.accent);
+            ui.center(&ui.st.corner_does(k), rect(r.x + 8.0, r.bottom() - 26.0, r.w - 16.0, 18.0), 11.5, 500, c.dim);
+        });
+        self.section(&format!("Canto {}", NAMES[n].to_lowercase()));
+        let all: Vec<_> = DOES.iter().map(|&(to, name, _)| (name, now == to, Act::Set(Rc::new(move |c: &mut Config| c.general.corners[n] = to)))).collect();
+        self.grid(118.0, 44.0, &all, &|ui, r, k| ui.p.icon(DOES[k].2, r, 18.0, if DOES[k].0 == now { ui.c.accent } else { ui.c.text }));
+        self.section("Ou um atalho seu");
+        let it = st.corner_does(n);
+        let on = st.recording == Some(Shortcut::Corner);
+        let words = if on { "Aperte as teclas…  Esc cancela" } else { "Escolher" };
+        self.button("Combinação de teclas", &if let Spot::Keys(_) = spot { format!("Agora: {it}") } else { "Vai para o programa que estiver na frente. Ex.: Ctrl+Shift+T".into() }, words, Act::Record(Shortcut::Corner));
+        self.field("Site", "Enter para guardar", Field::Site, "youtube.com");
+        let file = matches!(spot, Spot::File(_));
+        self.button("Arquivo ou programa", &if file { format!("Agora: {it}") } else { "Qualquer coisa que abra com dois cliques".into() }, "Escolher", Act::CornerFile(n as u8, false));
+        self.button("Pasta", "", "Escolher", Act::CornerFile(n as u8, true));
+        self.section("Ou um app");
+        self.note("Se ele já estiver aberto, o canto traz a janela para a frente.");
+        self.a.cut_top(4.0);
+        let mine = if let Spot::App(id) = spot { Some(id) } else { None };
+        const GAP: f32 = 8.0;
+        let cols = crate::frame::columns(self.a.w, 200.0).max(2);
+        let w = (self.a.w - GAP * (cols - 1) as f32) / cols as f32;
+        for row in st.apps.chunks(cols) {
+            let line = self.a.cut_top(48.0);
+            if self.dry {
+                continue;
+            }
+            let c = self.ui.c;
+            for (k, a) in row.iter().enumerate() {
+                let r = rect(line.x + k as f32 * (w + GAP), line.y, w, 42.0);
+                let on = mine == Some(a.id.as_str());
+                let id = a.id.clone();
+                let act = Act::Set(Rc::new(move |c: &mut Config| (c.general.corners[n], c.general.spots[n]) = (Corner::Atalho, id.clone())));
+                self.ui.p.fill(r, 13.0, c.card);
+                if on {
+                    self.ui.p.stroke(r, 13.0, 1.6, c.accent);
+                }
+                self.ui.spot(r, &a.name, 13.0, act).role = Role::Radio(on);
+                if self.ui.p.sees(r) {
+                    super::folder::icon(self.ui, &a.id, rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0));
+                }
+                self.ui.text(&a.name, rect(r.x + 46.0, r.y, r.w - 78.0, r.h), 12.5, if on { 600 } else { 400 }, c.text);
+                if on {
+                    self.ui.p.icon(g::CHECK, rect(r.right() - 30.0, r.y, 20.0, r.h), 11.0, c.accent);
+                }
+            }
+        }
+    }
     /// The user's own pictures for the desktop: one to look for more, then those there are, to the end of the line.
     fn walls(&mut self) {
         use smooth_core::config::Fit;
@@ -1098,6 +1178,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Effects => l.effects(),
         Page::Camo => l.camo(),
+        Page::Corners => l.corners(),
         Page::Drawer => l.drawer(),
         Page::Library => match st.tuning.and_then(|id| super::own::get(st, id)) {
             Some(o) => l.tune(o),
@@ -1402,13 +1483,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Som do computador", "Músicas, vídeos e chamadas entram na gravação", cfg.general.film_sound, |c| c.general.film_sound ^= true);
             l.toggle("Microfone", "Sua voz entra na gravação", cfg.general.film_voice, |c| c.general.film_voice ^= true);
             l.note("Dá para mudar os dois antes de gravar e durante a gravação. Os vídeos ficam em Vídeos, na pasta Gravações Charmillion. Em chamadas, avise as pessoas antes de gravar.");
-            l.section("Cantos da tela");
-            for (n, title) in ["Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito"].into_iter().enumerate() {
-                use smooth_core::config::Corner::*;
-                let items: Vec<_> = [("Nada", Nada), ("Mapa", Mapa), ("Arquivos", Arquivos), ("Tela", Tela), ("Iniciar", Iniciar), ("Continuar", Continuar)].into_iter().map(|(s, w)| (s.to_string(), cfg.general.corners[n] == w, Act::Set(Rc::new(move |c: &mut Config| c.general.corners[n] = w)))).collect();
-                l.choose(title, "", &items);
-            }
-            l.note("Encoste o mouse no canto e espere um instante. Não funciona em tela cheia nem em jogos.");
+            l.button("Cantos da tela", "O que acontece ao encostar o mouse em cada canto", "Escolher", Act::Open(What::Settings(Page::Corners)));
             l.section("Mais");
             l.toggle("Espiar com a barra de espaço", "No Explorer, na área de trabalho e no Arquivos: mostra o arquivo sem abrir", cfg.general.peek, |c| c.general.peek ^= true);
             l.toggle("Anotar antes de salvar", "Seta, texto, destaque e borrão logo depois de recortar", cfg.general.snip_edit, |c| c.general.snip_edit ^= true);

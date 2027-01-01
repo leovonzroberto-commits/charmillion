@@ -131,6 +131,7 @@ pub enum Page {
     Look,
     Bar,
     Drawer,
+    Corners,
     Control,
     Home,
     Search,
@@ -143,7 +144,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 22] = [Page::General, Page::Themes, Page::Camo, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 23] = [Page::General, Page::Themes, Page::Camo, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Corners, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -163,6 +164,8 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    /// The address a corner of the screen opens.
+    Site,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -199,6 +202,8 @@ pub enum Shortcut {
     Map,
     Words,
     Film,
+    /// What the corner that is being changed presses.
+    Corner,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -463,6 +468,9 @@ pub enum Act {
     LookForUpdate,
     /// A part of the page about the bar.
     Shelf(Shelf),
+    /// Change this corner of the screen; a file or a folder for it.
+    Corner(u8),
+    CornerFile(u8, bool),
     /// Choose an effect and see it.
     Fx(Fx),
     /// A picture of the user's own for the desktop: look for one, or take this one.
@@ -734,6 +742,8 @@ pub struct State {
     pub tuning: Option<u32>,
     /// Which part of the page about the bar is open.
     pub shelf: Shelf,
+    /// The corner of the screen that is being changed.
+    pub corner: u8,
     /// Our own window that was put away, and whether ours are large.
     pub parked: Option<What>,
     pub wide: bool,
@@ -859,6 +869,7 @@ impl State {
             swept: Default::default(),
             tuning: None,
             shelf: Shelf::Models,
+            corner: 0,
             parked: None,
             wide: false,
             drawer_from: 0,
@@ -940,6 +951,31 @@ impl State {
             return a.name.clone();
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
+    }
+    /// What a corner of the screen does, in words.
+    pub fn corner_does(&self, n: usize) -> String {
+        use smooth_core::config::{Corner::*, Spot};
+        match self.cfg.general.corners[n] {
+            Nada => "Nada".into(),
+            Mapa => "Mapa".into(),
+            Arquivos => "Arquivos".into(),
+            Tela => "Mostrar a tela".into(),
+            Iniciar => "Menu Iniciar".into(),
+            Continuar => "Continuar".into(),
+            Print => "Capturar tela".into(),
+            Texto => "Copiar texto".into(),
+            Gravar => "Gravar a tela".into(),
+            Copiados => "Copiados".into(),
+            Musica => "Tocar ou pausar".into(),
+            Bloquear => "Bloquear o PC".into(),
+            Atalho => match Spot::of(&self.cfg.general.spots[n]) {
+                Spot::Nothing => "Nada".into(),
+                Spot::Keys(c) => c.to_string(),
+                Spot::Site(s) => s.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').into(),
+                Spot::File(p) => p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p).into(),
+                Spot::App(id) => self.app_name(id),
+            },
+        }
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)

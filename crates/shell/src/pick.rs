@@ -27,6 +27,18 @@ pub fn file(pictures: bool) -> Option<String> {
     }
 }
 
+/// A folder. Blocks too.
+pub fn folder() -> Option<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
+
 /// Several files of one kind, beginning in the folder of `near`. Blocks too. Empty: nobody chose anything.
 pub fn files(title: &str, kinds: &str, near: &str) -> Vec<String> {
     let ask = || -> Result<Vec<String>> {

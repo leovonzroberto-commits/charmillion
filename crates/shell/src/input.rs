@@ -426,7 +426,7 @@ impl App {
     }
 
     /// The app something stands for: itself, or the one a shortcut has the name of.
-    fn app_of(&self, id: &str) -> Option<String> {
+    pub fn app_of(&self, id: &str) -> Option<String> {
         if let Some(a) = self.st.app(id) {
             return Some(a.id.clone());
         }

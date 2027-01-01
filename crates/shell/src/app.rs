@@ -1613,6 +1613,12 @@ impl App {
             Msg::Moment(n, m) => self.moment_noted(n, m),
             Msg::Swept(s, said) => self.swept(s, said),
             Msg::Corner((n, m)) => self.corner(n, m),
+            Msg::CornerFile(n, path) => {
+                self.corner_to(n, self.app_of(&path).unwrap_or(path));
+                // The settings may have closed when the dialog came.
+                let does = self.st.corner_does(n as usize & 3);
+                self.say("Canto guardado", &does);
+            }
             Msg::FolderFile(n, path) => self.set(|c| c.desk.add(n, [path])),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -2370,6 +2376,7 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                self.corner_draft();
                 jobs::microphones(&self.link, None);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
@@ -2790,6 +2797,26 @@ impl App {
             Corner::Arquivos => What::Files,
             Corner::Iniciar => What::Start,
             Corner::Continuar => What::Settings(crate::state::Page::Moments),
+            Corner::Copiados => What::Clips,
+            does => {
+                use smooth_core::config::Spot;
+                let act = match does {
+                    Corner::Print => Act::Snip,
+                    Corner::Texto => Act::Words,
+                    Corner::Gravar => Act::Film,
+                    Corner::Musica => Act::Media(smooth_platform::media::Cmd::Toggle),
+                    Corner::Bloquear => Act::Session(crate::state::Session::Lock),
+                    _ => match Spot::of(&self.st.cfg.general.spots[n as usize & 3]) {
+                        Spot::Nothing => return,
+                        // Whoever is in front gets them, just as from the keyboard.
+                        Spot::Keys(c) => return util::thread("corner keys", move || smooth_platform::keys::strike(c)),
+                        Spot::Site(s) | Spot::File(s) => Act::Url(s.into()),
+                        Spot::App(id) => Act::App(id.into()),
+                    },
+                };
+                let at = self.keyboard();
+                return self.act(act, at);
+            }
         };
         if self.panel() == Some(&what) { self.close(true) } else { self.open(what, Some(monitor), None) }
     }
