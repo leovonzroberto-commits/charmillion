@@ -24,6 +24,7 @@ pub mod ics;
 pub mod layout;
 pub mod looks;
 pub mod map;
+pub mod memory;
 pub mod moment;
 pub mod office;
 pub mod own;

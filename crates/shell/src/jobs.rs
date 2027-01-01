@@ -73,6 +73,8 @@ pub enum Msg {
     /// What is selected on the desktop or in Explorer is to go into a new folder on this screen; whether that was asked for
     /// with the keyboard.
     Selected(Vec<String>, isize, bool),
+    /// What takes up memory, how much is in use and how much there is.
+    Memory(Vec<smooth_core::memory::Prog>, (u64, u64)),
     /// A file or folder for a corner of the screen.
     CornerFile(u8, String),
     OwnPhoto(u32, String),
@@ -1052,6 +1054,13 @@ pub fn choose_file(link: &Link, folder: usize) {
         if let Some(p) = crate::pick::file(false) {
             link.send(Msg::FolderFile(folder, p));
         }
+    });
+}
+pub fn programs(link: &Link) {
+    let link = link.clone();
+    thread("programs", move || {
+        let v = os::stats::programs();
+        link.send(Msg::Memory(v, os::stats::memory()));
     });
 }
 pub fn choose_corner(link: &Link, n: u8, folder: bool) {

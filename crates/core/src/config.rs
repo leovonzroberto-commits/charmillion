@@ -337,6 +337,8 @@ pub struct General {
     /// Sort the downloads by kind, and tell of files that are there twice.
     pub sweep: bool,
     pub twins: bool,
+    /// Say so when the memory is nearly full.
+    pub full_alert: bool,
     /// The Print Screen key cuts too, if Windows lets go of it.
     pub print_key: bool,
     /// The voice typing of Windows, with a window of its own, takes over when ours does not understand.
@@ -682,6 +684,7 @@ impl Default for General {
             peek: true,
             moments: true,
             sweep: false,
+            full_alert: true,
             twins: true,
             print_key: true,
             snip_edit: true,

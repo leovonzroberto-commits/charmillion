@@ -95,6 +95,8 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    /// What takes up memory now?
+    Memory,
     /// What colour should the chameleon have?
     Camo,
     Display,
@@ -240,6 +242,12 @@ pub struct App {
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
+    /// When each window was last in front, and since when that is known.
+    pub last_used: HashMap<isize, i64>,
+    pub begun: i64,
+    /// For how many minutes the memory has been nearly full, and when that was said last.
+    pub full_for: u32,
+    pub full_told: i64,
     /// The last notification shown, and when.
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
@@ -393,6 +401,10 @@ impl App {
             visible: true,
             listening: None,
             used: (String::new(), util::now()),
+            last_used: Default::default(),
+            begun: util::now(),
+            full_for: 0,
+            full_told: 0,
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
@@ -728,6 +740,7 @@ impl App {
                 self.tidy_new();
                 self.note_moment(None);
                 self.note_system();
+                self.memory_mind();
                 self.mind_camo(0);
                 self.sweep_clock();
                 self.quote();
@@ -959,6 +972,7 @@ impl App {
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Camo => self.camouflage(),
+            Tick::Memory => self.memory_again(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
@@ -1211,7 +1225,13 @@ impl App {
         }
         if self.st.active != h {
             self.screen_time();
-            self.st.active = h;
+            let was = std::mem::replace(&mut self.st.active, h);
+            // Both the one that was left and the one that is there now.
+            self.last_used.extend([(was, util::now()), (h, util::now())]);
+            if self.last_used.len() > 400 {
+                let wins = &self.st.wins;
+                self.last_used.retain(|k, _| *k == h || wins.iter().any(|w| w.hwnd == *k));
+            }
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
             self.mind_camo(200);
@@ -1616,6 +1636,7 @@ impl App {
             Msg::Swept(s, said) => self.swept(s, said),
             Msg::Corner((n, m)) => self.corner(n, m),
             Msg::Selected(v, monitor, keys) => self.selected_folder(v, monitor, keys),
+            Msg::Memory(v, all) => self.memory_found(v, all),
             Msg::CornerFile(n, path) => {
                 self.corner_to(n, self.app_of(&path).unwrap_or(path));
                 // The settings may have closed when the dialog came.

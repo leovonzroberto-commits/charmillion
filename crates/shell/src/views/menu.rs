@@ -170,6 +170,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::APPS, tr("What is on the bar"), Act::Shelf(Shelf::Rest)),
                 None,
                 i(g::SCREEN, if st.full { "Mostrar a barra do Windows" } else { "Usar só o Charmillion" }, Act::Full(!st.full)),
+                i(g::MEMORY, "Liberar memória", Act::Open(What::Settings(Page::Memory))),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,

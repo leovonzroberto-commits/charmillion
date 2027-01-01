@@ -6,6 +6,14 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.10.0 | 1 de janeiro de 2027
+
+### Novo
+
+- **Memória:** uma página mostra os programas abertos que você não usa há mais de 20 minutos e quanto cada um ocupa. Feche um por um ou todos de uma vez.
+- Mostra também o que travou e o que está rodando sem janela. O que é do Windows fica protegido.
+- Aviso quando a memória estiver quase cheia. Dá para desligar.
+
 ## 1.9.0 | 1 de janeiro de 2027
 
 ### Novo

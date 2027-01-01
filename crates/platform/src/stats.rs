@@ -162,6 +162,66 @@ impl Sampler {
     }
 }
 
+/// How much memory is in use, and how much there is.
+pub fn memory() -> (u64, u64) {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GlobalMemoryStatusEx(&mut m);
+    }
+    (m.ullTotalPhys - m.ullAvailPhys.min(m.ullTotalPhys), m.ullTotalPhys)
+}
+/// The programs of whoever is signed in that could be ended, by their file. Takes a second, to see what they are doing.
+pub fn programs() -> Vec<smooth_core::memory::Prog> {
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    // By file: memory, pids, and by pid when it began and how long it has worked.
+    type Seen = HashMap<String, (u64, Vec<(u32, u64, u64)>)>;
+    let look = || -> Seen {
+        let mut v = Seen::new();
+        let mut buf = [0u16; 1024];
+        unsafe {
+            let (mut mine, mut theirs) = (0u32, 0u32);
+            let _ = ProcessIdToSessionId(GetCurrentProcessId(), &mut mine);
+            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return v };
+            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(s, &mut e).is_ok();
+            while more {
+                let pid = e.th32ProcessID;
+                let ours = pid > 4 && pid != GetCurrentProcessId() && ProcessIdToSessionId(pid, &mut theirs).is_ok() && theirs == mine;
+                // What may not be ended is not worth telling about.
+                if let Some(p) = ours.then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid).ok()).flatten() {
+                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+                    let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+                    let (mut a, mut b, mut k, mut u) = Default::default();
+                    let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
+                    let mut len = buf.len() as u32;
+                    let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
+                    let _ = CloseHandle(p);
+                    if !smooth_core::memory::off_limits(&exe) {
+                        let x = v.entry(exe).or_default();
+                        // What is its own, and really in memory rather than on the disk.
+                        x.0 += (c.PrivateUsage as u64).min(c.WorkingSetSize as u64);
+                        x.1.push((pid, ft(a), ft(k) + ft(u)));
+                    }
+                }
+                more = Process32NextW(s, &mut e).is_ok();
+            }
+            let _ = CloseHandle(s);
+        }
+        v
+    };
+    let (was, before) = (look(), cpu_times().1);
+    std::thread::sleep(Duration::from_millis(900));
+    let (now, after) = (look(), cpu_times().1);
+    let dt = after.saturating_sub(before).max(1);
+    now.into_iter()
+        .map(|(exe, (memory, all))| {
+            let old = was.get(&exe).map(|w| &w.1);
+            let cpu = all.iter().map(|(pid, made, used)| process_cpu(old.and_then(|o| o.iter().find(|x| x.0 == *pid)).map(|x| (x.1, x.2)), *made, *used, dt)).sum();
+            smooth_core::memory::Prog { name: crate::wins::describe(&exe), exe, memory, cpu, pids: all.iter().map(|a| a.0).collect(), ..Default::default() }
+        })
+        .collect()
+}
+
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
     match old {
         // Ignore a reused PID so a new process does not inherit an old one's CPU delta.

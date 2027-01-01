@@ -31,6 +31,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Library => (g::ADD, "Meus widgets"),
         Page::Moments => (g::BACK, "Continuar"),
         Page::Sweep => (g::DOWNLOAD, "Faxina"),
+        Page::Memory => (g::MEMORY, "Memória"),
         Page::Texts => (g::EDIT, "Textos prontos"),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Effects => ('\u{E790}', "Efeitos"),
@@ -686,6 +687,74 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// What takes up memory without being used.
+    fn memory(&mut self) {
+        use smooth_core::memory::{size, Group};
+        let st = self.ui.st;
+        let m = &st.memory;
+        let line = self.a.cut_top(86.0);
+        if !self.dry {
+            let c = self.ui.c;
+            let r = rect(line.x, line.y, line.w, 78.0);
+            self.ui.card(r);
+            let q = r.inset(18.0, 14.0);
+            let part = if m.total > 0 { m.used as f32 / m.total as f32 } else { 0.0 };
+            let title = if m.total == 0 { "Medindo…".to_string() } else { format!("{} de {} em uso", size(m.used), size(m.total)) };
+            self.ui.text(&title, rect(q.x, q.y, q.w - 130.0, 22.0), 16.0, 600, c.text);
+            let b = rect(q.x, q.bottom() - 12.0, q.w, 8.0);
+            self.ui.p.fill(b, 4.0, c.track);
+            self.ui.p.fill(rect(b.x, b.y, (b.w * part).max(8.0), b.h), 4.0, if part > 0.9 { c.bad } else { c.accent });
+            self.ui.button(rect(q.right() - 110.0, q.y - 4.0, 110.0, 30.0), None, if m.busy { "Medindo…" } else { "Atualizar" }, Kind::Normal, Act::MemoryLook);
+        }
+        let of = |g: Group| m.list.iter().filter(move |p| p.group() == g);
+        let going = |exe: &str| m.going.iter().any(|g| g.0 == exe);
+        if of(Group::Hung).next().is_some() {
+            self.section("Não estão respondendo");
+            for p in of(Group::Hung) {
+                let sure = m.sure == p.exe;
+                self.button(&format!("{}  ·  {}", p.name, size(p.memory)), if sure { "O que não foi salvo nele se perde" } else { "Travou. Espere um pouco antes de encerrar" }, if sure { "Encerrar mesmo" } else { "Encerrar" }, Act::MemoryEnd(p.exe.clone()));
+            }
+        }
+        self.section("Abertos e parados");
+        let n = of(Group::Idle).count();
+        if n == 0 {
+            self.note(if m.total == 0 { "Um instante…" } else { "Nenhum. Aparecem aqui os programas grandes que você não usa há mais de 20 minutos." });
+        }
+        if n > 1 {
+            let all: u64 = of(Group::Idle).map(|p| p.memory).sum();
+            self.button(&format!("Fechar os {n} de uma vez"), "Quem tiver algo sem salvar pergunta antes", &if m.sure == "*" { "Clique para confirmar".to_string() } else { format!("Liberar {}", size(all)) }, Act::MemoryIdle);
+        }
+        for p in of(Group::Idle) {
+            let sub = format!("Sem uso há {}{}", smooth_core::i18n::span(p.idle), if p.windows > 1 { format!("  ·  {} janelas", p.windows) } else { String::new() });
+            self.button(&format!("{}  ·  {}", p.name, size(p.memory)), &sub, if going(&p.exe) { "Fechando…" } else { "Fechar" }, Act::MemoryClose(p.exe.clone()));
+        }
+        if of(Group::Open).next().is_some() {
+            self.section("Em uso");
+            for p in of(Group::Open).take(8) {
+                let sub = match () {
+                    _ if p.busy => "Na frente agora, ou tocando algo".to_string(),
+                    _ if p.cpu >= 0.05 => format!("Trabalhando: {:.0}% do processador", p.cpu * 100.0),
+                    _ if p.windows > 1 => format!("{} janelas", p.windows),
+                    _ => "Usado há pouco".into(),
+                };
+                self.button(&format!("{}  ·  {}", p.name, size(p.memory)), &sub, if going(&p.exe) { "Fechando…" } else { "Fechar" }, Act::MemoryClose(p.exe.clone()));
+            }
+        }
+        if of(Group::Back).next().is_some() {
+            self.section("Rodando sem janela");
+            self.note("Podem estar sincronizando arquivos, esperando mensagens ou cuidando de um aparelho. Encerre só o que você conhece.");
+            for p in of(Group::Back).take(12) {
+                let sure = m.sure == p.exe;
+                let file = p.exe.rsplit('\\').next().unwrap_or(&p.exe);
+                self.button(&format!("{}  ·  {}", p.name, size(p.memory)), if sure { "Fecha na hora, sem salvar. Ele pode voltar sozinho" } else { file }, if sure { "Encerrar mesmo" } else { "Encerrar" }, Act::MemoryEnd(p.exe.clone()));
+            }
+        }
+        self.section("Para o PC ligar mais leve");
+        self.button("Programas que abrem com o Windows", "Desligue os que você não usa todo dia. Costuma ajudar mais do que fechar depois", "Escolher", Act::Url("ms-settings:startupapps".into()));
+        self.button("Gerenciador de Tarefas", "Tudo o que está rodando, em detalhes", "Abrir", Act::Url("taskmgr.exe".into()));
+        self.toggle("Avisar quando a memória estiver quase cheia", "No máximo uma vez a cada duas horas, e nunca durante jogos", st.cfg.general.full_alert, |c| c.general.full_alert ^= true);
+        self.note("O que é do Windows não aparece nesta lista. Memória ocupada não é problema por si só: o PC só fica lento quando ela enche.");
+    }
     /// What happens in each corner of the screen.
     fn corners(&mut self) {
         use smooth_core::config::{Corner, Spot};
@@ -1179,6 +1248,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Effects => l.effects(),
         Page::Camo => l.camo(),
         Page::Corners => l.corners(),
+        Page::Memory => l.memory(),
         Page::Drawer => l.drawer(),
         Page::Library => match st.tuning.and_then(|id| super::own::get(st, id)) {
             Some(o) => l.tune(o),

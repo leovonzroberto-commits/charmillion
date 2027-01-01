@@ -100,6 +100,23 @@ impl App {
                 self.sweep_look();
                 self.open(What::Settings(Page::Sweep), Some(at.monitor), None);
             }
+            Act::Open(What::Settings(Page::Memory)) => {
+                self.memory_look();
+                self.open(What::Settings(Page::Memory), Some(at.monitor), None);
+            }
+            Act::MemoryLook => self.memory_look(),
+            Act::MemoryClose(exe) => self.memory_close(vec![exe]),
+            Act::MemoryIdle => {
+                let v = self.st.memory.list.iter().filter(|p| p.group() == smooth_core::memory::Group::Idle).map(|p| p.exe.clone()).collect();
+                if self.memory_sure("*") {
+                    self.memory_close(v);
+                }
+            }
+            Act::MemoryEnd(exe) => {
+                if self.memory_sure(&exe) {
+                    self.memory_end(&exe);
+                }
+            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -1164,6 +1181,106 @@ impl App {
         } else {
             put(self, old);
             self.say("Outro programa já usa esse", &format!("{c} não ficou livre. Tente outro"));
+        }
+    }
+    fn memory_look(&mut self) {
+        self.st.memory.sure.clear();
+        if !self.st.memory.busy && !self.run.hands_off {
+            self.st.memory.busy = true;
+            crate::jobs::programs(&self.link);
+        }
+        self.dirty |= topic::VIEW;
+    }
+    /// The first click only asks.
+    fn memory_sure(&mut self, what: &str) -> bool {
+        self.dirty |= topic::VIEW;
+        if self.st.memory.sure == what {
+            self.st.memory.sure.clear();
+            return true;
+        }
+        self.st.memory.sure = what.into();
+        false
+    }
+    fn memory_windows(&self, exe: &str) -> Vec<isize> {
+        self.st.wins.iter().filter(|w| w.exe.eq_ignore_ascii_case(exe)).map(|w| w.hwnd).collect()
+    }
+    /// The same as clicking on the cross: whoever has something unsaved asks first.
+    fn memory_close(&mut self, all: Vec<String>) {
+        for exe in all {
+            self.memory_windows(&exe).into_iter().for_each(wins::close);
+            self.memory_going(&exe);
+        }
+    }
+    fn memory_end(&mut self, exe: &str) {
+        let Some(p) = self.st.memory.list.iter().find(|p| p.exe == exe).cloned() else { return };
+        // A number may have gone to somebody else in the meantime.
+        let mine: Vec<u32> = p.pids.into_iter().filter(|n| util::process_path(*n).is_some_and(|q| q.eq_ignore_ascii_case(exe))).collect();
+        if !mine.is_empty() && !mine.into_iter().any(wins::end_task) {
+            return self.say(tr("Windows did not allow it"), &p.name);
+        }
+        self.memory_going(exe);
+    }
+    fn memory_going(&mut self, exe: &str) {
+        let m = &mut self.st.memory;
+        if let Some(p) = m.list.iter().find(|p| p.exe == exe) {
+            m.going.retain(|g| g.0 != exe);
+            m.going.push((p.exe.clone(), p.name.clone(), p.memory));
+        }
+        m.looks = 0;
+        self.dirty |= topic::VIEW;
+        self.later(Tick::Memory, 1200);
+    }
+    pub fn memory_again(&mut self) {
+        self.st.memory.busy = false;
+        self.memory_look();
+    }
+    pub fn memory_found(&mut self, mut v: Vec<smooth_core::memory::Prog>, (used, total): (u64, u64)) {
+        let now = util::now();
+        let front = self.st.wins.iter().find(|w| w.hwnd == self.st.active).map(|w| w.exe.to_lowercase());
+        let playing = self.st.track.as_ref().filter(|t| t.playing).map(|t| t.app.clone());
+        for p in &mut v {
+            let all: Vec<_> = self.st.wins.iter().filter(|w| w.exe.eq_ignore_ascii_case(&p.exe)).collect();
+            p.windows = all.len();
+            p.hung = all.iter().any(|w| wins::hung(w.hwnd));
+            let id = all.iter().find_map(|w| self.st.owner.get(&w.hwnd));
+            p.busy = front.as_ref() == Some(&p.exe.to_lowercase()) || playing.is_some() && id == playing.as_ref();
+            p.idle = now - all.iter().filter_map(|w| self.last_used.get(&w.hwnd)).max().copied().unwrap_or(self.begun);
+            if let Some(id) = id {
+                p.name = self.st.app_name(id);
+            }
+        }
+        let gone: Vec<(String, String, u64)> = self.st.memory.going.iter().filter(|g| !v.iter().any(|p| p.exe == g.0)).cloned().collect();
+        let m = &mut self.st.memory;
+        m.going.retain(|g| !gone.contains(g));
+        (m.list, m.used, m.total, m.busy) = (smooth_core::memory::tidy(v), used, total, false);
+        m.looks += 1;
+        // Somebody may still be asked whether to save.
+        let again = !m.going.is_empty() && m.looks < 6;
+        if !again {
+            m.going.clear();
+        }
+        if !gone.is_empty() {
+            let title = if gone.len() == 1 { format!("{} fechado", gone[0].1) } else { format!("{} programas fechados", gone.len()) };
+            self.say(&title, &format!("Cerca de {} liberados", smooth_core::memory::size(gone.iter().map(|g| g.2).sum())));
+        }
+        if again {
+            self.later(Tick::Memory, 2500);
+        }
+        self.dirty |= topic::VIEW;
+    }
+    /// Once a minute: is it nearly full? Said at most every two hours.
+    pub fn memory_mind(&mut self) {
+        if !self.st.cfg.general.full_alert || self.game || self.run.hands_off {
+            return;
+        }
+        let (used, total) = smooth_platform::stats::memory();
+        let full = total > 0 && used as f64 / total as f64 >= 0.92;
+        // Not for a moment only.
+        self.full_for = if full { self.full_for + 1 } else { 0 };
+        let now = util::now();
+        if self.full_for >= 3 && now - self.full_told > 2 * 3600 {
+            self.full_told = now;
+            self.say("Memória quase cheia", "Em Configurações, Memória, veja o que dá para fechar");
         }
     }
     /// What lies on the desktop and is not one of the apps anyway.

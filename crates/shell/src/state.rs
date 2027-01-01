@@ -128,6 +128,7 @@ pub enum Page {
     Library,
     Moments,
     Sweep,
+    Memory,
     Texts,
     Look,
     Bar,
@@ -145,7 +146,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 23] = [Page::General, Page::Themes, Page::Camo, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Corners, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 24] = [Page::General, Page::Themes, Page::Camo, Page::Library, Page::Desk, Page::Moments, Page::Sweep, Page::Memory, Page::Texts, Page::Look, Page::Effects, Page::Bar, Page::Drawer, Page::Corners, Page::Control, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Voice, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -271,6 +272,19 @@ pub enum Claude {
     Code,
 }
 
+#[derive(Default)]
+pub struct Memory {
+    pub list: Vec<smooth_core::memory::Prog>,
+    pub used: u64,
+    pub total: u64,
+    pub busy: bool,
+    /// What the next click on the same button will do for good.
+    pub sure: String,
+    /// Asked to close: file, name and size of each, and how often that was looked for.
+    pub going: Vec<(String, String, u64)>,
+    pub looks: u8,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -371,6 +385,11 @@ pub enum Act {
     MomentKeep,
     MomentOpen(Option<usize>),
     MomentDrop(usize),
+    /// What takes up memory: look, close or end one by its file, close all that are not used.
+    MemoryLook,
+    MemoryClose(String),
+    MemoryEnd(String),
+    MemoryIdle,
     /// The downloads: look, sort, put back, copies away.
     SweepLook,
     SweepSort,
@@ -744,6 +763,7 @@ pub struct State {
     pub short: Option<usize>,
     pub moments: smooth_core::moment::Moments,
     pub swept: Swept,
+    pub memory: Memory,
     /// The widget that is being changed in the library.
     pub tuning: Option<u32>,
     /// Which part of the page about the bar is open.
@@ -874,6 +894,7 @@ impl State {
             short: None,
             moments: Default::default(),
             swept: Default::default(),
+            memory: Default::default(),
             tuning: None,
             shelf: Shelf::Models,
             corner: 0,
