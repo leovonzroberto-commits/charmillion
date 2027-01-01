@@ -6,6 +6,14 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.7.1 | 1 de janeiro de 2027
+
+### Melhor
+
+- Preparação para testes no Windows 10: letras e desenhos que só existem no 11 ganham substitutos.
+- O relatório de erro mostra a versão do Windows, as telas e o que falta nele.
+- No Windows 10, o instalador avisa que ele ainda está em teste e sugere ficar junto com a barra do Windows.
+
 ## 1.7.0 | 1 de janeiro de 2027
 
 ### Novo

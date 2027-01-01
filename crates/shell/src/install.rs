@@ -141,6 +141,8 @@ pub fn setup() -> Done {
         button(FULL, w!("Só o Charmillion, no lugar da barra do Windows")),
         button(BESIDE, w!("Junto com a barra do Windows")),
     ];
+    // Not tried enough there yet, so the bar of Windows stays unless the user wants otherwise.
+    let old = !util::win11();
     let mut config = TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
         dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | if auto { TDF_VERIFICATION_FLAG_CHECKED } else { TASKDIALOG_FLAGS(0) },
@@ -149,6 +151,8 @@ pub fn setup() -> Done {
         pszMainInstruction: PCWSTR(title.as_ptr()),
         pszContent: if there {
             PCWSTR(update.as_ptr())
+        } else if old {
+            w!("Seu Windows é o 10, e nele o Charmillion ainda está em teste. Para começar, escolha junto com a barra do Windows.\n\nEle fica só no seu usuário, sem pedir senha de administrador.\n\nComo ele deve aparecer?")
         } else {
             w!("Ele fica só no seu usuário do Windows, sem pedir senha de administrador. A barra do Windows volta quando você fecha o Charmillion.\n\nComo ele deve aparecer?")
         },
@@ -157,7 +161,7 @@ pub fn setup() -> Done {
         nDefaultButton: GO,
         cRadioButtons: 2,
         pRadioButtons: radios.as_ptr(),
-        nDefaultRadioButton: if full { FULL } else { BESIDE },
+        nDefaultRadioButton: if full && (there || !old) { FULL } else { BESIDE },
         pszVerificationText: w!("Abrir junto com o Windows"),
         pszExpandedInformation: PCWSTR(news.as_ptr()),
         pszCollapsedControlText: w!("Novidades desta versão"),

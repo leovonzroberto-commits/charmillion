@@ -230,6 +230,8 @@ pub struct App {
     pub covered: Vec<isize>,
     /// How often the chameleon has looked for a colour that was not known yet.
     camo_tries: u8,
+    /// How many symbols were missing when that was last written down.
+    lacks: Option<usize>,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -384,6 +386,7 @@ impl App {
             tray_menu: None,
             covered: vec![],
             camo_tries: 0,
+            lacks: None,
             reached: vec![],
             revealed: None,
             game: false,
@@ -479,6 +482,29 @@ impl App {
         if self.run.boot {
             smooth_platform::logon::hurry(false);
         }
+    }
+    /// For the report about errors: on what it runs, and what this Windows lacks.
+    fn note_system(&mut self) {
+        let lacking = self.gfx.shared.lacking();
+        if self.lacks == Some(lacking.len()) {
+            return;
+        }
+        self.lacks = Some(lacking.len());
+        let yes = |b: bool| if b { "sim" } else { "nao" };
+        let mut t = format!("Charmillion {}\r\nWindows {} (11: {})\r\n", smooth_core::release::VERSION, util::build(), yes(util::win11()));
+        for n in ["Segoe UI Variable Text", "Segoe Fluent Icons", "Segoe MDL2 Assets"] {
+            t += &format!("Fonte {n}: {}\r\n", yes(self.gfx.shared.has_family(n)));
+        }
+        t += &format!("Transparencia: {}   Vidro com o papel de parede: {}   Animacoes: {}\r\n", yes(self.st.look.transparency), yes(self.wallpaper_glass()), yes(self.st.look.animations));
+        for s in &self.screens {
+            t += &format!("Tela {} x {}, escala {:.2}\r\n", s.m.w, s.m.h, s.scale);
+        }
+        let v: Vec<String> = lacking.iter().map(|(c, i)| if c == i { format!("{:X} (vazio)", *c as u32) } else { format!("{:X}", *c as u32) }).collect();
+        t += &format!("Desenhos que faltam: {}\r\n", if v.is_empty() { "nenhum".into() } else { v.join(" ") });
+        let f = file("sistema.txt");
+        util::thread("system", move || {
+            let _ = std::fs::write(f, t);
+        });
     }
     /// The bar is there. Write down how long that took.
     fn on_stage(&mut self) {
@@ -701,6 +727,7 @@ impl App {
                 self.screen_time();
                 self.tidy_new();
                 self.note_moment(None);
+                self.note_system();
                 self.mind_camo(0);
                 self.sweep_clock();
                 self.quote();

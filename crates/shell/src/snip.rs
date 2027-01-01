@@ -635,8 +635,8 @@ fn choose(windows: Vec<isize>, what: For, ears: [bool; 2]) -> Option<(Pixels, RE
         let all = util::monitors();
         let scale = all.first().map_or(1.0, |m| m.scale);
         let screens = all.iter().map(|m| local(RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h })).collect();
-        let font = CreateFontW((-15.0 * scale) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI Variable Text"));
-        let icons = CreateFontW((-18.0 * scale) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe Fluent Icons"));
+        let font = CreateFontW((-15.0 * scale) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, if util::win11() { w!("Segoe UI Variable Text") } else { w!("Segoe UI") });
+        let icons = CreateFontW((-18.0 * scale) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, if util::win11() { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") });
         let pen = CreateFontW((-24.0 * scale) as i32, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
         let (cx, cy) = util::cursor();
         JOB.set(Some(Job { size: (w, h), clear, dark, page, windows, screens, at: (cx - x, cy - y), from: None, area: false, font, icons, pen, scale, what, ears, edit: None, done: None }));

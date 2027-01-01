@@ -15,6 +15,29 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
 const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
+/// The older font of Windows 10 may be without some of them, depending on its version: what comes closest there.
+const INSTEAD: [(char, char); 20] = [
+    ('\u{EEA0}', '\u{E950}'),
+    ('\u{ED1A}', '\u{E890}'),
+    ('\u{F8AC}', '\u{E892}'),
+    ('\u{F8AD}', '\u{E893}'),
+    ('\u{F8AE}', '\u{E769}'),
+    ('\u{F5B0}', '\u{E768}'),
+    ('\u{F3B1}', '\u{E7E8}'),
+    ('\u{F384}', '\u{E774}'),
+    ('\u{F272}', '\u{E81D}'),
+    ('\u{F0E3}', '\u{E8FD}'),
+    ('\u{F08C}', '\u{E708}'),
+    ('\u{EF3C}', '\u{E790}'),
+    ('\u{EDA2}', '\u{E8B7}'),
+    ('\u{EC4A}', '\u{E945}'),
+    ('\u{EC15}', '\u{E7F4}'),
+    ('\u{EC0A}', '\u{E83F}'),
+    ('\u{EB5E}', '\u{E872}'),
+    ('\u{EA18}', '\u{E72E}'),
+    ('\u{E9D5}', '\u{E73E}'),
+    ('\u{E950}', '\u{E713}'),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -47,6 +70,8 @@ type Key = (u32, u16, Align, bool, bool);
 pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
+    /// The symbols drawn so far: what stands for each, and whether the font has it.
+    glyphs: RefCell<HashMap<char, (char, bool)>>,
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
@@ -74,7 +99,8 @@ impl Shared {
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
-                family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                family: RefCell::new(("Segoe UI".into(), "Segoe UI".into())),
+                glyphs: Default::default(),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
@@ -83,7 +109,12 @@ impl Shared {
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        *self.family.borrow_mut() = match name {
+            _ if !sys => (name.into(), name.into()),
+            // Windows 10 does not have it.
+            _ if !self.has_family("Segoe UI Variable Text") => ("Segoe UI".into(), "Segoe UI".into()),
+            _ => ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()),
+        };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }
@@ -106,6 +137,44 @@ impl Shared {
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
         }
     }
+    fn icons(&self) -> &'static str {
+        if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK }
+    }
+    /// The symbol as the font of this Windows has it, or the closest one it has.
+    fn glyph(&self, c: char) -> char {
+        if let Some(g) = self.glyphs.borrow().get(&c) {
+            return g.0;
+        }
+        let has = |c: char| self.has_glyph(self.icons(), c);
+        let there = has(c);
+        let to = if there { c } else { INSTEAD.iter().find(|i| i.0 == c).map(|i| i.1).filter(|i| has(*i)).unwrap_or(c) };
+        self.glyphs.borrow_mut().insert(c, (to, there));
+        to
+    }
+    fn has_glyph(&self, family: &str, c: char) -> bool {
+        let look = || -> Result<bool> {
+            unsafe {
+                let mut all = None;
+                self.dwrite.GetSystemFontCollection(&mut all, false)?;
+                let all: IDWriteFontCollection = all.ok_or(Error::empty())?;
+                let (mut i, mut ok) = (0, BOOL(0));
+                all.FindFamilyName(&HSTRING::from(family), &mut i, &mut ok)?;
+                if !ok.as_bool() {
+                    return Ok(false);
+                }
+                let f = all.GetFontFamily(i)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+                Ok(f.HasCharacter(c as u32)?.as_bool())
+            }
+        };
+        // If it cannot be told, it is drawn as always.
+        look().unwrap_or(true)
+    }
+    /// Symbols that were wanted and are not in the font, with what was drawn for them.
+    pub fn lacking(&self) -> Vec<(char, char)> {
+        let mut v: Vec<_> = self.glyphs.borrow().iter().filter(|g| !g.1 .1).map(|g| (*g.0, g.1 .0)).collect();
+        v.sort();
+        v
+    }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon);
         if let Some(f) = self.formats.borrow().get(&key) {
@@ -114,7 +183,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                HSTRING::from(self.icons())
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -429,7 +498,7 @@ impl<'a> Painter<'a> {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            self.dc.DrawText(self.gfx.shared.glyph(glyph).encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {

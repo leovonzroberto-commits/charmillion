@@ -193,8 +193,8 @@ fn windows(r: RECT) -> Option<Windows> {
         let m = all.iter().find(|m| mid.0 >= m.x && mid.0 < m.x + m.w && mid.1 >= m.y && mid.1 < m.y + m.h).or(all.first())?;
         let k = m.scale;
         let (w, h, gap) = ((WIDE * k) as i32, (TALL * k) as i32, (14.0 * k) as i32);
-        let font = CreateFontW((-15.0 * k) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI Variable Text"));
-        let icons = CreateFontW((-17.0 * k) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe Fluent Icons"));
+        let font = CreateFontW((-15.0 * k) as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, if util::win11() { w!("Segoe UI Variable Text") } else { w!("Segoe UI") });
+        let icons = CreateFontW((-17.0 * k) as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, if util::win11() { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") });
         PANEL.set(Some(Panel { font, icons, scale: k, said: time(0), size: (w, h) }));
         let mut v = Windows(vec![], [font, icons]);
         let y = if r.bottom + gap + h <= m.y + m.h { r.bottom + gap } else if r.top - gap - h >= m.y { r.top - gap - h } else { m.y + gap };
