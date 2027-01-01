@@ -15,6 +15,9 @@
 
 Precisa de **Windows 11 de 64 bits**.
 
+<p align="center"><a href="https://github.com/leovonzroberto-commits/charmillion/blob/midia/como-instalar.mp4"><img src="https://github.com/leovonzroberto-commits/charmillion/raw/midia/como-instalar.gif" width="100%" alt="Passo a passo: baixar o zip, extrair, abrir o Instalar Charmillion, passar pelo aviso azul e clicar em Instalar"></a></p>
+<p align="center"><b><a href="https://github.com/leovonzroberto-commits/charmillion/blob/midia/como-instalar.mp4">Ver o vídeo com som</a></b> (1min11, telas ilustradas)</p>
+
 1. Baixe o `Charmillion.zip` em [Releases](https://github.com/leovonzroberto-commits/charmillion/releases/latest).
 2. Botão direito no arquivo, **Extrair tudo**.
 3. Abra **Instalar Charmillion**. Não pede senha de administrador.
