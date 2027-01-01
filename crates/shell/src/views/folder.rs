@@ -155,11 +155,13 @@ pub fn found(st: &State, n: usize) -> Vec<(usize, &str)> {
     let hit = |id: &str| q.is_empty() || plain(&st.app_name(id)).contains(&q);
     get(st, n).map_or(vec![], |f| f.items.iter().enumerate().filter(|i| hit(i.1)).map(|(k, i)| (k, i.as_str())).collect())
 }
-/// Apps to choose from.
+/// What to choose from: what lies on the desktop, then the apps.
 fn offered(st: &State) -> Vec<(usize, &str)> {
     use smooth_core::voice::plain;
     let q = plain(st.draft(Field::Find).trim());
-    st.apps.iter().enumerate().filter(|a| q.is_empty() || plain(&a.1.name).contains(&q)).map(|(k, a)| (k, a.id.as_str())).collect()
+    let loose = st.loose.iter().filter(|p| q.is_empty() || plain(&st.app_name(p)).contains(&q)).map(|p| p.as_str());
+    let apps = st.apps.iter().filter(|a| q.is_empty() || plain(&a.name).contains(&q)).map(|a| a.id.as_str());
+    loose.chain(apps).enumerate().collect()
 }
 pub fn size(ctx: Ctx) -> (f32, f32) {
     (620.0f32.min(ctx.w - 40.0), 560.0f32.min(ctx.h - 110.0))
@@ -179,7 +181,7 @@ pub fn draw(ui: &mut Ui, n: usize) {
     let mut foot = a.cut_bottom(38.0);
     a.cut_bottom(10.0);
     let kind = if st.choosing { Kind::Primary } else { Kind::Normal };
-    ui.button(foot.cut_left(150.0), Some(if st.choosing { g::CHECK } else { g::APPS }), if st.choosing { "Pronto" } else { "Escolher apps" }, kind, Act::FolderEdit);
+    ui.button(foot.cut_left(150.0), Some(if st.choosing { g::CHECK } else { g::APPS }), if st.choosing { "Pronto" } else { "Escolher itens" }, kind, Act::FolderEdit);
     foot.cut_left(8.0);
     ui.button(foot.cut_left(172.0), Some(g::FILE), "Adicionar arquivo", Kind::Normal, Act::FolderFile(n));
     let parts = smooth_core::files::split(&f.items);
@@ -198,6 +200,24 @@ pub fn draw(ui: &mut Ui, n: usize) {
         return;
     }
     ui.right(&if f.items.is_empty() || foot.w < 210.0 { count(f.items.len()) } else { format!("{} · arraste para fora para tirar", count(f.items.len())) }, foot, 12.0, 400, c.faint);
+    // A new one can be filled with one click.
+    if st.choosing && f.items.is_empty() && st.draft(Field::Find).trim().is_empty() {
+        let kinds = ready(st);
+        if !kinds.is_empty() {
+            let mut r = a.cut_top(36.0);
+            a.cut_top(8.0);
+            ui.text("Já pronta:", r.cut_left(74.0), 12.5, 400, c.dim);
+            for k in kinds {
+                let label = format!("{} · {}", k.name, k.items.len());
+                let w = ui.p.measure(&label, 13.0, 600) + 30.0;
+                if w > r.w {
+                    break;
+                }
+                ui.button(r.cut_left(w).inset(0.0, 1.0), None, &label, Kind::Normal, Act::FolderFill(n, k.name.clone()));
+                r.cut_left(8.0);
+            }
+        }
+    }
     let len = if st.choosing { offered(st).len() } else { found(st, n).len() };
     if len == 0 && !st.draft(Field::Find).trim().is_empty() {
         return ui.empty(a, g::SEARCH, "Nada com esse nome", "Tente outra parte do nome");
@@ -286,6 +306,30 @@ fn kind(name: &str, id: &str) -> Option<usize> {
     }
     // At the start of a word: "code" is not in "barcode".
     KINDS.iter().position(|k| k.1.iter().any(|w| name.match_indices(w).any(|(i, _)| name[..i].ends_with(|c: char| !c.is_alphanumeric()))))
+}
+/// Still called what every new one is called.
+pub fn unnamed(name: &str) -> bool {
+    name.strip_prefix(NEW).is_some_and(|r| r.trim().chars().all(|c| c.is_ascii_digit()))
+}
+const NEW: &str = "Nova pasta";
+/// A name for a folder with these things: what they have in common, if anything. None has the name of another.
+pub fn suggest(st: &State, items: &[String]) -> String {
+    use smooth_core::files::{group, OTHER};
+    let what = |id: &String| -> Option<&'static str> {
+        let app = || kind(&st.app_name(id), id).map(|k| KINDS[k].0);
+        if !is_file(id) || [".lnk", ".url", ".exe"].iter().any(|e| id.to_lowercase().ends_with(e)) {
+            return app();
+        }
+        let name = id.rsplit('\\').next().unwrap_or(id);
+        Some(group(name, !name.contains('.'))).filter(|g| *g != OTHER)
+    };
+    let first = items.first().and_then(what).filter(|f| items.iter().all(|i| what(i) == Some(f)));
+    let name = first.unwrap_or(NEW);
+    let taken = |n: &str| st.cfg.desk.folders.iter().any(|f| f.name.eq_ignore_ascii_case(n));
+    if !taken(name) {
+        return name.into();
+    }
+    (2..1000).map(|k| format!("{name} {k}")).find(|n| !taken(n)).unwrap_or_else(|| name.into())
 }
 /// Folders for what is on this computer, without what is in one already.
 pub fn ready(st: &State) -> Vec<Folder> {

@@ -6,6 +6,25 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.9.0 | 1 de janeiro de 2027
+
+### Novo
+
+- **Widgets em qualquer lugar:** arraste qualquer widget pela área de trabalho. Ele se alinha com os que estão perto e ninguém fica por cima de ninguém.
+- **Pasta com o que está selecionado:** marque os ícones na área de trabalho, ou no Explorer, e aperte Ctrl + Alt + N.
+- **Pasta arrastando:** solte um app do menu Iniciar na tela vazia e a pasta nasce ali.
+- **Pastas prontas:** ao criar uma pasta vazia, um clique enche ela com seus apps de Internet, Trabalho, Jogos e outros.
+- A pasta ganha um nome sozinha, pelo que tem dentro. Dá para mudar quando quiser.
+
+### Melhor
+
+- Ao escolher o que entra na pasta, os arquivos soltos da área de trabalho aparecem junto com os apps.
+- Clique direito num widget: tirar da tela ou voltar todos para a coluna.
+
+### Corrigido
+
+- Um widget seu não aparecia se não houvesse pastas nem outros widgets.
+
 ## 1.8.0 | 1 de janeiro de 2027
 
 ### Novo

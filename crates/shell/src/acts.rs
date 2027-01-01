@@ -280,16 +280,19 @@ impl App {
                 let gone: Vec<u32> = self.st.notes.iter().filter(|n| n.app == app).map(|n| n.id).collect();
                 gone.into_iter().for_each(|id| self.dismiss(id));
             }
-            Act::NewFolder(first) => {
-                let n = self.st.cfg.desk.folders.len();
-                self.set(|c| {
-                    c.desk.on = true;
-                    c.desk.folders.push(smooth_core::config::Folder { name: "Nova pasta".into(), ..Default::default() });
-                    c.desk.add(n, first);
-                });
+            // With several things selected on the desktop it is about those.
+            Act::NewFolder(None) => self.folder_of_selected(at.monitor, false),
+            Act::NewFolder(Some(id)) => {
+                let n = self.make_folder(vec![id], None);
                 self.open(What::Folder(n), Some(at.monitor), None);
-                // An empty one is of no use yet.
-                self.st.choosing = self.st.cfg.desk.folders[n].items.is_empty();
+            }
+            Act::FolderFill(n, name) => {
+                if let Some(f) = crate::views::folder::ready(&self.st).into_iter().find(|f| f.name == name) {
+                    self.set(|c| c.desk.folders.get_mut(n).into_iter().for_each(|x| (x.name, x.size, x.items) = (f.name.clone(), f.size, f.items.clone())));
+                    self.st.drafts.insert(Field::Folder, TextBox::new(&name));
+                    self.st.choosing = false;
+                    self.dirty |= topic::VIEW | topic::EDIT;
+                }
             }
             Act::FolderFile(n) => {
                 self.close(false);
@@ -297,6 +300,7 @@ impl App {
             }
             Act::FolderEdit => {
                 self.st.choosing ^= true;
+                self.st.loose = self.loose();
                 self.st.sorting = false;
                 self.dirty |= topic::VIEW;
             }
@@ -1089,7 +1093,7 @@ impl App {
     }
     /// Tell Windows which keys are ours. While new ones are being chosen none are, or they would do what they did before.
     /// Says for each of them whether it is free.
-    pub fn hotkeys(&self) -> [bool; 5] {
+    pub fn hotkeys(&self) -> [bool; 6] {
         use crate::win;
         use smooth_core::combo::Combo;
         let g = &self.st.cfg.general;
@@ -1097,7 +1101,7 @@ impl App {
         let print = |ctrl| on(if g.print_key { Combo::with(ctrl, false, false, 0x2C) } else { Combo::default() });
         let h = self.link_host();
         // Whoever asked for something of their own comes before what is there by default.
-        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key)), win::hotkey(h, win::MAP, on(g.map_key)), win::hotkey(h, win::WORDS, on(g.words_key)), win::hotkey(h, win::FILM, on(g.film_key))];
+        let good = [win::hotkey(h, win::SNIP, on(g.snip_key)), win::hotkey(h, win::SPEAK, on(g.speak_key)), win::hotkey(h, win::MAP, on(g.map_key)), win::hotkey(h, win::WORDS, on(g.words_key)), win::hotkey(h, win::FILM, on(g.film_key)), win::hotkey(h, win::FOLDER, on(g.folder_key))];
         for (n, ctrl) in win::PRINT.into_iter().zip([false, true]) {
             win::hotkey(h, n, print(ctrl));
         }
@@ -1128,7 +1132,7 @@ impl App {
             return self.corner_to(self.st.corner, format!("keys:{c}"));
         }
         let g = self.st.cfg.general.clone();
-        let all = [g.snip_key, g.speak_key, g.map_key, g.words_key, g.film_key];
+        let all = [g.snip_key, g.speak_key, g.map_key, g.words_key, g.film_key, g.folder_key];
         let old = all[what as usize];
         let taken = all.iter().enumerate().any(|(n, o)| n != what as usize && *o == c);
         if key == 0x1B && !ctrl && !alt && !win {
@@ -1150,6 +1154,7 @@ impl App {
                 Shortcut::Map => cfg.general.map_key = c,
                 Shortcut::Words => cfg.general.words_key = c,
                 Shortcut::Film => cfg.general.film_key = c,
+                Shortcut::Folder => cfg.general.folder_key = c,
                 Shortcut::Corner => {}
             });
             a.hotkeys()[what as usize]
@@ -1160,6 +1165,56 @@ impl App {
             put(self, old);
             self.say("Outro programa já usa esse", &format!("{c} não ficou livre. Tente outro"));
         }
+    }
+    /// What lies on the desktop and is not one of the apps anyway.
+    fn loose(&self) -> Vec<String> {
+        let mut v: Vec<String> = crate::tuck::desktop().into_iter().filter(|p| !p.to_lowercase().ends_with("desktop.ini") && !crate::tuck::hidden(p) && self.app_of(p).is_none()).collect();
+        v.sort_by_key(|p| p.to_lowercase());
+        v
+    }
+    /// A folder with these things in it, called after them. Says which one it is.
+    pub fn make_folder(&mut self, items: Vec<String>, at: Option<(f32, f32)>) -> usize {
+        let name = crate::views::folder::suggest(&self.st, &items);
+        let n = self.st.cfg.desk.folders.len();
+        self.set(|c| {
+            c.desk.on = true;
+            c.desk.folders.push(smooth_core::config::Folder { name, at, ..Default::default() });
+            c.desk.add(n, items);
+        });
+        self.dirty |= topic::VIEW;
+        n
+    }
+    /// One that was never given a name gets one that says what is in it.
+    pub fn name_folder(&mut self, n: usize) {
+        let Some(f) = self.st.cfg.desk.folders.get(n).filter(|f| crate::views::folder::unnamed(&f.name) && !f.items.is_empty()) else { return };
+        let items = f.items.clone();
+        let name = crate::views::folder::suggest(&self.st, &items);
+        if !crate::views::folder::unnamed(&name) {
+            self.set(|c| c.desk.folders[n].name = name);
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn folder_of_selected(&mut self, monitor: isize, keys: bool) {
+        if self.run.hands_off {
+            return self.selected_folder(vec![], monitor, keys);
+        }
+        let link = self.link.clone();
+        util::thread("selected", move || link.send(crate::jobs::Msg::Selected(smooth_platform::explorer::all_selected(wins::foreground()), monitor, keys)));
+    }
+    pub fn selected_folder(&mut self, v: Vec<String>, monitor: isize, keys: bool) {
+        // One alone may have stayed selected by chance, unless the keys were pressed with it.
+        if v.len() >= if keys { 1 } else { 2 } {
+            self.close(false);
+            let n = self.make_folder(v, None);
+            let f = &self.st.cfg.desk.folders[n];
+            let (name, many) = (f.name.clone(), crate::views::folder::count(f.items.len()));
+            return self.say(&format!("Pasta “{name}” criada"), &format!("{many}. Arraste para mudar de lugar"));
+        }
+        let n = self.make_folder(vec![], None);
+        self.open(What::Folder(n), Some(monitor), None);
+        // An empty one is of no use yet.
+        self.st.choosing = true;
+        self.st.loose = self.loose();
     }
     /// The corner leads there from now on.
     pub fn corner_to(&mut self, n: u8, to: String) {

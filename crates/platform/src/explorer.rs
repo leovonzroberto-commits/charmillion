@@ -63,6 +63,15 @@ pub fn selected(front: isize) -> Option<String> {
         path(&all.GetItemAt(0).ok()?)
     }
 }
+/// All that is selected in this window, or on the desktop if it is no window of files.
+pub fn all_selected(front: isize) -> Vec<String> {
+    let there = if crate::wins::is_desktop(front) { None } else { views().into_iter().find(|v| v.top == front).map(|v| v.view) };
+    let Some(v) = there.or_else(desktop) else { return vec![] };
+    unsafe {
+        let Ok(all) = v.GetSelection(false) else { return vec![] };
+        (0..all.GetCount().unwrap_or(0).min(200)).filter_map(|n| path(&all.GetItemAt(n).ok()?)).collect()
+    }
+}
 /// Whether the keyboard is on the files there, and not in a name that is being changed or in the search.
 pub fn on_files(front: isize) -> bool {
     let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };

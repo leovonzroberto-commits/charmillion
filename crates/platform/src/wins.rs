@@ -67,6 +67,10 @@ pub fn has_files(h: isize) -> bool {
 pub fn is_desktop(h: isize) -> bool {
     matches!(class(hwnd(h)).as_str(), "Progman" | "WorkerW")
 }
+/// Whether nothing but the desktop is at this point.
+pub fn desktop_at(x: i32, y: i32) -> bool {
+    is_desktop(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }.0 as isize)
+}
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
     let n = unsafe { GetWindowTextW(hwnd(h), &mut b) };

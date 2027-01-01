@@ -43,6 +43,16 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             None,
             bad(g::DELETE, "Tirar da tela", Act::OwnDrop(*id)),
         ],
+        Menu::Widget(w) => {
+            let w = *w;
+            let mut v = vec![i(g::SCREEN, "Escolher widgets", Act::Open(What::Settings(Page::Desk))), i(g::ADD, "Criar um widget", Act::OwnLibrary)];
+            if !st.cfg.desk.spots.is_empty() {
+                v.push(i(g::BACK, "Voltar todos para a coluna", Act::Set(Rc::new(|c| c.desk.spots.clear()))));
+            }
+            v.push(None);
+            v.push(bad(g::DELETE, "Tirar da tela", Act::Set(Rc::new(move |c| c.desk.items.retain(|x| *x != w)))));
+            v
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -147,7 +157,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::COPY, &if st.cfg.general.words_key.key == 0 { "Copiar texto da tela".to_string() } else { format!("Copiar texto da tela   {}", st.cfg.general.words_key) }, Act::Words),
                 i(if st.filming { g::STOP } else { g::SCREEN }, &format!("{}{}", if st.filming { "Parar gravação" } else { "Gravar a tela" }, if st.cfg.general.film_key.key == 0 { String::new() } else { format!("   {}", st.cfg.general.film_key) }), Act::Film),
                 i(g::MIC, "Falar", Act::Voice),
-                i(g::FOLDER, "Nova pasta", Act::NewFolder(None)),
+                i(g::FOLDER, &if st.cfg.general.folder_key.key == 0 { "Nova pasta".to_string() } else { format!("Nova pasta   {}", st.cfg.general.folder_key) }, Act::NewFolder(None)),
                 i(g::APPS, "Organizar arquivos da tela", Act::ReadyFiles),
                 i(g::ADD, "Meus widgets", Act::OwnLibrary),
                 i(g::BACK, "Continuar de onde parei", Act::Open(What::Settings(Page::Moments))),

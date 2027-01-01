@@ -70,6 +70,9 @@ pub enum Msg {
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     FolderFile(usize, String),
+    /// What is selected on the desktop or in Explorer is to go into a new folder on this screen; whether that was asked for
+    /// with the keyboard.
+    Selected(Vec<String>, isize, bool),
     /// A file or folder for a corner of the screen.
     CornerFile(u8, String),
     OwnPhoto(u32, String),

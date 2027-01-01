@@ -420,6 +420,12 @@ impl App {
                 let name = self.st.app_name(&id);
                 self.say("Saiu da pasta", &name);
             }
+            // An app let go of over the empty desktop: a folder begins there.
+            (None, None, None) if !t.bar && !crate::views::folder::is_file(&id) && smooth_platform::wins::desktop_at(self.last.0, self.last.1) => {
+                let k = self.make_folder(vec![id], Some(((x - 60.0).max(0.0), (y - 60.0).max(0.0))));
+                let name = self.st.cfg.desk.folders[k].name.clone();
+                self.say(&format!("Pasta “{name}” criada"), "Arraste mais apps para cima dela");
+            }
             (None, None, None) => {}
         }
         self.dirty |= topic::VIEW;

@@ -9,7 +9,7 @@ use crate::ui::Spot;
 use crate::views::{self, folder};
 use crate::win::{self, Button, Ev};
 use smooth_compose::{Gfx, GlassStyle};
-use smooth_core::config::{Edge, Model};
+use smooth_core::config::{DeskItem, Edge, Model};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::util::{self, Monitor};
@@ -29,7 +29,7 @@ const DRAG: f32 = 6.0;
 
 /// A button that went down: on what, with which button, where, and the corner of the folder from there.
 struct Down {
-    at: (What, Place),
+    at: (What, Option<Place>),
     button: Button,
     from: (f32, f32),
     grip: Option<(What, f32, f32)>,
@@ -80,6 +80,31 @@ fn columns(cards: &[(What, f32)], w: f32, top: f32, bottom: f32, left: bool) -> 
 fn meets(a: &Rect, b: &Rect) -> bool {
     a.x < b.right() + GAP && b.x < a.right() + GAP && a.y < b.bottom() + GAP && b.y < a.bottom() + GAP
 }
+/// Nobody lies on anybody: who is further down makes room. Without room below he stays where he is.
+fn settle(v: &mut [Rect], bottom: f32) {
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by(|a, b| v[*a].y.total_cmp(&v[*b].y));
+    for n in 1..order.len() {
+        let mut r = v[order[n]];
+        for m in &order[..n] {
+            let o = v[*m];
+            if r.x < o.right() && o.x < r.right() && r.y < o.bottom() + GAP - 0.5 && o.y < r.bottom() {
+                r.y = o.bottom() + GAP;
+            }
+        }
+        if r.bottom() <= bottom {
+            v[order[n]] = r;
+        }
+    }
+}
+/// Where something let go of comes to rest: in line with what is near, otherwise on a grid.
+fn snap(r: Rect, others: &[Rect]) -> (f32, f32) {
+    const NEAR: f32 = 16.0;
+    let best = |v: f32, all: Vec<f32>| all.into_iter().filter(|a| (a - v).abs() <= NEAR && *a >= 0.0).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or((v / GAP).round() * GAP).max(0.0);
+    let x = others.iter().flat_map(|o| [o.x, o.right() + GAP, o.x - GAP - r.w, o.right() - r.w]).collect();
+    let y = others.iter().flat_map(|o| [o.y, o.bottom() + GAP, o.y - GAP - r.h, o.bottom() - r.h]).collect();
+    (best(r.x, x), best(r.y, y))
+}
 /// The first place for something of this size that is still free, line by line.
 fn free(taken: &[(What, Rect)], s: (f32, f32), w: f32, top: f32, bottom: f32, from: f32) -> Option<Rect> {
     let mut y = top;
@@ -115,9 +140,44 @@ fn places(st: &State, w: f32, h: f32) -> Vec<(What, Rect)> {
     let column = layout::column(st);
     // Next to an upright bar everything begins further in.
     let (shift, w) = (if column == Some(true) { layout::COLUMN } else { 0.0 }, w - if column.is_some() { layout::COLUMN } else { 0.0 });
-    let cards: Vec<_> = cfg.desk.items.iter().map(|i| (What::Desk(*i), views::desk::height(st, *i))).collect();
-    let mut v = columns(&cards, w, top, bottom, cfg.desk.left);
-    let (mut loose, mut fixed, mut put) = (vec![], vec![], vec![]);
+    let (stay, rest): (Vec<DeskItem>, Vec<DeskItem>) = cfg.desk.items.iter().partition(|i| cfg.desk.spot(**i).is_some());
+    let mut put = vec![];
+    let mut v: Vec<(What, Rect)> = vec![];
+    for i in stay {
+        let (x, y) = cfg.desk.spot(i).unwrap_or_default();
+        let h = views::desk::height(st, i);
+        put.push(What::Desk(i));
+        v.push((What::Desk(i), rect(x.clamp(0.0, (w + shift - views::desk::W).max(0.0)), y.clamp(0.0, (bottom - h).max(0.0)), views::desk::W, h)));
+    }
+    let cards: Vec<_> = rest.into_iter().map(|i| (What::Desk(i), views::desk::height(st, i))).collect();
+    if v.is_empty() {
+        v = columns(&cards, w, top, bottom, cfg.desk.left);
+    } else {
+        // Who comes later takes what is free where the column was.
+        for (what, h) in cards {
+            let to = (0..4).find_map(|k| {
+                let off = EDGE + k as f32 * (views::desk::W + GAP);
+                let x = if cfg.desk.left { off } else { w - off - views::desk::W };
+                let steps = ((bottom - top - h) / GAP).floor().max(-1.0) as i32;
+                (0..=steps).map(|s| rect(x, top + s as f32 * GAP, views::desk::W, h)).find(|r| r.x >= 0.0 && !v.iter().any(|o| meets(&o.1, r)))
+            });
+            v.extend(to.map(|r| (what, r)));
+        }
+    }
+    let hand = st.carry.as_ref().filter(|c| matches!(c.0, What::Desk(_)));
+    let (mut still, free_now): (Vec<_>, Vec<_>) = v.into_iter().partition(|c| hand.is_none_or(|h| h.0 != c.0));
+    if !put.is_empty() {
+        let mut r: Vec<Rect> = still.iter().map(|c| c.1).collect();
+        settle(&mut r, bottom);
+        still.iter_mut().zip(r).for_each(|(c, r)| c.1 = r);
+    }
+    if let (Some(h), Some((what, r))) = (hand, free_now.into_iter().next()) {
+        // It goes wherever the pointer goes, over the others.
+        put.push(what.clone());
+        still.push((what, rect(h.1, h.2, r.w, r.h)));
+    }
+    let mut v = still;
+    let (mut loose, mut fixed) = (vec![], vec![]);
     for (n, f) in cfg.desk.folders.iter().enumerate() {
         let s = folder::tile_size(st, n);
         fixed.push((What::Tile(n), s, f.at));
@@ -276,6 +336,13 @@ impl Desk {
     }
     pub fn card(&self, w: &What) -> Option<Rect> {
         self.cards.iter().find(|c| c.what == *w).map(|c| c.rect)
+    }
+    /// What is about to be carried around is above the others.
+    fn raise(&self, w: &What) -> Result<()> {
+        let Some(s) = self.cards.iter().find(|s| s.what == *w) else { return Ok(()) };
+        let root = self.root.Children()?;
+        root.Remove(&s.glass.root)?;
+        root.InsertAtTop(&s.glass.root)
     }
     /// The folder under a point.
     pub fn folder_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -451,6 +518,10 @@ impl App {
             }
             let Some((f, gx, gy)) = down.grip.clone() else { return };
             if self.st.carry.is_some() || (x - down.from.0).hypot(y - down.from.1) > DRAG {
+                if self.st.carry.is_none() {
+                    let _ = d.raise(&f);
+                    self.shown.tip = None;
+                }
                 self.st.carry = Some((f, x - gx, y - gy));
                 self.screens[n].rest(&self.st, self.motion, 0);
             }
@@ -487,7 +558,7 @@ impl App {
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some(d) = &mut self.screens[n].desk else { return };
-        let Some((what, Some(place), r, rail)) = d.hit(x, y).map(|(s, p)| (s.what.clone(), p, s.rect, button == Button::Left && s.page.rail(x - s.rect.x, y - s.rect.y))) else { return };
+        let Some((what, place, r, rail)) = d.hit(x, y).map(|(s, p)| (s.what.clone(), p, s.rect, button == Button::Left && s.page.rail(x - s.rect.x, y - s.rect.y))) else { return };
         // A second click on the folder that is open only closes it.
         if let (What::Tile(a), Some(What::Folder(b))) = (&what, &open) {
             if a == b && button == Button::Left {
@@ -497,7 +568,7 @@ impl App {
         let size = button == Button::Left && corner(&what, r, x, y);
         let rail = rail && !size;
         let grip = match what {
-            What::Tile(_) | What::Own(..) if button == Button::Left && !rail && !size => Some((what.clone(), x - r.x, y - r.y)),
+            What::Tile(_) | What::Own(..) | What::Desk(_) if button == Button::Left && !rail && !size => Some((what.clone(), x - r.x, y - r.y)),
             _ => None,
         };
         d.down = Some(Down { at: (what, place), button, from: (x, y), grip, rail, size });
@@ -513,13 +584,26 @@ impl App {
         let down = d.down.take();
         win::capture(None);
         if let Some((f, x, y)) = self.st.carry.take() {
-            // On a grid, so that folders line up without trying.
-            let on = |v: f32| (v / GAP).round() * GAP;
+            let others: Vec<(What, Rect)> = d.cards.iter().filter(|c| c.what != f).map(|c| (c.what.clone(), c.rect)).collect();
+            let size = d.card(&f).unwrap_or_default();
+            let to = snap(rect(x, y, size.w, size.h), &others.iter().map(|o| o.1).collect::<Vec<_>>());
             self.set(|c| {
-                let at = Some((on(x).max(0.0), on(y).max(0.0)));
+                let at = Some(to);
                 match f {
                     What::Tile(n) => c.desk.folders.get_mut(n).into_iter().for_each(|f| f.at = at),
                     What::Own(id, _) => c.desk.own.iter_mut().filter(|o| o.id == id).for_each(|o| o.at = at),
+                    What::Desk(i) => {
+                        c.desk.spots.retain(|s| s.0 != i);
+                        c.desk.spots.push((i, to.0, to.1));
+                        // The others stay where they are, instead of closing the gap.
+                        for (w, r) in &others {
+                            if let What::Desk(o) = w {
+                                if c.desk.spot(*o).is_none() {
+                                    c.desk.spots.push((*o, r.x, r.y));
+                                }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             });
@@ -529,10 +613,16 @@ impl App {
         let Some(down) = down.filter(|d| d.button == button && !d.rail && !d.size) else { return };
         let Some(d) = &self.screens[n].desk else { return };
         // Letting go elsewhere does nothing.
-        if d.hit(x, y).is_none_or(|(s, p)| s.what != down.at.0 || p != Some(down.at.1)) {
+        if d.hit(x, y).is_none_or(|(s, p)| s.what != down.at.0 || p != down.at.1) {
             return;
         }
-        let Some((spot, from)) = d.spot(&down.at) else { return };
+        let (what, place) = down.at;
+        let found = place.and_then(|p| d.spot(&(what.clone(), p)));
+        if let (Button::Right, What::Desk(i), true) = (button, &what, found.as_ref().is_none_or(|f| matches!(f.0.alt, Act::None))) {
+            let from = d.card(&what).unwrap_or_default();
+            return self.act(Act::Open(What::Menu(Menu::Widget(*i))), At { monitor, slot: Slot::Pop, from, x, y });
+        }
+        let Some((spot, from)) = found else { return };
         let act = match button {
             Button::Left => spot.act,
             Button::Middle => match spot.act {
@@ -604,6 +694,30 @@ mod tests {
         let p = columns(&v, 800.0, 24.0, 400.0, true);
         assert!(!p.is_empty() && p.len() < v.len());
         assert_eq!(p[0].1.x, EDGE);
+    }
+    #[test]
+    fn widgets_make_room_for_each_other() {
+        let mut v = [rect(0.0, 0.0, 300.0, 100.0), rect(0.0, 112.0, 300.0, 60.0), rect(0.0, 184.0, 300.0, 60.0), rect(500.0, 20.0, 300.0, 60.0)];
+        let was = v;
+        settle(&mut v, 900.0);
+        assert_eq!(v, was, "in order already");
+        v[0].h = 150.0;
+        settle(&mut v, 900.0);
+        assert_eq!([v[1].y, v[2].y, v[3].y], [162.0, 234.0, 20.0]);
+        // Without room below nobody is pushed off the screen.
+        let mut v = [rect(0.0, 0.0, 300.0, 100.0), rect(0.0, 50.0, 300.0, 100.0)];
+        settle(&mut v, 160.0);
+        assert_eq!(v[1].y, 50.0);
+    }
+    #[test]
+    fn what_is_let_go_of_lines_up() {
+        let o = [rect(100.0, 50.0, 300.0, 80.0)];
+        // Just below, a little to the left.
+        assert_eq!(snap(rect(93.0, 147.0, 300.0, 60.0), &o), (100.0, 142.0));
+        // To its right.
+        assert_eq!(snap(rect(405.0, 58.0, 200.0, 60.0), &o), (412.0, 50.0));
+        // Far from it: on the grid, and on the screen.
+        assert_eq!(snap(rect(803.0, -30.0, 200.0, 60.0), &o), (804.0, 0.0));
     }
     #[test]
     fn folders_find_free_places() {

@@ -1270,6 +1270,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Mostrar na área de trabalho", "Widgets e pastas ficam atrás das janelas", cfg.desk.on, |c| c.desk.on ^= true);
             l.section("Pastas");
             l.button("Nova pasta", "Junte apps e arquivos num quadro grande", "Criar", Act::NewFolder(None));
+            l.note(&format!("Jeito rápido: selecione os ícones na área de trabalho{} Ou arraste um app do menu Iniciar e solte na tela vazia.", if cfg.general.folder_key.key == 0 { " e escolha Nova pasta no menu da barra.".to_string() } else { format!(" e aperte {}.", cfg.general.folder_key) }));
             l.button("Organizar meus apps", "Cria pastas por assunto: Internet, Trabalho, Jogos…", "Organizar", Act::ReadyFolders);
             for (n, f) in cfg.desk.folders.iter().enumerate() {
                 l.button(&f.name, &super::folder::count(f.items.len()), "Abrir", Act::Open(What::Folder(n)));
@@ -1284,7 +1285,15 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Abrir pastas no Arquivos", "Usa a janela do Charmillion no lugar do Explorer", cfg.desk.files, |c| c.desk.files ^= true);
             l.section("Widgets");
             l.button("Meus widgets", "Biblioteca para criar os seus: contagem, foto, meta, recado…", "Abrir", Act::OwnLibrary);
-            l.pick("Lado da tela", "", picks!(cfg.desk.left, desk.left; "Direita" => false, "Esquerda" => true));
+            l.note("Arraste um widget para qualquer lugar da tela. Ele se alinha sozinho com os que estiverem perto.");
+            if !cfg.desk.spots.is_empty() {
+                l.button("Voltar os widgets para a coluna", "Desfaz as mudanças de lugar. As pastas não se mexem", "Voltar", Act::Set(Rc::new(|c: &mut Config| c.desk.spots.clear())));
+            }
+            let side = |left: bool| Act::Set(Rc::new(move |c: &mut Config| {
+                c.desk.left = left;
+                c.desk.spots.clear();
+            }));
+            l.choose("Lado da coluna", "", &[("Direita".into(), !cfg.desk.left, side(false)), ("Esquerda".into(), cfg.desk.left, side(true))]);
             for i in DeskItem::ALL.iter().copied() {
                 let (name, sub, _) = super::desk::name(i);
                 l.switch(name, sub, cfg.desk.items.contains(&i), Act::Set(Rc::new(move |c| c.desk.switch(i))));
@@ -1468,6 +1477,7 @@ fn rows(l: &mut List, p: Page) {
                 (Shortcut::Snip, "Capturar tela", "Clique no atalho e aperte as teclas que quiser", cfg.general.snip_key),
                 (Shortcut::Words, "Copiar texto da tela", "Marque uma área e cole o que está escrito nela", cfg.general.words_key),
                 (Shortcut::Film, "Gravar a tela", "O mesmo atalho começa e para", cfg.general.film_key),
+                (Shortcut::Folder, "Nova pasta", "Com o que estiver selecionado na área de trabalho ou no Explorer", cfg.general.folder_key),
                 (Shortcut::Map, "Mapa", "Suas janelas por assunto", cfg.general.map_key),
                 (Shortcut::Speak, "Falar", "Abrir, procurar e fechar por voz", cfg.general.speak_key),
             ] {

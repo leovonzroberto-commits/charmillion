@@ -94,6 +94,7 @@ pub enum Menu {
     Subject(usize),
     Thumb(isize),
     Own(u32),
+    Widget(smooth_core::config::DeskItem),
     Bar,
     Power,
     /// The languages to choose from.
@@ -202,6 +203,7 @@ pub enum Shortcut {
     Map,
     Words,
     Film,
+    Folder,
     /// What the corner that is being changed presses.
     Corner,
 }
@@ -320,6 +322,8 @@ pub enum Act {
     NotesFrom(String),
     /// A new folder on the desktop, perhaps with something in it.
     NewFolder(Option<String>),
+    /// Fill a new folder with the apps of this kind.
+    FolderFill(usize, String),
     /// Choose a file for a folder.
     FolderFile(usize),
     /// Choose which apps are in the open folder, or stop doing so.
@@ -702,6 +706,8 @@ pub struct State {
     pub todos: Vec<Todo>,
     /// The open folder shows all apps, to choose from.
     pub choosing: bool,
+    /// What lies on the desktop, to choose from as well.
+    pub loose: Vec<String>,
     pub files: Files,
     /// Which way of listening works here; the ones before it have failed.
     pub ear: u8,
@@ -844,6 +850,7 @@ impl State {
             own: vec![],
             todos: vec![],
             choosing: false,
+            loose: vec![],
             files: Files::default(),
             ear: 0,
             using: vec![],

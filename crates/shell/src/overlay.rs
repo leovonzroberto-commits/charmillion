@@ -516,7 +516,7 @@ impl Overlay {
     /// Bring what rests on the desktop up to date. The bar must not suffer when that fails.
     pub fn rest(&mut self, st: &State, motion: Motion, dirty: u32) {
         let desk = &st.cfg.desk;
-        if !desk.on || desk.items.is_empty() && desk.folders.is_empty() {
+        if !desk.on || desk.items.is_empty() && desk.folders.is_empty() && desk.own.is_empty() {
             self.desk = None;
             return;
         }

@@ -319,6 +319,8 @@ pub struct General {
     /// The words of a part of the screen, and a film of it.
     pub words_key: Combo,
     pub film_key: Combo,
+    /// A new folder with what is selected.
+    pub folder_key: Combo,
     /// What is heard in a film: the computer, the microphone.
     pub film_sound: bool,
     pub film_voice: bool,
@@ -670,6 +672,7 @@ impl Default for General {
             snip_key: Combo::with(true, true, false, 0x50),
             words_key: Combo::with(true, true, false, 0x54),
             film_key: Combo::with(true, true, false, 0x47),
+            folder_key: Combo::with(true, true, false, 0x4E),
             film_sound: true,
             film_voice: false,
             speak_key: Combo::with(true, true, false, 0x46),
@@ -831,6 +834,8 @@ pub struct Desk {
     /// Folders are only as large as what is in them, up to their size.
     pub fit: bool,
     pub items: Vec<DeskItem>,
+    /// Where the user put widgets, in units of the interface. Those that are not here stand in a column.
+    pub spots: Vec<(DeskItem, f32, f32)>,
     pub folders: Vec<Folder>,
     /// Widgets made by the user.
     pub own: Vec<crate::own::Own>,
@@ -838,12 +843,15 @@ pub struct Desk {
 impl Default for Desk {
     fn default() -> Self {
         use DeskItem::*;
-        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, fit: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], folders: vec![], own: vec![] }
+        Self { on: true, left: false, tuck: true, files: true, view: FileView::Grade, sort: FileSort::Name, direct: false, auto: false, fit: true, items: vec![Clock, Voice, Weather, Ai, Music, Notes, Agenda, Todo, System], spots: vec![], folders: vec![], own: vec![] }
     }
 }
 impl Desk {
     pub fn shows(&self, i: DeskItem) -> bool {
         self.on && self.items.contains(&i)
+    }
+    pub fn spot(&self, i: DeskItem) -> Option<(f32, f32)> {
+        self.spots.iter().find(|s| s.0 == i).map(|s| (s.1, s.2))
     }
     /// Put a widget on the desktop or take it off; it comes back to its usual place in the row.
     pub fn switch(&mut self, i: DeskItem) {
@@ -1063,6 +1071,11 @@ impl Config {
         let mut seen = vec![];
         self.desk.items.retain(|i| !seen.contains(i) && {
             seen.push(*i);
+            true
+        });
+        let mut seen = vec![];
+        self.desk.spots.retain(|s| s.1.is_finite() && s.2.is_finite() && !seen.contains(&s.0) && {
+            seen.push(s.0);
             true
         });
         for f in &mut self.desk.folders {

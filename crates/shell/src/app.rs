@@ -1021,6 +1021,8 @@ impl App {
                     self.mark(false, crate::snip::For::Words);
                 } else if n == win::FILM {
                     self.film(false);
+                } else if n == win::FOLDER {
+                    self.folder_of_selected(self.here(), true);
                 } else if n == win::MAP {
                     let there = self.panel() == Some(&What::Map);
                     if there { self.close(true) } else { self.open(What::Map, Some(self.here()), None) }
@@ -1613,6 +1615,7 @@ impl App {
             Msg::Moment(n, m) => self.moment_noted(n, m),
             Msg::Swept(s, said) => self.swept(s, said),
             Msg::Corner((n, m)) => self.corner(n, m),
+            Msg::Selected(v, monitor, keys) => self.selected_folder(v, monitor, keys),
             Msg::CornerFile(n, path) => {
                 self.corner_to(n, self.app_of(&path).unwrap_or(path));
                 // The settings may have closed when the dialog came.
@@ -2395,6 +2398,9 @@ impl App {
         // The name of a folder belongs to the one that is still open.
         self.commit_field();
         let Some(p) = self.shown.panel.take() else { return };
+        if let What::Folder(n) = p.what {
+            self.name_folder(n);
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }
