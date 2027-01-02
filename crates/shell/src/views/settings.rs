@@ -1431,6 +1431,24 @@ fn rows(l: &mut List, p: Page) {
                 }
                 Shelf::Signs => l.icons(),
                 Shelf::Rest => {
+                    l.section("Ao passar o mouse");
+                    if cfg.bar.model == Model::Letras {
+                        l.note("A barra Letras só tem nomes. Nas outras, os ícones podem crescer ao passar o mouse, como no Mac.");
+                    } else {
+                        let now = cfg.bar.magnify.then_some(cfg.bar.growth);
+                        let grow = |name, g: Option<Growth>| {
+                            let set: Change = Rc::new(move |c: &mut Config| {
+                                c.bar.magnify = g.is_some();
+                                c.bar.growth = g.unwrap_or(c.bar.growth);
+                            });
+                            (name, now == g, set)
+                        };
+                        l.pick(
+                            "Ícones crescem",
+                            "Como no Mac. Precisa dos efeitos de animação do Windows ligados",
+                            &[grow("Não", None), grow("Pouco", Some(Growth::Soft)), grow("Médio", Some(Growth::Medium)), grow("Bastante", Some(Growth::Large))],
+                        );
+                    }
                     l.section("Monte a sua");
                     if matches!(cfg.bar.model, Model::Doca | Model::Aba | Model::Topo | Model::Bolhas | Model::Console | Model::Gotas | Model::Ingresso | Model::Sobrado) {
                         l.pick("Alinhamento", "", picks!(cfg.bar.align, bar.align; "Esquerda" => Align::Left, "Centro" => Align::Center, "Direita" => Align::Right));
@@ -1488,7 +1506,6 @@ fn rows(l: &mut List, p: Page) {
                         let color = l.ui.c.text;
                         l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
                     }
-                    l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
                     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
                     for id in &cfg.bar.hidden_apps {
                         let k = id.clone();

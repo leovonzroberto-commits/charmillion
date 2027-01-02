@@ -46,7 +46,7 @@ pub mod files;
 pub mod tuck;
 pub mod voice;
 
-pub use smooth_shapes::{color, geom, rect, Rect};
+pub use smooth_shapes::{color, geom, rect, swell, Rect};
 
 /// The one place the product name lives.
 pub const APP: &str = "Charmillion";

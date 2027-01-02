@@ -725,6 +725,7 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let lifted = (views::bar::rise(st) + 9.0).max(19.0);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
@@ -732,7 +733,7 @@ impl Overlay {
                 w if in_the_middle(w) => crate::frame::place(st, cx.ctx, w, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { lifted } else { 9.0 }),
                 w if floats(st, w) && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
@@ -1162,20 +1163,17 @@ impl Overlay {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
 
-    /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
-        let _ = match x {
-            Some(x) => {
-                let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale)
-            }
-            None => Ok(()),
-        }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+    /// How far along the row of apps a point in units of the interface is, in pixels.
+    fn along(&self, st: &State, at: (f32, f32)) -> f32 {
+        let from = self.island(Island::Apps).map_or((0.0, 0.0), |r| (r.x, r.y));
+        self.scale * if layout::column(st).is_some() { at.1 - from.1 } else { at.0 - from.0 }
     }
-    pub fn lens_to(&self, x: f32) {
-        let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale);
+    /// The pointer is over the apps, at `at`, or no longer there.
+    pub fn magnify(&self, st: &State, at: Option<(f32, f32)>, motion: Motion) {
+        let _ = at.map_or(Ok(()), |a| self.lens.follow(self.along(st, a))).and_then(|_| self.lens.strength(at.is_some() as u8 as f32, motion.popover()));
+    }
+    pub fn lens_to(&self, st: &State, at: (f32, f32)) {
+        let _ = self.lens.follow(self.along(st, at));
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {

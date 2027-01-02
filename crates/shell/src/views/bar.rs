@@ -10,6 +10,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Mark, Mode
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::swell::Swell;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -75,6 +76,23 @@ pub fn slot(st: &State) -> f32 {
         Model::Pomar => (st.cfg.bar.icon_size + 26.0).clamp(48.0, 62.0),
         _ => SLOT,
     }
+}
+/// How large the icon in such a place is.
+fn icon(st: &State) -> f32 {
+    match st.cfg.bar.model {
+        Model::Pomar => slot(st) - 12.0,
+        Model::Console => (st.cfg.bar.icon_size + 10.0).min(44.0),
+        _ => st.cfg.bar.icon_size,
+    }
+}
+/// How the icons grow under the pointer, if they do.
+pub fn swell(st: &State) -> Option<Swell> {
+    let place = if st.cfg.bar.model == Model::Lateral { TALL } else { slot(st) };
+    (st.cfg.bar.magnify && st.cfg.bar.model != Model::Letras).then(|| smooth_core::swell::fit(icon(st), place, st.cfg.bar.growth.more()))
+}
+/// How far a grown icon comes out of the bar.
+pub fn rise(st: &State) -> f32 {
+    swell(st).map_or(0.0, |s| (icon(st) * (1.0 + s.grow) - (rest(st, Island::Apps) + icon(st)) / 2.0).max(0.0))
 }
 /// What the row of apps needs besides the apps: Start, and the name of the window in use.
 pub fn first(st: &State) -> f32 {
@@ -152,7 +170,7 @@ fn tall(mut ui: Option<&mut Ui>, st: &State, ctx: Ctx, i: Island) -> f32 {
             let n = tasks.len().min(ctx.apps);
             if let Some(ui) = &mut ui {
                 let r = rect(0.0, 0.0, WIDE, TALL);
-                ui.out.sprites.push(Sprite { key: START.into(), r: r.center(icon, icon), draw: Drawn::Mark, magnify: false });
+                ui.out.sprites.push(Sprite { key: START.into(), r: r.center(icon, icon), draw: Drawn::Mark, magnify: true });
                 let s = ui.spot(r.center(44.0, 42.0), tr("Start"), 13.0, Act::Toggle(What::Start));
                 s.alt = Act::Open(What::Menu(Menu::Power));
                 s.pic = Some(START.into());
@@ -160,7 +178,7 @@ fn tall(mut ui: Option<&mut Ui>, st: &State, ctx: Ctx, i: Island) -> f32 {
             y += TALL;
             for t in &tasks[..n] {
                 if let Some(ui) = &mut ui {
-                    app(ui, st, t, rect(0.0, y, WIDE, TALL), rect(0.0, y, WIDE, TALL).center(44.0, 42.0), icon, false);
+                    app(ui, st, t, rect(0.0, y, WIDE, TALL), rect(0.0, y, WIDE, TALL).center(44.0, 42.0), icon, true);
                     if !t.windows.is_empty() {
                         let on = t.windows.contains(&st.active);
                         let h = if on { 20.0 } else { 6.0 };
@@ -752,7 +770,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let slot = slot(st);
     let large = st.cfg.bar.model == Model::Pomar;
-    let icon = if large { slot - 12.0 } else { st.cfg.bar.icon_size };
+    let icon = icon(st);
     // What takes the click around an icon.
     let hit = move |r: Rect, w: f32, h: f32| if large { r.center(slot - 4.0, r.h - 6.0) } else { r.center(w, h) };
     let bubbles = st.cfg.bar.model == Model::Bolhas;
@@ -854,9 +872,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             f.add(slot, |ui, r| {
                 let q = r.center(icon, icon);
                 let q = rect(q.x, q.y - 1.0, q.w, q.h);
-                ui.p.fill(q, icon * 0.25, c.raised);
-                ui.p.icon(glyph, q, icon * 0.46, c.text);
-                ui.spot(hit(r, 38.0, 34.0), name, 13.0, Act::Url(to.into())).tip = Some(name.into());
+                let key = format!("sign:{name}");
+                ui.out.sprites.push(Sprite { key: key.clone(), r: q, draw: Drawn::Sign(glyph), magnify: true });
+                let s = ui.spot(hit(r, 38.0, 34.0), name, 13.0, Act::Url(to.into()));
+                s.tip = Some(name.into());
+                s.pic = Some(key);
             });
         }
     }
@@ -910,11 +930,11 @@ fn names(f: &mut Flow, st: &State, ctx: Ctx) {
 /// `Console`: icons with their names below.
 fn shelf(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let (icon, slot) = ((st.cfg.bar.icon_size + 10.0).min(44.0), slot(st));
+    let (icon, slot) = (icon(st), slot(st));
     let under = |ui: &Ui, r: Rect, s: &str, on: bool| ui.center(s, rect(r.x + 3.0, r.bottom() - 21.0, r.w - 6.0, 17.0), 11.5, if on { 600 } else { 400 }, if on { c.accent } else { c.dim });
     let place = |r: Rect| rect(r.x, r.y + 4.0, r.w, r.h - 26.0);
     f.add(slot, |ui, r| {
-        ui.out.sprites.push(Sprite { key: START.into(), r: place(r).center(icon, icon), draw: Drawn::Mark, magnify: false });
+        ui.out.sprites.push(Sprite { key: START.into(), r: place(r).center(icon, icon), draw: Drawn::Mark, magnify: true });
         under(ui, r, tr("Start"), false);
         let s = ui.spot(r.inset(3.0, 0.0), tr("Start"), 16.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
@@ -928,7 +948,7 @@ fn shelf(f: &mut Flow, st: &State, ctx: Ctx) {
             if on {
                 ui.p.fill(r.inset(3.0, 0.0), 16.0, c.raised.alpha(c.raised.a * 0.55));
             }
-            app(ui, st, t, place(r), r.inset(3.0, 0.0), icon, false);
+            app(ui, st, t, place(r), r.inset(3.0, 0.0), icon, true);
             let name = if t.id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) { "Arquivos".to_string() } else { smooth_core::voice::short(&st.app_name(&t.id)) };
             under(ui, r, &name, on);
             if !t.windows.is_empty() {

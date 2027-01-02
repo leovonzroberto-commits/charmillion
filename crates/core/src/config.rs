@@ -554,6 +554,7 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    pub growth: Growth,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -800,6 +801,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            growth: Growth::Soft,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -913,6 +915,26 @@ pub struct Subject {
     pub windows: Vec<String>,
 }
 
+/// How much the icons of the bar grow under the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Growth {
+    #[default]
+    Soft,
+    Medium,
+    Large,
+}
+impl Growth {
+    /// What is added to their size.
+    pub fn more(self) -> f32 {
+        match self {
+            Growth::Soft => 0.4,
+            Growth::Medium => 0.7,
+            Growth::Large => 1.0,
+        }
+    }
+}
+
 /// Everything that makes up the looks of the bar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -927,6 +949,7 @@ pub struct Saved {
     pub hue: Hue,
     pub icon_size: f32,
     pub magnify: bool,
+    pub growth: Growth,
     pub accent: String,
     pub tint: f32,
     pub theme: Theme,
@@ -945,6 +968,7 @@ impl Saved {
             hue: l.hue,
             icon_size: b.icon_size,
             magnify: b.magnify,
+            growth: b.growth,
             accent: l.accent.clone(),
             tint: l.tint,
             theme: l.theme,
@@ -953,7 +977,7 @@ impl Saved {
     pub fn apply(&self, c: &mut Config) {
         let b = &mut c.bar;
         (b.model, b.edge, b.align, b.corners, b.mark) = (self.model, self.edge, self.align, self.corners, self.mark);
-        (b.icon_size, b.magnify) = (self.icon_size, self.magnify);
+        (b.icon_size, b.magnify, b.growth) = (self.icon_size, self.magnify, self.growth);
         (c.look.rim, c.look.hue, c.look.tint, c.look.theme) = (self.rim, self.hue, self.tint, self.theme);
         c.look.accent.clone_from(&self.accent);
     }

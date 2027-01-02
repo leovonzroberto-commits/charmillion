@@ -9,6 +9,7 @@ use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
+use smooth_core::swell::Swell;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -44,7 +45,6 @@ fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
 /// How much an icon grows right under the pointer.
-const GROWTH: f32 = 1.4;
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -240,7 +240,10 @@ impl Body {
 /// the pointer, the picture inside gives way and hops.
 struct Live {
     sprite: Sprite,
+    /// Its place; what grows in there; the picture.
     pic: Option<(ContainerVisual, Layer)>,
+    /// Between the two: it grows and gives way near the pointer.
+    lens: Option<ContainerVisual>,
     dot: Option<Frame>,
 }
 
@@ -550,11 +553,14 @@ impl Page {
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
+        let upright = crate::layout::column(cx.st);
+        let swell = if cx.motion.reduced || !list.iter().any(|s| s.magnify) { None } else { crate::views::bar::swell(cx.st) };
+        let swell = swell.map(|s| Swell { reach: s.reach * k, ..s });
         for s in &list {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, lens: None, dot: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -568,12 +574,19 @@ impl Page {
                         d.color(cx.gfx, *col)?;
                     }
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    // It stays under its icon.
+                    if let Some(w) = swell.filter(|_| fresh || live.sprite.r != s.r) {
+                        cx.lens.along(&d.visual.cast()?, if upright.is_some() { r.cy() } else { r.cx() }, w, upright.is_some())?;
+                    }
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
-                        holder.Children()?.InsertAtTop(&l.visual)?;
+                        let lens = cx.gfx.compositor.CreateContainerVisual()?;
+                        lens.Children()?.InsertAtTop(&l.visual)?;
+                        holder.Children()?.InsertAtTop(&lens)?;
+                        live.lens = Some(lens);
                         kids.InsertAtTop(&holder)?;
                         live.pic = Some((holder, l));
                     }
@@ -595,9 +608,14 @@ impl Page {
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                        if let (Some(w), Some(v)) = (swell, &live.lens) {
+                            // Away from the edge of the screen.
+                            let (x, y) = match upright {
+                                Some(left) => (if left { 0.0 } else { r.w }, r.h / 2.0),
+                                None => (r.w / 2.0, self.ground(cx, r.h)),
+                            };
+                            v.SetCenterPoint(Vector3 { X: x, Y: y, Z: 0.0 })?;
+                            cx.lens.attach(&v.cast()?, &holder.cast()?, w, upright.is_some())?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -680,6 +698,9 @@ impl Page {
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
+        if crate::layout::column(cx.st).is_some() {
+            return Ok(());
+        }
         let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };

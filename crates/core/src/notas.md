@@ -6,6 +6,17 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.11.0 | 2 de janeiro de 2027
+
+### Novo
+
+- Os ícones da barra crescem ao passar o mouse, como no Mac, em três tamanhos: Pouco, Médio e Bastante. Fica em Configurações, Barra, Ajustes, logo no começo.
+
+### Melhor
+
+- Os ícones vizinhos abrem espaço para o que cresceu.
+- Funciona também nas barras Lateral e Console, e na Lixeira e nos Downloads da barra Pomar.
+
 ## 1.10.3 | 1 de janeiro de 2027
 
 ### Novo

@@ -793,7 +793,7 @@ fn beside(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Option<R
 }
 /// Keep the row or the island clear, even when a notification makes it taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
+    let gap = if st.cfg.bar.magnify { (bar::rise(st) + 8.0).max(16.0) } else { 10.0 };
     if let Some(r) = beside(st, ctx, from, size, gap) {
         return r;
     }

@@ -5,6 +5,7 @@ use crate::glass::{fade, go, put, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
+use smooth_shapes::swell::Swell;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -285,15 +286,45 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    /// Let `v`, which lies in `holder`, grow near the pointer and give way to what grows beside it.
+    /// `upright`: the row goes down instead of across. All in pixels.
+    pub fn attach(&self, v: &Visual, holder: &Visual, s: Swell, upright: bool) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
+        let axis = if upright { "Y" } else { "X" };
+        let from = format!("(h.Offset.{axis} + h.Size.{axis} / 2 - l.x)");
+        let near = format!("Max(0, 1 - Abs({from}) / r)");
+        let grown = format!("1 + l.k * m * {near} * {near} * (3 - 2 * {near})");
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3({grown}, {grown}, 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
-        e.SetScalarParameter(h!("r"), reach)?;
-        e.SetScalarParameter(h!("m"), max - 1.0)?;
-        v.StartAnimation(h!("Scale"), &e)
+        e.SetReferenceParameter(h!("h"), holder)?;
+        e.SetScalarParameter(h!("r"), s.reach)?;
+        e.SetScalarParameter(h!("m"), s.grow)?;
+        v.StartAnimation(h!("Scale"), &e)?;
+        if s.push > 0.0 {
+            let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(Self::aside(&from)))?;
+            e.SetReferenceParameter(h!("h"), holder)?;
+            self.push(v, e, s, upright)?;
+        }
+        Ok(())
+    }
+    /// The same way aside for what belongs to an icon whose middle is at `at`.
+    pub fn along(&self, v: &Visual, at: f32, s: Swell, upright: bool) -> Result<()> {
+        if s.push <= 0.0 {
+            return Ok(());
+        }
+        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(Self::aside("(a - l.x)")))?;
+        e.SetScalarParameter(h!("a"), at)?;
+        self.push(v, e, s, upright)
+    }
+    fn aside(from: &str) -> String {
+        let far = format!("Max(0, 1 - Abs({from}) / (2 * r))");
+        format!("l.k * p * {from} * {far} * {far}")
+    }
+    fn push(&self, v: &Visual, e: ExpressionAnimation, s: Swell, upright: bool) -> Result<()> {
+        e.SetReferenceParameter(h!("l"), &self.props)?;
+        e.SetScalarParameter(h!("r"), s.reach)?;
+        e.SetScalarParameter(h!("p"), s.push)?;
+        v.StartAnimation(if upright { h!("Offset.Y") } else { h!("Offset.X") }, &e)
     }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
