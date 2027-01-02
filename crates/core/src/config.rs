@@ -328,7 +328,7 @@ pub struct General {
     pub map_key: Combo,
     /// Top left, top right, bottom left, bottom right.
     pub corners: [Corner; 4],
-    /// For those with `Atalho`: an app, a file or folder, an address, or keys as `keys:Ctrl + C`.
+    /// For those with `Atalho`: an app, a file or folder, an address, a part of Windows as `win:sound`, or keys as `keys:Ctrl + C`.
     pub spots: [String; 4],
     /// Space over a file in Explorer shows what is in it.
     pub peek: bool,
@@ -440,6 +440,8 @@ pub struct Look {
 pub enum Spot<'a> {
     Nothing,
     Keys(crate::combo::Combo),
+    /// Something Windows can do, by the name it has in the list of the shell.
+    System(&'a str),
     Site(&'a str),
     File(&'a str),
     App(&'a str),
@@ -449,6 +451,9 @@ impl<'a> Spot<'a> {
         if let Some(k) = s.strip_prefix("keys:") {
             let c = crate::combo::Combo::from(k.to_string());
             return if c.key == 0 { Self::Nothing } else { Self::Keys(c) };
+        }
+        if let Some(k) = s.strip_prefix("win:") {
+            return Self::System(k);
         }
         match s {
             "" => Self::Nothing,
@@ -1113,6 +1118,7 @@ mod tests {
         assert_eq!(Spot::of(r"C:\Notas\a.txt"), Spot::File(r"C:\Notas\a.txt"));
         assert_eq!(Spot::of(r"\\pc\pasta"), Spot::File(r"\\pc\pasta"));
         assert_eq!(Spot::of("https://a.com"), Spot::Site("https://a.com"));
+        assert_eq!(Spot::of("win:sound"), Spot::System("sound"));
         assert_eq!(Spot::of("Microsoft.Windows.Explorer"), Spot::App("Microsoft.Windows.Explorer"));
         assert_eq!(Spot::site(" youtube.com/Abc ").as_deref(), Some("https://youtube.com/Abc"));
         assert_eq!(Spot::site("HTTPS://X.com/Ab").as_deref(), Some("https://X.com/Ab"));

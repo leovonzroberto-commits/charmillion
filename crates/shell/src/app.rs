@@ -2845,6 +2845,20 @@ impl App {
                         Spot::Nothing => return,
                         // Whoever is in front gets them, just as from the keyboard.
                         Spot::Keys(c) => return util::thread("corner keys", move || smooth_platform::keys::strike(c)),
+                        Spot::System(k) => {
+                            let Some(w) = crate::state::WINDOWS.iter().find(|w| w.0 == k) else { return };
+                            let what = match k {
+                                // Only on a cable there is no list to show.
+                                "wifi" if self.st.net.wifi.is_none() => return self.act(Act::Url("ms-settings:network".into()), self.keyboard()),
+                                "wifi" => What::Quick(Quick::Wifi),
+                                "bluetooth" => What::Quick(Quick::Bluetooth),
+                                "central" => What::Quick(Quick::Main),
+                                "night" => return self.act(Act::Night, self.keyboard()),
+                                _ => return self.act(Act::Url(w.3.into()), self.keyboard()),
+                            };
+                            // The second time it goes away again.
+                            return if self.panel() == Some(&what) { self.close(true) } else { self.open(what, Some(monitor), None) };
+                        }
                         Spot::Site(s) | Spot::File(s) => Act::Url(s.into()),
                         Spot::App(id) => Act::App(id.into()),
                     },

@@ -285,6 +285,31 @@ pub struct Memory {
     pub looks: u8,
 }
 
+/// What of Windows a corner of the screen can lead to: what it is kept as, its name, its symbol, and what it opens. Those
+/// that open nothing are ours.
+pub const WINDOWS: [(&str, &str, char, &str); 20] = [
+    ("wifi", "Redes", crate::ui::g::WIFI[4], ""),
+    ("bluetooth", "Bluetooth", crate::ui::g::BLUETOOTH, ""),
+    ("central", "Central de controle", crate::ui::g::SPEED, ""),
+    ("night", "Luz noturna", crate::ui::g::NIGHT, ""),
+    ("network", "Configurar a rede", crate::ui::g::NETWORK, "ms-settings:network"),
+    ("sound", "Som", crate::ui::g::SPEAKER, "ms-settings:sound"),
+    ("display", "Tela", crate::ui::g::SCREEN, "ms-settings:display"),
+    ("power", "Energia", crate::ui::g::BOLT, "ms-settings:powersleep"),
+    ("printers", "Impressoras", '\u{E749}', "ms-settings:printers"),
+    ("mouse", "Mouse", '\u{E962}', "ms-settings:mousetouchpad"),
+    ("storage", "Armazenamento", crate::ui::g::DISK, "ms-settings:storagesense"),
+    ("apps", "Apps instalados", crate::ui::g::APPS, "ms-settings:appsfeatures"),
+    ("update", "Windows Update", crate::ui::g::REFRESH, "ms-settings:windowsupdate"),
+    ("settings", "Configurações", crate::ui::g::SETTINGS, "ms-settings:"),
+    ("control", "Painel de Controle", crate::ui::g::ACCESS, "control.exe"),
+    ("taskmgr", "Gerenciador", crate::ui::g::CPU, "taskmgr.exe"),
+    ("explorer", "Explorador", crate::ui::g::FOLDER, "explorer.exe"),
+    ("bin", "Lixeira", crate::ui::g::DELETE, "shell:RecycleBinFolder"),
+    ("project", "Projetar a tela", crate::ui::g::CAST, "DisplaySwitch.exe"),
+    ("calc", "Calculadora", crate::ui::g::CALC, "calc.exe"),
+];
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -999,6 +1024,7 @@ impl State {
             Atalho => match Spot::of(&self.cfg.general.spots[n]) {
                 Spot::Nothing => "Nada".into(),
                 Spot::Keys(c) => c.to_string(),
+                Spot::System(k) => WINDOWS.iter().find(|w| w.0 == k).map_or("Nada", |w| w.1).into(),
                 Spot::Site(s) => s.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').into(),
                 Spot::File(p) => p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p).into(),
                 Spot::App(id) => self.app_name(id),

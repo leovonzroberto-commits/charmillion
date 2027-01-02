@@ -792,6 +792,10 @@ impl List<'_, '_, '_> {
         self.section(&format!("Canto {}", NAMES[n].to_lowercase()));
         let all: Vec<_> = DOES.iter().map(|&(to, name, _)| (name, now == to, Act::Set(Rc::new(move |c: &mut Config| c.general.corners[n] = to)))).collect();
         self.grid(118.0, 44.0, &all, &|ui, r, k| ui.p.icon(DOES[k].2, r, 18.0, if DOES[k].0 == now { ui.c.accent } else { ui.c.text }));
+        self.section("Ou uma função do Windows");
+        let has = if let Spot::System(k) = spot { k } else { "" };
+        let all: Vec<_> = WINDOWS.iter().map(|w| (w.1, has == w.0, Act::Set(Rc::new(move |c: &mut Config| (c.general.corners[n], c.general.spots[n]) = (Corner::Atalho, format!("win:{}", w.0)))))).collect();
+        self.grid(118.0, 44.0, &all, &|ui, r, k| ui.p.icon(WINDOWS[k].2, r, 18.0, if WINDOWS[k].0 == has { ui.c.accent } else { ui.c.text }));
         self.section("Ou um atalho seu");
         let it = st.corner_does(n);
         let on = st.recording == Some(Shortcut::Corner);
