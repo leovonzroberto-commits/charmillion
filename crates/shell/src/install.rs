@@ -301,6 +301,7 @@ pub fn uninstall() -> Done {
     taskbar::restore();
     // Before the list of what was hidden goes too.
     crate::tuck::release_alone();
+    crate::tuck::return_bin();
     if claude_undo().is_ok() {
         // Both were only there to give the status line back.
         for f in [earlier_line(), before_us(&claude_settings())] {

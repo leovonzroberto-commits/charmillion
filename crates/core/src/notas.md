@@ -6,6 +6,12 @@ do meio (1.1.0); só conserto muda o último (1.0.1).
 Uma quarta casa (1.6.1.1) é de um ajuste pequeno. No Cargo.toml ela fica assim: 1.6.1+1. No GitHub ela sai sem o selo de mais recente,
 porque até a 1.5.0 o programa só olha a que tem o selo e só entende três casas.
 
+## 1.10.3 | 1 de janeiro de 2027
+
+### Novo
+
+- Ocultar a Lixeira da área de trabalho, em Configurações, Área de trabalho. Ela continua funcionando e abre pela busca do Iniciar.
+
 ## 1.10.2 | 1 de janeiro de 2027
 
 ### Novo

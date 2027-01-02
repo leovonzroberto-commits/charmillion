@@ -118,6 +118,32 @@ fn mark(path: &str, hide: bool) -> Option<bool> {
         Some(done)
     }
 }
+/// Where Windows keeps which of its own icons are not on the desktop, and the recycle bin among them.
+const OWN_ICONS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel";
+const BIN: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
+/// Is there while it was us who took it away.
+fn bin_note() -> std::path::PathBuf {
+    smooth_platform::util::data_dir().join("lixeira.txt")
+}
+pub fn bin_hidden() -> bool {
+    smooth_platform::util::reg_u32(windows::Win32::System::Registry::HKEY_CURRENT_USER, OWN_ICONS, BIN) == Some(1)
+}
+/// Take the recycle bin off the desktop or put it back. What is in it stays. Says whether Windows let us.
+pub fn hide_bin(on: bool) -> bool {
+    let done = smooth_platform::util::reg_set_u32(windows::Win32::System::Registry::HKEY_CURRENT_USER, OWN_ICONS, BIN, on as u32).is_ok();
+    if done {
+        let _ = if on { std::fs::write(bin_note(), "1") } else { std::fs::remove_file(bin_note()) };
+        // The desktop reads that again.
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+    done
+}
+/// Put it back if we are the ones who took it away.
+pub fn return_bin() {
+    if bin_note().exists() {
+        hide_bin(false);
+    }
+}
 /// Hidden by us, and not by its owner.
 pub fn is_ours(path: &str) -> bool {
     ours().contains_key(path)

@@ -376,6 +376,8 @@ pub enum Act {
     MicTry,
     /// Nothing on the desktop stays hidden.
     ShowAll,
+    /// The recycle bin is on the desktop or not.
+    HideBin(bool),
     /// Widgets of the user's own: a new one, its settings, away with it, one more or less.
     OwnAdd(smooth_core::own::Kind),
     OwnEdit(u32),
@@ -834,6 +836,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The recycle bin is not on the desktop.
+    pub no_bin: bool,
     /// How many seconds after signing in the bar was there, if Windows has started it.
     pub booted: Option<f32>,
     /// In place of the taskbar of Windows.
@@ -954,6 +958,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            no_bin: false,
             booted: None,
             full: false,
         }

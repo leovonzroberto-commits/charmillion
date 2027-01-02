@@ -588,7 +588,19 @@ impl App {
                     _ => self.say("O Windows não deixou", "Esse programa roda como administrador"),
                 }
             }
+            Act::HideBin(on) => {
+                if self.run.hands_off {
+                } else if crate::tuck::hide_bin(on) {
+                    self.st.no_bin = on;
+                    self.say(if on { "Lixeira oculta" } else { "Lixeira de volta" }, if on { "Para abrir, procure por Lixeira no Iniciar" } else { "Se não aparecer, aperte F5 na área de trabalho" });
+                } else {
+                    self.say(tr("Windows did not allow it"), "");
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::ShowAll => {
+                crate::tuck::return_bin();
+                self.st.no_bin = crate::tuck::bin_hidden();
                 let files = self.st.cfg.desk.folders.iter().flat_map(|f| f.items.clone()).filter(|i| crate::views::folder::is_file(i)).collect();
                 self.set(|c| c.desk.tuck = false);
                 let tell = self.link.post(crate::jobs::Msg::Shown);

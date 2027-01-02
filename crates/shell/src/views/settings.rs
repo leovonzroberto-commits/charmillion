@@ -1353,6 +1353,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Ajustar o tamanho das pastas", "Cada pasta fica só do tamanho do que tem dentro, até o tamanho escolhido nela", cfg.desk.fit, |c| c.desk.fit ^= true);
             l.toggle("Abrir o app direto", "Um clique no ícone abre o app, sem abrir a pasta antes", cfg.desk.direct, |c| c.desk.direct ^= true);
             l.toggle("Esconder da tela o que está nas pastas", "O arquivo não sai do lugar e reaparece se você fechar o Charmillion", cfg.desk.tuck, |c| c.desk.tuck ^= true);
+            l.switch("Ocultar a Lixeira", "Só o ícone sai da tela. Ela continua funcionando e abre pela busca do Iniciar", st.no_bin, Act::HideBin(!st.no_bin));
             l.button("Mostrar tudo de volta", "Traz para a tela tudo o que estiver escondido. As pastas continuam", "Mostrar", Act::ShowAll);
             l.toggle("Guardar arquivos novos sozinho", "O que cair na tela vai para a pasta do seu tipo, se ela existir: Planilhas, PDFs, Imagens…", cfg.desk.auto, |c| c.desk.auto ^= true);
             l.note("Arraste arquivos e atalhos do Windows para cima de uma pasta para guardar.");

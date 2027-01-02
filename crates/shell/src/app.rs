@@ -2411,6 +2411,7 @@ impl App {
                 self.corner_draft();
                 jobs::microphones(&self.link, None);
                 self.st.autostart = crate::install::autostart();
+                self.st.no_bin = crate::tuck::bin_hidden();
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
