@@ -1364,7 +1364,11 @@ impl App {
                     st.traffic.pop_front();
                 }
                 st.stats = s;
-                if let Some(t) = top {
+                if let Some(mut t) = top {
+                    // Under the pointer nobody changes places, or the wrong one would be closed.
+                    if self.hover.is_some_and(|h| h.1 == Slot::Pop) {
+                        t.sort_by_key(|p| st.top.iter().position(|o| o.exe == p.exe).unwrap_or(usize::MAX));
+                    }
                     st.top = t;
                 }
                 self.dirty |= topic::STATS;
@@ -2386,6 +2390,10 @@ impl App {
             }
             What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
+                if matches!(w, What::Widget(Island::Memory | Island::Cpu)) {
+                    // Who can be closed from there.
+                    self.memory_look();
+                }
                 self.later(Tick::Stats, 0);
             }
             What::Folder(n) => {

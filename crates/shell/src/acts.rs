@@ -1183,7 +1183,7 @@ impl App {
             self.say("Outro programa já usa esse", &format!("{c} não ficou livre. Tente outro"));
         }
     }
-    fn memory_look(&mut self) {
+    pub fn memory_look(&mut self) {
         self.st.memory.sure.clear();
         if !self.st.memory.busy && !self.run.hands_off {
             self.st.memory.busy = true;
